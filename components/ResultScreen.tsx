@@ -14,6 +14,19 @@ interface ResultScreenProps {
 const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, onRestart, onGoHome, onReview }) => {
   const percentage = (score / total) * 100;
   
+  // Mock percentile calculation based on score and exam difficulty
+  // In a real app, this would compare against other users' scores.
+  const calculatePercentile = (pct: number) => {
+    if (pct === 100) return 99.9;
+    if (pct >= 90) return 95 + (pct - 90) * 0.4;
+    if (pct >= 80) return 85 + (pct - 80) * 1.0;
+    if (pct >= 70) return 70 + (pct - 70) * 1.5;
+    if (pct >= 50) return 40 + (pct - 50) * 1.5;
+    return Math.max(5, pct * 0.8);
+  };
+
+  const percentile = calculatePercentile(percentage);
+  
   let message = "";
   let emoji = "";
   if (percentage === 100) { message = "Perfect Score! You're a Wizard!"; emoji = "🏆"; }
@@ -31,14 +44,18 @@ const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, onR
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 bg-white rounded-[3rem] p-10 shadow-2xl border border-gray-100 space-y-8">
-          <div className="grid grid-cols-2 gap-8">
-            <div className="text-center p-8 bg-indigo-50 rounded-[2rem] border border-indigo-100">
-              <div className="text-5xl font-black text-indigo-600">{score}/{total}</div>
-              <div className="text-xs font-black text-indigo-400 uppercase tracking-widest mt-3">Score</div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="text-center p-6 bg-indigo-50 rounded-[2rem] border border-indigo-100">
+              <div className="text-4xl font-black text-indigo-600">{score}/{total}</div>
+              <div className="text-[10px] font-black text-indigo-400 uppercase tracking-widest mt-2">Score</div>
             </div>
-            <div className="text-center p-8 bg-purple-50 rounded-[2rem] border border-purple-100">
-              <div className="text-5xl font-black text-purple-600">{Math.round(percentage)}%</div>
-              <div className="text-xs font-black text-purple-400 uppercase tracking-widest mt-3">Accuracy</div>
+            <div className="text-center p-6 bg-purple-50 rounded-[2rem] border border-purple-100">
+              <div className="text-4xl font-black text-purple-600">{Math.round(percentage)}%</div>
+              <div className="text-[10px] font-black text-purple-400 uppercase tracking-widest mt-2">Accuracy</div>
+            </div>
+            <div className="text-center p-6 bg-emerald-50 rounded-[2rem] border border-emerald-100">
+              <div className="text-4xl font-black text-emerald-600">{percentile.toFixed(1)}</div>
+              <div className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mt-2">Est. Percentile</div>
             </div>
           </div>
 
