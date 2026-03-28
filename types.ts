@@ -14,6 +14,14 @@ export interface ExamType {
 
 export type AIProvider = 'google' | 'openai' | 'anthropic' | 'meta' | 'mistral' | 'deepseek';
 
+export interface AIKeyEntry {
+  provider: AIProvider;
+  key: string;
+  status: 'active' | 'exhausted' | 'invalid';
+  lastUsed?: number;
+  usageCount: number;
+}
+
 export interface AIConfig {
   provider: AIProvider;
   model: string;
@@ -27,6 +35,7 @@ export interface UserPreferences {
   examType: string;
   subject?: string;
   aiConfig?: AIConfig;
+  apiKeys?: AIKeyEntry[];
 }
 
 export interface Topic {

@@ -4,8 +4,8 @@ import { GoogleGenAI, GenerateContentResponse, Modality } from "@google/genai";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { Mistral } from "@mistralai/mistralai";
-import { UserPreferences } from '../types';
-import { formatError } from '../services/aiService';
+import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from '../types';
+import { formatError, getBestKey } from '../services/aiService';
 
 interface Message {
   role: 'user' | 'model';
@@ -41,7 +41,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     if (!isVoiceEnabled) return;
     
     const tryTTS = async (modelName: string) => {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || process.env.API_KEY });
+      const apiKey = getBestKey('google', prefs);
+      if (!apiKey) throw new Error("No Google API key for TTS");
+      const ai = new GoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model: modelName,
         contents: [{ parts: [{ text }] }],
@@ -147,45 +149,74 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     }
   };
 
-  useEffect(() => {
-    const initChat = async () => {
-      if (!aiConfig) return;
-      setIsLoading(true);
+  const getSystemInstruction = () => {
+    return `You are an expert interviewer for the ${prefs.examType} examination. 
+    Your goal is to conduct a realistic personality test/interview in ${prefs.language}.
+    
+    Guidelines:
+    1. Start by welcoming the candidate and asking a standard introductory question.
+    2. Ask one question at a time.
+    3. Base your questions on the typical pattern of ${prefs.examType} interviews.
+    4. ACCURACY MATCHING: When the user provides a voice-to-text response, analyze it for:
+       - Factual Accuracy: How correct is the information?
+       - Communication Quality: Is the response structured well?
+       - Relevance: Does it directly answer the question?
+    5. Provide a "Response Accuracy Score" (out of 100%) and brief feedback after every response.
+    6. MENTOR MODE: If the user asks a question (e.g., "How should I answer this?" or "What do you think about X?"), step out of the interviewer role briefly to provide expert guidance, then return to the interview.
+    7. Keep the tone professional, encouraging, and formal.
+    8. All your responses MUST be in ${prefs.language}.`;
+  };
 
-      const systemInstruction = `You are an expert interviewer for the ${prefs.examType} examination. 
-      Your goal is to conduct a realistic personality test/interview in ${prefs.language}.
-      
-      Guidelines:
-      1. Start by welcoming the candidate and asking a standard introductory question.
-      2. Ask one question at a time.
-      3. Base your questions on the typical pattern of ${prefs.examType} interviews.
-      4. ACCURACY MATCHING: When the user provides a voice-to-text response, analyze it for:
-         - Factual Accuracy: How correct is the information?
-         - Communication Quality: Is the response structured well?
-         - Relevance: Does it directly answer the question?
-      5. Provide a "Response Accuracy Score" (out of 100%) and brief feedback after every response.
-      6. MENTOR MODE: If the user asks a question (e.g., "How should I answer this?" or "What do you think about X?"), step out of the interviewer role briefly to provide expert guidance, then return to the interview.
-      7. Keep the tone professional, encouraging, and formal.
-      8. All your responses MUST be in ${prefs.language}.`;
+  const initChat = async () => {
+    if (!aiConfig) return;
+    setIsLoading(true);
 
-      if (aiConfig.provider === 'google') {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || process.env.API_KEY });
-        const chat = ai.chats.create({
-          model: aiConfig.model,
-          config: { systemInstruction },
-        });
-        chatRef.current = chat;
-      } else if (aiConfig.provider === 'openai') {
-        chatRef.current = new OpenAI({ apiKey: aiConfig.apiKey, dangerouslyAllowBrowser: true });
-      } else if (aiConfig.provider === 'anthropic') {
-        chatRef.current = new Anthropic({ apiKey: aiConfig.apiKey, dangerouslyAllowBrowser: true });
-      } else if (aiConfig.provider === 'mistral') {
-        chatRef.current = new Mistral({ apiKey: aiConfig.apiKey });
-      }
-      
+    const apiKey = getBestKey(aiConfig.provider, prefs);
+    if (!apiKey) {
       setIsLoading(false);
-    };
+      return;
+    }
 
+    const systemInstruction = getSystemInstruction();
+
+    if (aiConfig.provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey });
+      const chat = ai.chats.create({
+        model: aiConfig.model,
+        config: { systemInstruction },
+      });
+      chatRef.current = chat;
+    } else if (aiConfig.provider === 'openai') {
+      chatRef.current = new OpenAI({ 
+        apiKey, 
+        baseURL: aiConfig.baseURL,
+        dangerouslyAllowBrowser: true 
+      });
+    } else if (aiConfig.provider === 'anthropic') {
+      chatRef.current = new Anthropic({ 
+        apiKey, 
+        dangerouslyAllowBrowser: true 
+      });
+    } else if (aiConfig.provider === 'mistral') {
+      chatRef.current = new Mistral({ apiKey });
+    } else if (aiConfig.provider === 'deepseek') {
+      chatRef.current = new OpenAI({ 
+        apiKey, 
+        baseURL: 'https://api.deepseek.com',
+        dangerouslyAllowBrowser: true 
+      });
+    } else if (aiConfig.provider === 'meta') {
+      chatRef.current = new OpenAI({ 
+        apiKey, 
+        baseURL: aiConfig.baseURL,
+        dangerouslyAllowBrowser: true 
+      });
+    }
+    
+    setIsLoading(false);
+  };
+
+  useEffect(() => {
     initChat();
   }, [prefs.examType, prefs.language, aiConfig]);
 
@@ -197,39 +228,44 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
       if (aiConfig?.provider === 'google') {
         const response = await chatRef.current.sendMessage({ message: "Start the interview now." });
         text = response.text || "Welcome to the interview. Let's begin.";
-      } else if (aiConfig?.provider === 'openai') {
-        const response = await chatRef.current.chat.completions.create({
-          model: aiConfig.model,
-          messages: [
-            { role: 'system', content: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.` },
-            { role: 'user', content: "Start the interview now." }
-          ]
-        });
-        text = response.choices[0].message.content || "Welcome.";
-      } else if (aiConfig?.provider === 'anthropic') {
-        const response = await chatRef.current.messages.create({
-          model: aiConfig.model,
-          max_tokens: 1024,
-          system: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.`,
-          messages: [{ role: 'user', content: "Start the interview now." }]
-        });
-        text = (response.content[0] as any).text;
-      } else if (aiConfig?.provider === 'mistral') {
-        const response = await chatRef.current.chat.complete({
-          model: aiConfig.model,
-          messages: [
-            { role: 'system', content: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.` },
-            { role: 'user', content: "Start the interview now." }
-          ]
-        });
-        text = response.choices[0].message.content as string;
+      } else {
+        const systemInstruction = getSystemInstruction();
+        const messages = [{ role: 'user', content: "Start the interview now." }];
+        
+        if (aiConfig?.provider === 'openai' || aiConfig?.provider === 'deepseek' || aiConfig?.provider === 'meta') {
+          const response = await chatRef.current.chat.completions.create({
+            model: aiConfig.model,
+            messages: [{ role: 'system', content: systemInstruction }, ...messages]
+          });
+          text = response.choices[0].message.content || "Welcome.";
+        } else if (aiConfig?.provider === 'anthropic') {
+          const response = await chatRef.current.messages.create({
+            model: aiConfig.model,
+            max_tokens: 1024,
+            system: systemInstruction,
+            messages: messages as any
+          });
+          text = (response.content[0] as any).text;
+        } else if (aiConfig?.provider === 'mistral') {
+          const response = await chatRef.current.chat.complete({
+            model: aiConfig.model,
+            messages: [{ role: 'system', content: systemInstruction }, ...messages]
+          });
+          text = response.choices[0].message.content as string;
+        }
       }
       
       setMessages([{ role: 'model', text }]);
       await speak(text);
     } catch (err) {
       console.error("Chat start failed:", err);
+      // If it's a quota error, we might want to re-init chat with a new key
       const formatted = formatError(err);
+      if (formatted.toLowerCase().includes("quota") || formatted.toLowerCase().includes("authentication")) {
+        // Simple retry: re-init chat and try again
+        await initChat();
+        // We don't want an infinite loop, so just show error if it fails again
+      }
       setMessages([{ role: 'model', text: `System Error: ${formatted}` }]);
     } finally {
       setIsLoading(false);
@@ -251,37 +287,32 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
       if (aiConfig?.provider === 'google') {
         const response = await chatRef.current.sendMessage({ message: finalMsg });
         text = response.text || "I see. Let's move to the next question.";
-      } else if (aiConfig?.provider === 'openai') {
+      } else {
+        const systemInstruction = getSystemInstruction();
         const history = messages.map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }));
-        const response = await chatRef.current.chat.completions.create({
-          model: aiConfig.model,
-          messages: [
-            { role: 'system', content: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.` },
-            ...history,
-            { role: 'user', content: finalMsg }
-          ]
-        });
-        text = response.choices[0].message.content || "I see.";
-      } else if (aiConfig?.provider === 'anthropic') {
-        const history = messages.map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }));
-        const response = await chatRef.current.messages.create({
-          model: aiConfig.model,
-          max_tokens: 1024,
-          system: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.`,
-          messages: [...history, { role: 'user', content: finalMsg }] as any
-        });
-        text = (response.content[0] as any).text;
-      } else if (aiConfig?.provider === 'mistral') {
-        const history = messages.map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }));
-        const response = await chatRef.current.chat.complete({
-          model: aiConfig.model,
-          messages: [
-            { role: 'system', content: `You are an expert interviewer for the ${prefs.examType} examination. All your responses MUST be in ${prefs.language}.` },
-            ...history,
-            { role: 'user', content: finalMsg }
-          ] as any
-        });
-        text = response.choices[0].message.content as string;
+        const currentMessages = [...history, { role: 'user', content: finalMsg }];
+
+        if (aiConfig?.provider === 'openai' || aiConfig?.provider === 'deepseek' || aiConfig?.provider === 'meta') {
+          const response = await chatRef.current.chat.completions.create({
+            model: aiConfig.model,
+            messages: [{ role: 'system', content: systemInstruction }, ...currentMessages]
+          });
+          text = response.choices[0].message.content || "I see.";
+        } else if (aiConfig?.provider === 'anthropic') {
+          const response = await chatRef.current.messages.create({
+            model: aiConfig.model,
+            max_tokens: 1024,
+            system: systemInstruction,
+            messages: currentMessages as any
+          });
+          text = (response.content[0] as any).text;
+        } else if (aiConfig?.provider === 'mistral') {
+          const response = await chatRef.current.chat.complete({
+            model: aiConfig.model,
+            messages: [{ role: 'system', content: systemInstruction }, ...currentMessages]
+          });
+          text = response.choices[0].message.content as string;
+        }
       }
 
       setMessages(prev => [...prev, { role: 'model', text }]);

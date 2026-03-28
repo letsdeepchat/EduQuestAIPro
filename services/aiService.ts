@@ -3,7 +3,125 @@ import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { Mistral } from "@mistralai/mistralai";
-import { Question, Topic, UserPreferences, SyllabusData, AIConfig } from "../types";
+import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from "../types";
+
+// --- API Key Management Logic ---
+
+interface KeyState {
+  usageCount: number;
+  isExhausted: boolean;
+  isInvalid: boolean;
+}
+
+const keyStates = new Map<string, KeyState>();
+
+const getKeyState = (key: string): KeyState => {
+  if (!keyStates.has(key)) {
+    keyStates.set(key, { usageCount: 0, isExhausted: false, isInvalid: false });
+  }
+  return keyStates.get(key)!;
+};
+
+const markKeyExhausted = (key: string) => {
+  const state = getKeyState(key);
+  state.isExhausted = true;
+  console.warn(`API Key exhausted: ${key.slice(0, 8)}...`);
+};
+
+const markKeyInvalid = (key: string) => {
+  const state = getKeyState(key);
+  state.isInvalid = true;
+  console.error(`API Key invalid: ${key.slice(0, 8)}...`);
+};
+
+const incrementUsage = (key: string) => {
+  const state = getKeyState(key);
+  state.usageCount++;
+};
+
+/**
+ * Gets the best available API key for a provider.
+ * Prioritizes user-provided keys that aren't exhausted/invalid.
+ * Falls back to system environment variables.
+ */
+export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string | undefined => {
+  const userKeys = prefs.apiKeys?.filter(k => k.provider === provider && k.key) || [];
+  
+  // 1. Try active user keys
+  for (const entry of userKeys) {
+    const state = getKeyState(entry.key);
+    if (!state.isExhausted && !state.isInvalid) {
+      return entry.key;
+    }
+  }
+
+  // 2. Fallback to system environment variables
+  const envVars: Record<AIProvider, string | undefined> = {
+    google: process.env.GEMINI_API_KEY || process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.API_KEY,
+    openai: process.env.OPENAI_API_KEY,
+    anthropic: process.env.ANTHROPIC_API_KEY,
+    mistral: process.env.MISTRAL_API_KEY,
+    deepseek: process.env.DEEPSEEK_API_KEY,
+    meta: process.env.GROQ_API_KEY || process.env.META_API_KEY
+  };
+
+  const envKey = envVars[provider];
+  if (envKey) {
+    const state = getKeyState(envKey);
+    if (!state.isExhausted && !state.isInvalid) {
+      return envKey;
+    }
+  }
+
+  return undefined;
+};
+
+/**
+ * Wrapper for AI calls that handles key rotation on quota/auth errors.
+ */
+async function callAI<T>(
+  provider: AIProvider,
+  prefs: UserPreferences,
+  operation: (apiKey: string) => Promise<T>
+): Promise<T> {
+  let lastError: any = null;
+  const maxRetries = (prefs.apiKeys?.filter(k => k.provider === provider).length || 0) + 1;
+  
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const apiKey = getBestKey(provider, prefs);
+    if (!apiKey) {
+      throw lastError || new Error(`No available API keys for ${provider}`);
+    }
+
+    try {
+      const result = await operation(apiKey);
+      incrementUsage(apiKey);
+      return result;
+    } catch (err: any) {
+      lastError = err;
+      const errorMsg = err.message?.toLowerCase() || "";
+      
+      // Check for quota/exhaustion
+      if (errorMsg.includes("quota") || errorMsg.includes("429") || errorMsg.includes("limit exceeded")) {
+        markKeyExhausted(apiKey);
+        continue; // Try next key
+      }
+      
+      // Check for invalid key
+      if (errorMsg.includes("api key") || errorMsg.includes("401") || errorMsg.includes("403") || errorMsg.includes("unauthorized")) {
+        markKeyInvalid(apiKey);
+        continue; // Try next key
+      }
+
+      // Other errors should probably be thrown immediately
+      throw err;
+    }
+  }
+
+  throw lastError || new Error(`All API keys for ${provider} are exhausted or invalid.`);
+}
+
+// --- End API Key Management Logic ---
 
 export const extractJSON = (text: string) => {
   try {
@@ -100,11 +218,10 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
 
   const subjectStr = prefs.subject ? `Subject: ${prefs.subject}` : "";
   const currentYear = new Date().getFullYear();
-  const nextYear = currentYear + 1;
   const prevYear = currentYear - 1;
 
   const prompt = `SEARCH GROUNDING REQUIRED: You are a world-class academic researcher. 
-  Perform an exhaustive web search for the CURRENT year (${prevYear}-${currentYear} and ${currentYear}-${nextYear}) examination pattern, chapters, and marking scheme for:
+  Perform an exhaustive web search for the CURRENT year (${prevYear}-${currentYear}) examination pattern, chapters, and marking scheme for:
   - Exam: ${prefs.examType}
   - Class: ${prefs.className}
   - ${subjectStr}
@@ -118,7 +235,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   5. Negative Marking details (e.g., "-1 per wrong answer").
   6. Cutoff Trends: Provide the latest expected or previous year's cutoff marks.
   7. Exam Pattern: Briefly describe the structure (e.g., "Objective MCQ, 3 Sections").
-  8. Rank Analysis: Provide a concise summary of AIR (All India Rank), State Rank, or Global Percentile trends from the last 3 years (e.g., "To reach Top 100 AIR, a score of 320+ was needed in 2023").
+  8. Rank Analysis: Provide a concise summary of AIR (All India Rank), State Rank, or Global Percentile trends from the last 3 years.
   9. A breakdown of 5-7 core units/modules as they appear in the latest official syllabus.
   10. 3-4 specific topics per unit.
   11. A concise, high-impact "Mastery Study Plan" (3-4 sentences) for this specific exam.
@@ -126,72 +243,20 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
 
   CRITICAL INSTRUCTIONS:
   - DO NOT use "N/A", "Varies", "TBD", or "Not Found".
-  - If exact data is not found via search, use your expert internal knowledge to provide the most realistic ESTIMATE based on standard patterns for this specific exam type.
-  - DEFAULT PATTERN IF UNKNOWN: 100 Questions, 400 Marks (4 per correct), -1 Negative Marking.
-  - RANK ANALYSIS: This is MANDATORY for the scorecard logic. Provide a realistic score-to-rank mapping based on historical data.
+  - If exact data is not found via search, use your expert internal knowledge to provide the most realistic ESTIMATE.
+  - DEFAULT PATTERN IF UNKNOWN: 100 Questions, 400 Marks, -1 Negative Marking.
   - Translate everything accurately into ${prefs.language}.
   - Use ONLY valid JSON.`;
 
   if (config.provider === 'google') {
-    const ai = new GoogleGenAI({ apiKey: config.apiKey || process.env.API_KEY || process.env.GEMINI_API_KEY });
-    const response = await ai.models.generateContent({
-      model: config.model,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            examInfo: { type: Type.STRING },
-            studyPlan: { type: Type.STRING },
-            totalQuestions: { type: Type.STRING },
-            totalMarks: { type: Type.STRING },
-            negativeMarking: { type: Type.STRING },
-            cutoff: { type: Type.STRING },
-            examPattern: { type: Type.STRING },
-            rankAnalysis: { type: Type.STRING },
-            hasInterview: { type: Type.BOOLEAN },
-            sections: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  name: { type: Type.STRING },
-                  icon: { type: Type.STRING },
-                  description: { type: Type.STRING },
-                  topics: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        id: { type: Type.STRING },
-                        name: { type: Type.STRING },
-                        description: { type: Type.STRING },
-                        section: { type: Type.STRING }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'cutoff', 'examPattern']
-        }
-      }
-    });
-
-    const data = extractJSON(response.text || '{}');
-    
-    // FALLBACK: If search failed to provide sections, try again without search grounding
-    if (!data.sections || data.sections.length === 0) {
-      console.warn("Search grounding failed to find syllabus sections, falling back to general knowledge.");
-      const fallbackResponse = await ai.models.generateContent({
+    return callAI('google', prefs, async (apiKey) => {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
         model: config.model,
-        contents: prompt + "\nNOTE: If you couldn't find specific web results, use your internal knowledge to generate a standard, realistic syllabus for this exam.",
+        contents: prompt,
         config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -234,195 +299,115 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
           }
         }
       });
-      const fallbackData = extractJSON(fallbackResponse.text || '{}');
+
+      const data = extractJSON(response.text || '{}');
       
-      // FINAL CATCH-ALL: If even fallback has no sections, return a generic structure
-      if (!fallbackData.sections || fallbackData.sections.length === 0) {
-        return {
-          title: `${prefs.examType} - Standard Syllabus`,
-          examInfo: `General information for ${prefs.examType} examination.`,
-          totalQuestions: "100 Questions",
-          totalMarks: "400 Marks",
-          negativeMarking: "-1 for wrong answers",
-          cutoff: "75% of total marks",
-          examPattern: "100 MCQs, 4 marks each, -1 negative marking",
-          rankAnalysis: "Top 1% usually scores above 350/400. Top 10% scores above 300/400.",
-          hasInterview: false,
-          sections: [
-            {
-              name: "General Awareness",
-              icon: "Globe",
-              description: "Current affairs and general knowledge",
-              topics: [{ id: "ga-1", name: "Current Events", description: "National and International importance", section: "General Awareness" }]
-            },
-            {
-              name: "Quantitative Aptitude",
-              icon: "Calculator",
-              description: "Mathematical and numerical ability",
-              topics: [{ id: "qa-1", name: "Arithmetic", description: "Basic calculations and logic", section: "Quantitative Aptitude" }]
+      // FALLBACK: If search failed to provide sections, try again without search grounding
+      if (!data.sections || data.sections.length === 0) {
+        console.warn("Search grounding failed to find syllabus sections, falling back to general knowledge.");
+        const fallbackResponse = await ai.models.generateContent({
+          model: config.model,
+          contents: prompt + "\nNOTE: If you couldn't find specific web results, use your internal knowledge to generate a standard, realistic syllabus for this exam.",
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                examInfo: { type: Type.STRING },
+                studyPlan: { type: Type.STRING },
+                totalQuestions: { type: Type.STRING },
+                totalMarks: { type: Type.STRING },
+                negativeMarking: { type: Type.STRING },
+                cutoff: { type: Type.STRING },
+                examPattern: { type: Type.STRING },
+                rankAnalysis: { type: Type.STRING },
+                hasInterview: { type: Type.BOOLEAN },
+                sections: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      name: { type: Type.STRING },
+                      icon: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      topics: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            id: { type: Type.STRING },
+                            name: { type: Type.STRING },
+                            description: { type: Type.STRING },
+                            section: { type: Type.STRING }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'cutoff', 'examPattern']
             }
-          ],
-          sources: []
-        };
+          }
+        });
+        const fallbackData = extractJSON(fallbackResponse.text || '{}');
+        
+        if (!fallbackData.sections || fallbackData.sections.length === 0) {
+          throw new Error("Failed to generate syllabus sections even with fallback.");
+        }
+        
+        return { ...fallbackData, sources: [] };
       }
-      
-      // Sanitize N/A values in fallbackData
-      const sanitized = { ...fallbackData };
-      if (!sanitized.totalQuestions || (typeof sanitized.totalQuestions === 'string' && sanitized.totalQuestions.includes("N/A"))) sanitized.totalQuestions = "100 Questions";
-      if (!sanitized.totalMarks || (typeof sanitized.totalMarks === 'string' && sanitized.totalMarks.includes("N/A"))) sanitized.totalMarks = "400 Marks";
-      if (!sanitized.negativeMarking || (typeof sanitized.negativeMarking === 'string' && sanitized.negativeMarking.includes("N/A"))) sanitized.negativeMarking = "-1 for wrong answers";
-      if (!sanitized.rankAnalysis || (typeof sanitized.rankAnalysis === 'string' && sanitized.rankAnalysis.includes("N/A"))) sanitized.rankAnalysis = "Competitive ranking based on score distribution.";
-      if (!sanitized.sections) sanitized.sections = [];
-      
-      return { ...sanitized, sources: [] };
-    }
 
-    // Sanitize N/A values in main data
-    const sanitizedData = { ...data };
-    if (!sanitizedData.totalQuestions || (typeof sanitizedData.totalQuestions === 'string' && sanitizedData.totalQuestions.includes("N/A"))) sanitizedData.totalQuestions = "100 Questions";
-    if (!sanitizedData.totalMarks || (typeof sanitizedData.totalMarks === 'string' && sanitizedData.totalMarks.includes("N/A"))) sanitizedData.totalMarks = "400 Marks";
-    if (!sanitizedData.negativeMarking || (typeof sanitizedData.negativeMarking === 'string' && sanitizedData.negativeMarking.includes("N/A"))) sanitizedData.negativeMarking = "-1 for wrong answers";
-    if (!sanitizedData.rankAnalysis || (typeof sanitizedData.rankAnalysis === 'string' && sanitizedData.rankAnalysis.includes("N/A"))) sanitizedData.rankAnalysis = "Competitive ranking based on score distribution.";
-    if (!sanitizedData.sections) sanitizedData.sections = [];
-
-    const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks
-      ?.map(chunk => ({ title: chunk.web?.title || 'Source', uri: chunk.web?.uri || '' }))
-      .filter(s => s.uri) || [];
-    
-    return { ...sanitizedData, sources };
+      const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks
+        ?.map(chunk => ({ title: chunk.web?.title || 'Source', uri: chunk.web?.uri || '' }))
+        .filter(s => s.uri) || [];
+      
+      return { ...data, sources };
+    });
   } else {
-    let client;
-    if (config.provider === 'openai') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: config.baseURL,
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (config.provider === 'anthropic') {
-      const anthropic = new Anthropic({ apiKey: config.apiKey, dangerouslyAllowBrowser: true });
-      const response = await anthropic.messages.create({
-        model: config.model,
-        max_tokens: 4096,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }]
-      });
-      const text = (response.content[0] as any).text;
-      const data = extractJSON(text || '{}');
-      if (!data.sections || data.sections.length === 0) {
-        return {
-          title: `${prefs.examType} - Syllabus`,
-          examInfo: `Information for ${prefs.examType}.`,
-          totalQuestions: "100 Questions",
-          totalMarks: "400 Marks",
-          negativeMarking: "-1 for wrong answers",
-          cutoff: "75% of total marks",
-          examPattern: "100 MCQs, 4 marks each, -1 negative marking",
-          rankAnalysis: "Top 1% usually scores above 350/400. Top 10% scores above 300/400.",
-          hasInterview: false,
-          sections: [{ name: "General Studies", icon: "Book", description: "Core subjects", topics: [{ id: "gs-1", name: "Introduction", description: "Basic concepts", section: "General Studies" }] }],
-          sources: []
-        };
+    return callAI(config.provider, prefs, async (apiKey) => {
+      let client;
+      if (config.provider === 'openai') {
+        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+      } else if (config.provider === 'anthropic') {
+        const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+        const response = await anthropic.messages.create({
+          model: config.model,
+          max_tokens: 4096,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }]
+        });
+        const text = (response.content[0] as any).text;
+        const data = extractJSON(text || '{}');
+        return { ...data, sources: [] };
+      } else if (config.provider === 'deepseek') {
+        client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
+      } else if (config.provider === 'mistral') {
+        const mistral = new Mistral({ apiKey });
+        const response = await mistral.chat.complete({
+          model: config.model,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
+          responseFormat: { type: 'json_object' }
+        });
+        const data = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
+        return { ...data, sources: [] };
+      } else if (config.provider === 'meta') {
+        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
       }
-      
-      // Sanitize N/A values
-      const sanitized = { ...data };
-      if (!sanitized.totalQuestions || (typeof sanitized.totalQuestions === 'string' && sanitized.totalQuestions.includes("N/A"))) sanitized.totalQuestions = "100 Questions";
-      if (!sanitized.totalMarks || (typeof sanitized.totalMarks === 'string' && sanitized.totalMarks.includes("N/A"))) sanitized.totalMarks = "400 Marks";
-      if (!sanitized.negativeMarking || (typeof sanitized.negativeMarking === 'string' && sanitized.negativeMarking.includes("N/A"))) sanitized.negativeMarking = "-1 for wrong answers";
-      if (!sanitized.rankAnalysis || (typeof sanitized.rankAnalysis === 'string' && sanitized.rankAnalysis.includes("N/A"))) sanitized.rankAnalysis = "Competitive ranking based on score distribution.";
-      if (!sanitized.sections) sanitized.sections = [];
-      
-      return { ...sanitized, sources: [] };
-    } else if (config.provider === 'deepseek') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: 'https://api.deepseek.com',
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (config.provider === 'mistral') {
-      const mistral = new Mistral({ apiKey: config.apiKey });
-      const response = await mistral.chat.complete({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
-        responseFormat: { type: 'json_object' }
-      });
-      const data = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
-      if (!data.sections || data.sections.length === 0) {
-        return {
-          title: `${prefs.examType} - Syllabus`,
-          examInfo: `Information for ${prefs.examType}.`,
-          totalQuestions: "100 Questions",
-          totalMarks: "400 Marks",
-          negativeMarking: "-1 for wrong answers",
-          cutoff: "75% of total marks",
-          examPattern: "100 MCQs, 4 marks each, -1 negative marking",
-          rankAnalysis: "Top 1% usually scores above 350/400. Top 10% scores above 300/400.",
-          hasInterview: false,
-          sections: [{ name: "General Studies", icon: "Book", description: "Core subjects", topics: [{ id: "gs-1", name: "Introduction", description: "Basic concepts", section: "General Studies" }] }],
-          sources: []
-        };
-      }
-      
-      // Sanitize N/A values
-      const sanitized = { ...data };
-      if (!sanitized.totalQuestions || (typeof sanitized.totalQuestions === 'string' && sanitized.totalQuestions.includes("N/A"))) sanitized.totalQuestions = "100 Questions";
-      if (!sanitized.totalMarks || (typeof sanitized.totalMarks === 'string' && sanitized.totalMarks.includes("N/A"))) sanitized.totalMarks = "400 Marks";
-      if (!sanitized.negativeMarking || (typeof sanitized.negativeMarking === 'string' && sanitized.negativeMarking.includes("N/A"))) sanitized.negativeMarking = "-1 for wrong answers";
-      if (!sanitized.rankAnalysis || (typeof sanitized.rankAnalysis === 'string' && sanitized.rankAnalysis.includes("N/A"))) sanitized.rankAnalysis = "Competitive ranking based on score distribution.";
-      if (!sanitized.sections) sanitized.sections = [];
-      
-      return { ...sanitized, sources: [] };
-    } else if (config.provider === 'meta') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: config.baseURL,
-        dangerouslyAllowBrowser: true 
-      });
-    }
 
-    if (client) {
-      const response = await client.chat.completions.create({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
-        response_format: { type: 'json_object' }
-      });
-      const data = extractJSON(response.choices[0].message.content || '{}');
-      
-      if (!data.sections || data.sections.length === 0) {
-        return {
-          title: `${prefs.examType} - Syllabus`,
-          examInfo: `Information for ${prefs.examType}.`,
-          totalQuestions: "100 Questions",
-          totalMarks: "400 Marks",
-          negativeMarking: "-1 for wrong answers",
-          cutoff: "75% of total marks",
-          examPattern: "100 MCQs, 4 marks each, -1 negative marking",
-          rankAnalysis: "Top 1% usually scores above 350/400. Top 10% scores above 300/400.",
-          hasInterview: false,
-          sections: [
-            {
-              name: "General Studies",
-              icon: "Book",
-              description: "Core subjects",
-              topics: [{ id: "gs-1", name: "Introduction", description: "Basic concepts", section: "General Studies" }]
-            }
-          ],
-          sources: []
-        };
+      if (client) {
+        const response = await client.chat.completions.create({
+          model: config.model,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
+          response_format: { type: 'json_object' }
+        });
+        const data = extractJSON(response.choices[0].message.content || '{}');
+        return { ...data, sources: [] };
       }
-      
-      // Sanitize N/A values
-      const sanitized = { ...data };
-      if (!sanitized.totalQuestions || (typeof sanitized.totalQuestions === 'string' && sanitized.totalQuestions.includes("N/A"))) sanitized.totalQuestions = "100 Questions";
-      if (!sanitized.totalMarks || (typeof sanitized.totalMarks === 'string' && sanitized.totalMarks.includes("N/A"))) sanitized.totalMarks = "400 Marks";
-      if (!sanitized.negativeMarking || (typeof sanitized.negativeMarking === 'string' && sanitized.negativeMarking.includes("N/A"))) sanitized.negativeMarking = "-1 for wrong answers";
-      if (!sanitized.rankAnalysis || (typeof sanitized.rankAnalysis === 'string' && sanitized.rankAnalysis.includes("N/A"))) sanitized.rankAnalysis = "Competitive ranking based on score distribution.";
-      if (!sanitized.sections) sanitized.sections = [];
-      
-      return { ...sanitized, sources: [] };
-    }
+      throw new Error("Unsupported provider configuration");
+    });
   }
-
-  throw new Error("Unsupported provider or configuration issue");
 }
 
 export async function generateQuestions(
@@ -455,86 +440,79 @@ export async function generateQuestions(
   let questions: (Question & { needsImage: boolean })[] = [];
 
   if (config.provider === 'google') {
-    const ai = new GoogleGenAI({ apiKey: config.apiKey || process.env.API_KEY || process.env.GEMINI_API_KEY });
-    const response = await ai.models.generateContent({
-      model: config.model,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              id: { type: Type.STRING },
-              text: { type: Type.STRING },
-              options: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 4, maxItems: 4 },
-              correctAnswer: { type: Type.INTEGER },
-              explanation: { type: Type.STRING },
-              difficulty: { type: Type.STRING },
-              needsImage: { type: Type.BOOLEAN }
-            },
-            required: ['id', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty', 'needsImage']
+    questions = await callAI('google', prefs, async (apiKey) => {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
+        model: config.model,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                text: { type: Type.STRING },
+                options: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 4, maxItems: 4 },
+                correctAnswer: { type: Type.INTEGER },
+                explanation: { type: Type.STRING },
+                difficulty: { type: Type.STRING },
+                needsImage: { type: Type.BOOLEAN }
+              },
+              required: ['id', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty', 'needsImage']
+            }
           }
         }
-      }
+      });
+      return extractJSON(response.text || '[]');
     });
-    questions = extractJSON(response.text || '[]');
   } else {
-    let client;
-    if (config.provider === 'openai') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: config.baseURL,
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (config.provider === 'anthropic') {
-      const anthropic = new Anthropic({ apiKey: config.apiKey, dangerouslyAllowBrowser: true });
-      const response = await anthropic.messages.create({
-        model: config.model,
-        max_tokens: 4096,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]
-      });
-      const text = (response.content[0] as any).text;
-      const result = extractJSON(text || '{}');
-      questions = Array.isArray(result) ? result : (result.questions || []);
-    } else if (config.provider === 'deepseek') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: 'https://api.deepseek.com',
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (config.provider === 'mistral') {
-      const mistral = new Mistral({ apiKey: config.apiKey });
-      const response = await mistral.chat.complete({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
-        responseFormat: { type: 'json_object' }
-      });
-      const result = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
-      questions = Array.isArray(result) ? result : (result.questions || []);
-    } else if (config.provider === 'meta') {
-      client = new OpenAI({ 
-        apiKey: config.apiKey, 
-        baseURL: config.baseURL,
-        dangerouslyAllowBrowser: true 
-      });
-    }
+    questions = await callAI(config.provider, prefs, async (apiKey) => {
+      let client;
+      if (config.provider === 'openai') {
+        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+      } else if (config.provider === 'anthropic') {
+        const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+        const response = await anthropic.messages.create({
+          model: config.model,
+          max_tokens: 4096,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]
+        });
+        const text = (response.content[0] as any).text;
+        const result = extractJSON(text || '{}');
+        return Array.isArray(result) ? result : (result.questions || []);
+      } else if (config.provider === 'deepseek') {
+        client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
+      } else if (config.provider === 'mistral') {
+        const mistral = new Mistral({ apiKey });
+        const response = await mistral.chat.complete({
+          model: config.model,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
+          responseFormat: { type: 'json_object' }
+        });
+        const result = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
+        return Array.isArray(result) ? result : (result.questions || []);
+      } else if (config.provider === 'meta') {
+        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+      }
 
-    if (client) {
-      const response = await client.chat.completions.create({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
-        response_format: { type: 'json_object' }
-      });
-      const result = extractJSON(response.choices[0].message.content || '{}');
-      questions = Array.isArray(result) ? result : (result.questions || []);
-    }
+      if (client) {
+        const response = await client.chat.completions.create({
+          model: config.model,
+          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
+          response_format: { type: 'json_object' }
+        });
+        const result = extractJSON(response.choices[0].message.content || '{}');
+        return Array.isArray(result) ? result : (result.questions || []);
+      }
+      return [];
+    });
   }
 
-  // Generate images for questions that need them (using Gemini for images as it's free/ready)
+  // Generate images for questions that need them
   const questionsWithImages = await Promise.all(questions.map(async (q) => {
     if (q.needsImage) {
       const imageUrl = await generateImageForQuestion(q.text, prefs);
@@ -547,35 +525,37 @@ export async function generateQuestions(
 }
 
 async function generateImageForQuestion(text: string, prefs: UserPreferences): Promise<string | undefined> {
-  const config = prefs.aiConfig;
-  const ai = new GoogleGenAI({ apiKey: config?.apiKey || process.env.API_KEY });
   try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-image-preview',
-      contents: {
-        parts: [
-          {
-            text: `Generate a clear, educational illustration for the following question in ${prefs.language}: "${text}". 
-            The illustration should be simple, clean, and helpful for a student in ${prefs.className}. 
-            Avoid text in the image. Focus on diagrams, shapes, or objects mentioned in the question.`,
-          },
-        ],
-      },
-      config: {
-        imageConfig: {
-          aspectRatio: "1:1",
-          imageSize: "512px"
+    return await callAI('google', prefs, async (apiKey) => {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash-image',
+        contents: {
+          parts: [
+            {
+              text: `Generate a clear, educational illustration for the following question in ${prefs.language}: "${text}". 
+              The illustration should be simple, clean, and helpful for a student in ${prefs.className}. 
+              Avoid text in the image. Focus on diagrams, shapes, or objects mentioned in the question.`,
+            },
+          ],
+        },
+        config: {
+          imageConfig: {
+            aspectRatio: "1:1",
+            imageSize: "512px"
+          }
+        }
+      });
+
+      for (const part of response.candidates?.[0]?.content?.parts || []) {
+        if (part.inlineData) {
+          return `data:image/png;base64,${part.inlineData.data}`;
         }
       }
+      return undefined;
     });
-
-    for (const part of response.candidates?.[0]?.content?.parts || []) {
-      if (part.inlineData) {
-        return `data:image/png;base64,${part.inlineData.data}`;
-      }
-    }
   } catch (error) {
     console.error("Image generation failed:", error);
+    return undefined;
   }
-  return undefined;
 }

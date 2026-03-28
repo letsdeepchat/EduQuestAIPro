@@ -9,7 +9,7 @@ import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
 import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
-import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig } from './types';
+import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry } from './types';
 import { fetchDynamicSyllabus, formatError } from './services/aiService';
 
 enum View {
@@ -36,6 +36,7 @@ declare global {
 const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<View>(View.MODEL_SELECT);
   const [aiConfig, setAiConfig] = useState<AIConfig | null>(null);
+  const [apiKeys, setApiKeys] = useState<AIKeyEntry[]>([]);
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [syllabus, setSyllabus] = useState<SyllabusData | null>(null);
   const [selectedTopic, setSelectedTopic] = useState<Topic | undefined>();
@@ -61,14 +62,19 @@ const App: React.FC = () => {
     }
   };
 
-  const handleModelSelect = (config: AIConfig) => {
+  const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[]) => {
     setAiConfig(config);
+    setApiKeys(allKeys);
     setCurrentView(View.SETUP);
   };
 
   const handleSetupComplete = async (userPrefs: UserPreferences) => {
     setError(null);
-    const finalPrefs = { ...userPrefs, aiConfig: aiConfig || undefined };
+    const finalPrefs: UserPreferences = { 
+      ...userPrefs, 
+      aiConfig: aiConfig || undefined,
+      apiKeys: apiKeys.length > 0 ? apiKeys : undefined
+    };
     setPrefs(finalPrefs);
     
     // If using Google, ensure API Key is selected
@@ -124,10 +130,24 @@ const App: React.FC = () => {
     if (saved) setMasteredTopics(JSON.parse(saved));
 
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
+    const savedKeys = localStorage.getItem('edu_quest_all_keys');
+
     if (savedConfig) {
       try {
         const config: AIConfig = JSON.parse(savedConfig);
         setAiConfig(config);
+        
+        if (savedKeys) {
+          const keysObj = JSON.parse(savedKeys);
+          const entries: AIKeyEntry[] = Object.entries(keysObj).map(([provider, key]) => ({
+            provider: provider as any,
+            key: key as string,
+            status: 'active' as const,
+            usageCount: 0
+          })).filter(e => e.key);
+          setApiKeys(entries);
+        }
+
         setCurrentView(View.SETUP);
       } catch (e) {
         console.error("Failed to load saved AI config", e);

@@ -1,20 +1,22 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# EduQuestAI Prep - AI-Powered Exam Preparation
 
-# Run and deploy your AI Studio app
+EduQuestAI Prep is a comprehensive, AI-powered examination preparation platform designed to provide students with a personalized and highly interactive learning experience.
 
-This contains everything you need to run your app locally.
+## Quick Links
+- **Documentation:** [docs/README.md](./docs/README.md)
+- **App URL:** [https://ais-dev-j5hune7abfaypcbqb2do6y-416772042558.asia-east1.run.app](https://ais-dev-j5hune7abfaypcbqb2do6y-416772042558.asia-east1.run.app)
+- **Shared App URL:** [https://ais-pre-j5hune7abfaypcbqb2do6y-416772042558.asia-east1.run.app](https://ais-pre-j5hune7abfaypcbqb2do6y-416772042558.asia-east1.run.app)
 
-View your app in AI Studio: https://ai.studio/apps/b0a22590-b26b-48a2-bd44-f8d5b4215e31
+## Key Features
+- **Dynamic Syllabus Generation:** Researches and generates detailed syllabi for any exam type, subject, and language using Google Search grounding.
+- **Interactive Practice Quizzes:** Generates practice questions tailored to the specific syllabus sections, complete with AI-generated visual aids.
+- **AI Interview Sessions:** Conducts personality tests and mock interviews with real-time feedback, accuracy scoring, and "Mentor Mode" for guidance.
+- **Multi-Key API Management:** Intelligently manages multiple API keys per provider to maximize free usage and ensure resilience.
 
-## Run Locally
+## Getting Started
+To get started with development, please refer to the [Development Documentation](./docs/DEVELOPMENT.md).
 
-**Prerequisites:**  Node.js
+---
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## License
+This project is licensed under the MIT License.
