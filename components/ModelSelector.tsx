@@ -33,7 +33,7 @@ const PROVIDERS: {
     models: [
       { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', desc: 'Most capable model for complex reasoning and coding.' },
       { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash', desc: 'Fastest model for quick research and generation.' },
-      { id: 'gemini-2.5-flash-latest', name: 'Gemini 2.5 Flash', desc: 'Optimized for high-speed multimodal tasks.' }
+      { id: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite', desc: 'Optimized for high-speed multimodal tasks.' }
     ]
   },
   {
