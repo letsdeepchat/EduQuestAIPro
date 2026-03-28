@@ -51,6 +51,7 @@ export interface SyllabusData {
   studyPlan?: string;
   totalMarks?: string;
   totalQuestions?: string;
+  duration?: string;
   negativeMarking?: string;
   cutoff?: string;
   examPattern?: string;

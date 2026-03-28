@@ -232,7 +232,8 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   2. A summary of the latest marking scheme or exam changes found.
   3. Total Questions (e.g., "100 Questions").
   4. Total Marks for the exam (e.g., "400 Marks").
-  5. Negative Marking details (e.g., "-1 per wrong answer").
+  5. Duration of the exam (e.g., "180 Minutes").
+  6. Negative Marking details (e.g., "-1 per wrong answer").
   6. Cutoff Trends: Provide the latest expected or previous year's cutoff marks.
   7. Exam Pattern: Briefly describe the structure (e.g., "Objective MCQ, 3 Sections").
   8. Rank Analysis: Provide a concise summary of AIR (All India Rank), State Rank, or Global Percentile trends from the last 3 years.
@@ -265,6 +266,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
               examInfo: { type: Type.STRING },
               studyPlan: { type: Type.STRING },
               totalQuestions: { type: Type.STRING },
+              duration: { type: Type.STRING },
               totalMarks: { type: Type.STRING },
               negativeMarking: { type: Type.STRING },
               cutoff: { type: Type.STRING },
@@ -295,7 +297,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
                 }
               }
             },
-            required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'cutoff', 'examPattern']
+            required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'duration', 'cutoff', 'examPattern']
           }
         }
       });
@@ -347,7 +349,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
                   }
                 }
               },
-              required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'cutoff', 'examPattern']
+              required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'duration', 'cutoff', 'examPattern']
             }
           }
         });
@@ -433,7 +435,8 @@ export async function generateQuestions(
   STRICT CONTENT RULES:
   1. CONCEPTUAL FOCUS: Prioritize logic, calculations, and multi-step reasoning.
   2. LANGUAGE: All text and explanations MUST be in ${prefs.language}.
-  3. IMAGE NEED: For each question, indicate if an illustration would be helpful (needsImage: true/false).
+  3. EXPLANATIONS: Provide a concise explanation for the correct answer (between 10 to 40 words).
+  4. IMAGE NEED: For each question, indicate if an illustration would be helpful (needsImage: true/false).
 
   Format as JSON array of questions.`;
 

@@ -33,19 +33,18 @@ This report details the findings of a quality assurance test conducted on the Ed
 
 ### 4.3. PDF Download Functionality
 *   **[PASS] PDF Download:** The `ReviewScreen.tsx` generates a high-quality PDF with solutions and explanations.
-*   **[MINOR] PDF Layout for Long Content:** The current `html2canvas` approach on the entire review container may hit memory limits for extremely long exams (e.g., 100+ questions). A more robust approach would be to render questions page-by-page.
+*   **[FIXED] PDF Layout for Long Content:** The `html2canvas` approach was replaced with a robust, page-by-page text-based rendering in `jsPDF`. This ensures memory efficiency and supports 100+ questions without issues.
 
 ### 4.4. Code Quality & Resilience
 *   **[PASS] Unit Testing:** The `calculatePercentile` logic is now verified with unit tests in `scoringUtils.test.ts`.
 *   **[PASS] Firebase Integration:** Authentication and Firestore storage are correctly implemented.
-*   **[MINOR] Missing Sign-Out:** There is no "Sign Out" button in the UI, which is a standard UX requirement for authenticated apps.
+*   **[FIXED] Missing Sign-Out:** A "Sign Out" button has been added to the `Layout` header within a user profile dropdown.
+*   **[FIXED] Popup Scroll Issue:** The quiz modal content area is now scrollable, ensuring all content (including large images) is accessible on all screen sizes.
 *   **[MINOR] Firestore Index Requirement:** The query for percentiles (`where('examType')` + `orderBy('accuracy')`) requires a composite index in Firestore to function in a production environment.
 
 ## 5. Recommendations (New)
 
-1.  **[IMPROVEMENT] Add Sign-Out Functionality:** Implement a "Sign Out" button in the `Layout` header to allow users to switch accounts.
-2.  **[IMPROVEMENT] Robust PDF Generation:** For longer exams, consider a page-by-page rendering strategy for the PDF to avoid browser memory issues.
-3.  **[IMPROVEMENT] Firestore Index Documentation:** Ensure the required composite index for the `scores` collection is documented or created in the Firebase console.
+1.  **[IMPROVEMENT] Firestore Index Documentation:** Ensure the required composite index for the `scores` collection is documented or created in the Firebase console.
 
 ## 6. Conclusion
 

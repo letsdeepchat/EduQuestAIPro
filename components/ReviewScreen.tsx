@@ -17,57 +17,87 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
   const [isGenerating, setIsGenerating] = useState(false);
 
   const handleDownloadPDF = async () => {
-    if (!printRef.current) return;
     setIsGenerating(true);
     try {
-      const element = printRef.current;
-      const canvas = await html2canvas(element, {
-        scale: 2, // Increased scale for better quality
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff'
-      });
-      
-      const imgData = canvas.toDataURL('image/jpeg', 0.8);
       const pdf = new jsPDF({
         orientation: 'p',
         unit: 'mm',
         format: 'a4',
         compress: true
       });
-      
-      const imgProps = pdf.getImageProperties(imgData);
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-      
-      let heightLeft = pdfHeight;
-      let position = 0;
-      const pageHeight = pdf.internal.pageSize.getHeight();
 
-      // Add a professional header to the first page
-      pdf.setFontSize(22);
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 20;
+      const contentWidth = pageWidth - (margin * 2);
+
+      // Add Header
+      pdf.setFontSize(20);
       pdf.setTextColor(79, 70, 229); // indigo-600
-      pdf.text("EduQuestAI Prep - Exam Review", 105, 15, { align: 'center' });
+      pdf.text("EduQuestAI Prep - Solutions", pageWidth / 2, 20, { align: 'center' });
       
       pdf.setFontSize(10);
-      pdf.setTextColor(156, 163, 175); // gray-400
-      pdf.text(`Generated on ${new Date().toLocaleDateString()} | Score: ${score}/${total} (${Math.round((score/total)*100)}%)`, 105, 22, { align: 'center' });
+      pdf.setTextColor(107, 114, 128); // gray-500
+      pdf.text(`Generated on ${new Date().toLocaleDateString()} | Score: ${score}/${total} (${Math.round((score/total)*100)}%)`, pageWidth / 2, 28, { align: 'center' });
       
-      pdf.setDrawColor(229, 231, 235); // gray-200
-      pdf.line(20, 26, 190, 26);
+      pdf.setDrawColor(229, 231, 235);
+      pdf.line(margin, 32, pageWidth - margin, 32);
 
-      const contentStartPos = 30;
-      pdf.addImage(imgData, 'JPEG', 0, contentStartPos, pdfWidth, pdfHeight, undefined, 'FAST');
-      heightLeft -= (pageHeight - contentStartPos);
+      let yPos = 40;
 
-      while (heightLeft > 0) {
-        position = heightLeft - pdfHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
-        heightLeft -= pageHeight;
+      for (let i = 0; i < questions.length; i++) {
+        const q = questions[i];
+        
+        // Truncate explanation to 40 words if needed (safety measure)
+        const words = q.explanation.split(/\s+/);
+        const truncatedExplanation = words.length > 40 
+          ? words.slice(0, 40).join(' ') + '...' 
+          : q.explanation;
+
+        // Question Text
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(11);
+        pdf.setTextColor(31, 41, 55); // gray-800
+        const qLines = pdf.splitTextToSize(`${i + 1}. ${q.text}`, contentWidth);
+        
+        // Check for page break
+        if (yPos + (qLines.length * 6) + 20 > pageHeight - margin) {
+          pdf.addPage();
+          yPos = 20;
+        }
+
+        pdf.text(qLines, margin, yPos);
+        yPos += (qLines.length * 6) + 2;
+
+        // Correct Answer
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(10);
+        pdf.setTextColor(22, 163, 74); // green-600
+        const correctText = `Correct Answer: ${String.fromCharCode(65 + q.correctAnswer)}. ${q.options[q.correctAnswer]}`;
+        pdf.text(correctText, margin + 5, yPos);
+        yPos += 6;
+
+        // Explanation
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(9);
+        pdf.setTextColor(75, 85, 99); // gray-600
+        const expLines = pdf.splitTextToSize(`Explanation: ${truncatedExplanation}`, contentWidth - 10);
+        
+        // Check for page break before explanation if it's long
+        if (yPos + (expLines.length * 5) + 10 > pageHeight - margin) {
+          pdf.addPage();
+          yPos = 20;
+        }
+
+        pdf.text(expLines, margin + 5, yPos);
+        yPos += (expLines.length * 5) + 10;
+
+        // Separator
+        pdf.setDrawColor(243, 244, 246);
+        pdf.line(margin, yPos - 5, pageWidth - margin, yPos - 5);
       }
 
-      pdf.save(`EduQuestAI_Review_${new Date().getTime()}.pdf`);
+      pdf.save(`EduQuestAI_Solutions_${Date.now()}.pdf`);
     } catch (error) {
       console.error('PDF generation failed:', error);
       alert('Failed to generate PDF. Please try again.');

@@ -18,6 +18,16 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const [state, setState] = useState<QuizState | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
   const [totalTimeLeft, setTotalTimeLeft] = useState(isMock ? 3600 : 900);
+
+  useEffect(() => {
+    if (isMock && syllabus?.duration) {
+      const match = syllabus.duration.match(/\d+/);
+      if (match) {
+        const minutes = parseInt(match[0], 10);
+        setTotalTimeLeft(minutes * 60);
+      }
+    }
+  }, [isMock, syllabus]);
   const [questionSeconds, setQuestionSeconds] = useState(0);
   const [isTimeBlinking, setIsTimeBlinking] = useState(false);
   
@@ -203,6 +213,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
 
   return (
     <div className="h-[calc(100vh-120px)] flex flex-col px-6 py-4 bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden">
+      {/* Header */}
       <div className="flex justify-between items-center mb-3 h-10 shrink-0">
         <div className="flex items-center space-x-3">
           <button onClick={onCancel} className="p-1 hover:bg-gray-100 rounded-full">
@@ -230,85 +241,89 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         </div>
       </div>
 
-      <div className="flex-grow flex flex-col justify-between min-h-0">
-        <div className="shrink-0 mb-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-              currentQuestion.difficulty.toLowerCase() === 'hard' ? 'bg-red-50 text-red-600 border border-red-100' :
-              currentQuestion.difficulty.toLowerCase() === 'medium' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-              'bg-green-50 text-green-600 border border-green-100'
-            }`}>
-              {currentQuestion.difficulty} Level
-            </span>
-            <button 
-              onClick={() => alert("Thank you for reporting. Our academic team will review this question.")}
-              className="text-[9px] font-black uppercase text-gray-400 hover:text-red-500 transition-colors flex items-center gap-1"
-            >
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-              Report Error
-            </button>
-          </div>
-          <h3 className="text-lg md:text-xl font-bold text-gray-900 leading-tight">
-            {currentQuestion.text}
-          </h3>
-          {currentQuestion.imageUrl && (
-            <div className="w-full max-w-md mx-auto rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
-              <img 
-                src={currentQuestion.imageUrl} 
-                alt="Question illustration" 
-                className="w-full h-auto object-contain bg-gray-50"
-                referrerPolicy="no-referrer"
-              />
+      {/* Scrollable Content Area */}
+      <div className="flex-grow overflow-y-auto pr-2 -mr-2 custom-scrollbar">
+        <div className="flex flex-col min-h-full">
+          <div className="shrink-0 mb-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
+                currentQuestion.difficulty.toLowerCase() === 'hard' ? 'bg-red-50 text-red-600 border border-red-100' :
+                currentQuestion.difficulty.toLowerCase() === 'medium' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
+                'bg-green-50 text-green-600 border border-green-100'
+              }`}>
+                {currentQuestion.difficulty} Level
+              </span>
+              <button 
+                onClick={() => alert("Thank you for reporting. Our academic team will review this question.")}
+                className="text-[9px] font-black uppercase text-gray-400 hover:text-red-500 transition-colors flex items-center gap-1"
+              >
+                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
+                Report Error
+              </button>
             </div>
-          )}
-        </div>
-
-        <div className="flex-grow flex items-center py-2 overflow-y-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full">
-            {currentQuestion.options.map((option, idx) => {
-              const isSelected = state.userAnswers[state.currentIndex] === idx;
-              const isCorrect = idx === currentQuestion.correctAnswer;
-              const showResult = !isMock && state.userAnswers[state.currentIndex] !== null;
-
-              let style = "relative px-4 py-3 rounded-xl border-2 text-left transition-all flex items-center h-full min-h-[60px] ";
-              if (isSelected) {
-                if (showResult) style += isCorrect ? "bg-green-50 border-green-500 text-green-700" : "bg-red-50 border-red-500 text-red-700";
-                else style += "bg-indigo-50 border-indigo-500 text-indigo-700";
-              } else if (showResult && isCorrect) style += "bg-green-50 border-green-500 text-green-700";
-              else style += "bg-white border-gray-100 hover:border-indigo-200 hover:bg-gray-50 text-gray-700";
-
-              return (
-                <button key={idx} onClick={() => handleAnswerSelect(idx)} disabled={showResult} className={style}>
-                  <span className={`w-5 h-5 rounded flex items-center justify-center font-bold mr-3 shrink-0 text-[10px] ${isSelected ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-400'}`}>
-                    {String.fromCharCode(65 + idx)}
-                  </span>
-                  <span className="text-xs font-semibold leading-snug">{option}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className={`transition-all duration-300 overflow-hidden ${showExplanation ? 'max-h-20 mt-2 opacity-100' : 'max-h-0 opacity-0'}`}>
-          <div className="bg-amber-50 border-l-4 border-amber-400 p-2 rounded-r-lg">
-            <p className="text-amber-900 font-medium italic text-[10px] leading-tight">"{currentQuestion.explanation}"</p>
-          </div>
-        </div>
-
-        <div className="mt-3 pt-3 border-t border-gray-100 flex justify-between items-center shrink-0">
-          <div className="text-[7px] font-black text-gray-300 uppercase tracking-widest">{isMock ? 'Examination Mode' : 'Step Practice'}</div>
-          <div className="flex space-x-2">
-            {state.currentIndex > 0 && (
-              <button onClick={() => setState({...state, currentIndex: state.currentIndex - 1})} className="px-3 py-1.5 rounded-lg border border-gray-200 font-bold text-gray-600 text-[10px]">Previous</button>
+            <h3 className="text-lg md:text-xl font-bold text-gray-900 leading-tight">
+              {currentQuestion.text}
+            </h3>
+            {currentQuestion.imageUrl && (
+              <div className="w-full max-w-2xl mx-auto rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
+                <img 
+                  src={currentQuestion.imageUrl} 
+                  alt="Question illustration" 
+                  className="w-full h-auto object-contain bg-gray-50"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
             )}
-            <button
-              onClick={handleNext}
-              disabled={state.userAnswers[state.currentIndex] === null}
-              className={`px-5 py-2 rounded-lg font-bold text-white text-[10px] transition-all ${state.userAnswers[state.currentIndex] === null ? 'bg-gray-300' : 'bg-indigo-600 shadow-md hover:scale-105'}`}
-            >
-              {state.currentIndex === state.questions.length - 1 ? 'Finish' : 'Next'}
-            </button>
           </div>
+
+          <div className="flex-grow py-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full">
+              {currentQuestion.options.map((option, idx) => {
+                const isSelected = state.userAnswers[state.currentIndex] === idx;
+                const isCorrect = idx === currentQuestion.correctAnswer;
+                const showResult = !isMock && state.userAnswers[state.currentIndex] !== null;
+
+                let style = "relative px-4 py-3 rounded-xl border-2 text-left transition-all flex items-center h-full min-h-[60px] ";
+                if (isSelected) {
+                  if (showResult) style += isCorrect ? "bg-green-50 border-green-500 text-green-700" : "bg-red-50 border-red-500 text-red-700";
+                  else style += "bg-indigo-50 border-indigo-500 text-indigo-700";
+                } else if (showResult && isCorrect) style += "bg-green-50 border-green-500 text-green-700";
+                else style += "bg-white border-gray-100 hover:border-indigo-200 hover:bg-gray-50 text-gray-700";
+
+                return (
+                  <button key={idx} onClick={() => handleAnswerSelect(idx)} disabled={showResult} className={style}>
+                    <span className={`w-5 h-5 rounded flex items-center justify-center font-bold mr-3 shrink-0 text-[10px] ${isSelected ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-400'}`}>
+                      {String.fromCharCode(65 + idx)}
+                    </span>
+                    <span className="text-xs font-semibold leading-snug">{option}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={`transition-all duration-300 overflow-hidden ${showExplanation ? 'max-h-40 mt-2 opacity-100' : 'max-h-0 opacity-0'}`}>
+            <div className="bg-amber-50 border-l-4 border-amber-400 p-3 rounded-r-lg">
+              <p className="text-amber-900 font-medium italic text-xs leading-relaxed">"{currentQuestion.explanation}"</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="mt-3 pt-3 border-t border-gray-100 flex justify-between items-center shrink-0">
+        <div className="text-[7px] font-black text-gray-300 uppercase tracking-widest">{isMock ? 'Examination Mode' : 'Step Practice'}</div>
+        <div className="flex space-x-2">
+          {state.currentIndex > 0 && (
+            <button onClick={() => setState({...state, currentIndex: state.currentIndex - 1})} className="px-3 py-1.5 rounded-lg border border-gray-200 font-bold text-gray-600 text-[10px]">Previous</button>
+          )}
+          <button
+            onClick={handleNext}
+            disabled={state.userAnswers[state.currentIndex] === null}
+            className={`px-5 py-2 rounded-lg font-bold text-white text-[10px] transition-all ${state.userAnswers[state.currentIndex] === null ? 'bg-gray-300' : 'bg-indigo-600 shadow-md hover:scale-105'}`}
+          >
+            {state.currentIndex === state.questions.length - 1 ? 'Finish' : 'Next'}
+          </button>
         </div>
       </div>
     </div>
