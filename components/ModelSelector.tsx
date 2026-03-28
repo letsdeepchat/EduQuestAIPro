@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
+import { resetKeyStates } from '../services/aiService';
 import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Key, Eye, EyeOff, CheckCircle2, AlertCircle } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -97,6 +98,22 @@ const PROVIDERS: {
   }
 ];
 
+const getEnvKey = (provider: AIProvider): string | undefined => {
+  try {
+    switch (provider) {
+      case 'google': return process.env.GEMINI_API_KEY || process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.API_KEY;
+      case 'openai': return process.env.OPENAI_API_KEY;
+      case 'anthropic': return process.env.ANTHROPIC_API_KEY;
+      case 'mistral': return process.env.MISTRAL_API_KEY;
+      case 'deepseek': return process.env.DEEPSEEK_API_KEY;
+      case 'meta': return process.env.GROQ_API_KEY || process.env.META_API_KEY;
+      default: return undefined;
+    }
+  } catch (e) {
+    return undefined;
+  }
+};
+
 const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   const [selectedProvider, setSelectedProvider] = useState<AIProvider>('google');
   const [selectedModelId, setSelectedModelId] = useState<string>(PROVIDERS[0].models[0].id);
@@ -150,7 +167,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     // Prepare all keys
     const allKeys: AIKeyEntry[] = PROVIDERS.map(p => ({
       provider: p.id,
-      key: keys[p.id] || (process.env[p.envVar] as string) || '',
+      key: keys[p.id] || getEnvKey(p.id) || '',
       status: 'active' as const,
       usageCount: 0
     })).filter(k => k.key);
@@ -164,8 +181,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     const config: AIConfig = {
       provider: selectedProvider,
       model: selectedModelId,
-      apiKey: keys[selectedProvider] || (process.env[PROVIDERS.find(p => p.id === selectedProvider)?.envVar || ''] as string) || undefined
+      apiKey: keys[selectedProvider] || getEnvKey(selectedProvider) || undefined
     };
+
+    // Reset key states in aiService to allow retrying previously failed keys
+    resetKeyStates();
 
     // Save to localStorage
     localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
@@ -278,7 +298,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
               <div className="space-y-3">
                 {PROVIDERS.map(p => {
-                  const hasEnv = !!(process.env[p.envVar]);
+                  const envKey = getEnvKey(p.id);
+                  const hasEnv = !!envKey;
                   const hasKey = !!keys[p.id] || hasEnv;
                   
                   return (

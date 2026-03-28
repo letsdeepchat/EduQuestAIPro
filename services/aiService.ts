@@ -15,6 +15,10 @@ interface KeyState {
 
 const keyStates = new Map<string, KeyState>();
 
+export const resetKeyStates = () => {
+  keyStates.clear();
+};
+
 const getKeyState = (key: string): KeyState => {
   if (!keyStates.has(key)) {
     keyStates.set(key, { usageCount: 0, isExhausted: false, isInvalid: false });
@@ -39,6 +43,31 @@ const incrementUsage = (key: string) => {
   state.usageCount++;
 };
 
+const getEnvValue = (key: string): string | undefined => {
+  try {
+    // This static access will be replaced by Vite if defined in vite.config.ts
+    if (key === 'GEMINI_API_KEY') return process.env.GEMINI_API_KEY;
+    if (key === 'GOOGLE_MAPS_PLATFORM_KEY') return process.env.GOOGLE_MAPS_PLATFORM_KEY;
+    if (key === 'API_KEY') return process.env.API_KEY;
+    if (key === 'OPENAI_API_KEY') return process.env.OPENAI_API_KEY;
+    if (key === 'ANTHROPIC_API_KEY') return process.env.ANTHROPIC_API_KEY;
+    if (key === 'MISTRAL_API_KEY') return process.env.MISTRAL_API_KEY;
+    if (key === 'DEEPSEEK_API_KEY') return process.env.DEEPSEEK_API_KEY;
+    if (key === 'GROQ_API_KEY') return process.env.GROQ_API_KEY;
+    if (key === 'META_API_KEY') return process.env.META_API_KEY;
+  } catch (e) {}
+
+  try {
+    // Fallback to dynamic access if process is polyfilled or available globally
+    const proc = (window as any).process;
+    if (proc?.env && typeof proc.env === 'object') {
+      return proc.env[key];
+    }
+  } catch (e) {}
+
+  return undefined;
+};
+
 /**
  * Gets the best available API key for a provider.
  * Prioritizes user-provided keys that aren't exhausted/invalid.
@@ -57,12 +86,12 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string
 
   // 2. Fallback to system environment variables
   const envVars: Record<AIProvider, string | undefined> = {
-    google: process.env.GEMINI_API_KEY || process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.API_KEY,
-    openai: process.env.OPENAI_API_KEY,
-    anthropic: process.env.ANTHROPIC_API_KEY,
-    mistral: process.env.MISTRAL_API_KEY,
-    deepseek: process.env.DEEPSEEK_API_KEY,
-    meta: process.env.GROQ_API_KEY || process.env.META_API_KEY
+    google: getEnvValue('GEMINI_API_KEY') || getEnvValue('GOOGLE_MAPS_PLATFORM_KEY') || getEnvValue('API_KEY'),
+    openai: getEnvValue('OPENAI_API_KEY'),
+    anthropic: getEnvValue('ANTHROPIC_API_KEY'),
+    mistral: getEnvValue('MISTRAL_API_KEY'),
+    deepseek: getEnvValue('DEEPSEEK_API_KEY'),
+    meta: getEnvValue('GROQ_API_KEY') || getEnvValue('META_API_KEY')
   };
 
   const envKey = envVars[provider];
@@ -177,7 +206,7 @@ export const formatError = (error: any): string => {
         return "Quota Exceeded: You have reached the limit for this AI model. Please try again later or switch to a different model/API key.";
       }
       if (code === 401 || code === 403 || message.includes("API key")) {
-        return "Authentication Error: Your API key is invalid or has expired. Please check your AI Core settings.";
+        return `Authentication Error: Your API key is invalid or has expired. (Details: ${message || 'Unauthorized'}). Please check your AI Core settings.`;
       }
       return message || errorMsg;
     }
@@ -198,7 +227,7 @@ export const formatError = (error: any): string => {
   }
   
   if (lowerMsg.includes("api key") || lowerMsg.includes("401") || lowerMsg.includes("403") || lowerMsg.includes("unauthorized")) {
-    return "Authentication Error: Your API key is invalid or has expired. Please check your AI Core settings.";
+    return `Authentication Error: Your API key is invalid or has expired. (Details: ${errorMsg}). Please check your AI Core settings.`;
   }
 
   if (lowerMsg.includes("entity was not found") || lowerMsg.includes("not found")) {
