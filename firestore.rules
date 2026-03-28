@@ -1,0 +1,74 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: scores
+// Document ID: auto-generated
+// Fields:
+//   - userId: string (required, immutable) - UID of the user
+//   - examType: string (required, immutable, max 50 chars) - Type of exam
+//   - score: number (required, immutable, positive) - Raw score
+//   - total: number (required, immutable, positive) - Total possible score
+//   - accuracy: number (required, immutable, 0-100) - Percentage accuracy
+//   - timestamp: timestamp (required, immutable) - When completed
+//
+// ===============================================================
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidScore(data) {
+      return data.keys().hasAll(['userId', 'examType', 'score', 'total', 'accuracy', 'timestamp']) &&
+             data.userId is string && data.userId.size() > 0 &&
+             data.examType is string && data.examType.size() > 0 && data.examType.size() <= 50 &&
+             data.score is number && data.score >= 0 &&
+             data.total is number && data.total > 0 &&
+             data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100 &&
+             data.timestamp is timestamp;
+    }
+
+    function isRecent(time) {
+      return time > request.time - duration.value(5, 'm') &&
+             time <= request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /scores/{scoreId} {
+      // Allow authenticated users to create their own scores
+      allow create: if isAuthenticated() && 
+                      isValidScore(request.resource.data) &&
+                      isOwner(request.resource.data.userId) &&
+                      isRecent(request.resource.data.timestamp);
+
+      // Allow authenticated users to read scores for ranking calculation
+      allow list: if isAuthenticated();
+      
+      // Allow users to read their own individual score documents
+      allow get: if isAuthenticated() && isOwner(resource.data.userId);
+
+      // Scores are immutable once created
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      // Basic user profile protection
+      allow read, write: if isOwner(userId);
+    }
+  }
+}

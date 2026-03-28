@@ -10,9 +10,10 @@ interface LayoutProps {
   title?: string;
   user: User | null;
   onSignIn: () => void;
+  onSignOut: () => void;
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasReviewData, title, user, onSignIn }) => {
+const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasReviewData, title, user, onSignIn, onSignOut }) => {
   return (
     <div className="min-h-screen flex flex-col">
       <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
@@ -43,9 +44,18 @@ const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasR
                 Review Paper
               </button>
               {user ? (
-                <div className="flex items-center space-x-3 pl-4 border-l border-gray-100">
+                <div className="flex items-center space-x-3 pl-4 border-l border-gray-100 group relative">
                   <img src={user.photoURL || ''} alt="" className="w-8 h-8 rounded-full border border-gray-200" referrerPolicy="no-referrer" />
                   <span className="text-sm font-bold text-gray-700">{user.displayName?.split(' ')[0]}</span>
+                  <div className="absolute top-full right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border border-gray-100 p-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200">
+                    <button 
+                      onClick={onSignOut}
+                      className="w-full text-left px-4 py-2 text-sm font-bold text-red-600 hover:bg-red-50 rounded-xl transition-colors flex items-center gap-2"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                      Sign Out
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button 

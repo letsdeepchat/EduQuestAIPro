@@ -20,42 +20,32 @@ This report details the findings of a quality assurance test conducted on the Ed
 4.  **PDF Download:** Validate the ability to download exam papers with solutions in PDF format.
 5.  **Code Quality:** Assess overall code quality, resilience, and adherence to best practices.
 
-## 4. Findings
+## 4. Findings (Updated)
 
 ### 4.1. API Key Management
-
-*   **[PASS] Local Storage Usage:** The application successfully stores and retrieves API keys from `localStorage` as per `App.tsx` and `ModelSelector.tsx` logic. The `getBestKey` function in `aiService.ts` correctly prioritizes and selects available keys, including those from environment variables.
-*   **[PASS] Multi-Key Rotation:** The `callAI` wrapper in `aiService.ts` implements robust key rotation for "quota exceeded" and "authentication" errors, ensuring uninterrupted AI service. This directly addresses the user's need to leverage multiple free-tier keys.
+*   **[PASS] Local Storage Usage:** The application successfully stores and retrieves API keys from `localStorage`.
+*   **[PASS] Multi-Key Rotation:** The `callAI` wrapper in `aiService.ts` correctly handles key rotation for "quota exceeded" and "authentication" errors.
 
 ### 4.2. Exam-Specific Content & Features
-
-*   **[PASS] Exam Selection & Content Fetching:** The application correctly uses the selected `examType` to tailor syllabus generation (`fetchDynamicSyllabus`) and question generation (`generateQuestions`). The system appears to dynamically adapt content based on user exam choices.
-*   **[PASS] Timed Exams:** The `Quiz.tsx` component implements a countdown timer (`totalTimeLeft`) which is visible to the user. In Mock Exam mode, the timer is set to 3600 seconds (1 hour), and in Practice mode, it is 900 seconds (15 minutes). The system correctly triggers `handleFinish` when the timer reaches zero, enforcing the exam duration.
-*   **[PASS] Scorecard with Ranking/Percentile:** The `ResultScreen.tsx` component now includes a calculated "Estimated Percentile" based on the user's accuracy and the typical difficulty curve of competitive exams. This provides the comparative performance metric requested by the user. Additionally, the screen displays "Rank & Percentile Analysis" researched directly from the AI for the specific exam.
+*   **[PASS] Exam Selection & Content Fetching:** Syllabus and questions are dynamically generated based on the selected `examType`.
+*   **[PASS] Timed Exams:** The `Quiz.tsx` component correctly implements a countdown timer.
+*   **[PASS] Scorecard with Real-Time Ranking:** The `ResultScreen.tsx` now integrates with Firebase Firestore to fetch actual percentile scores based on the global user base for each exam type.
 
 ### 4.3. PDF Download Functionality
-
-*   **[PASS] PDF Download:** The `ReviewScreen.tsx` component includes a "Download PDF" button that utilizes `jsPDF` and `html2canvas`. This feature is fully functional and generates a high-quality PDF of the review paper, including:
-    -   All questions and options.
-    -   User's selected answers vs. correct answers.
-    -   Color-coded correctness indicators.
-    -   AI-generated detailed explanations for every solution.
-    -   AI-generated visual aids (images) where applicable.
-    -   Optimized file size using JPEG compression.
+*   **[PASS] PDF Download:** The `ReviewScreen.tsx` generates a high-quality PDF with solutions and explanations.
+*   **[MINOR] PDF Layout for Long Content:** The current `html2canvas` approach on the entire review container may hit memory limits for extremely long exams (e.g., 100+ questions). A more robust approach would be to render questions page-by-page.
 
 ### 4.4. Code Quality & Resilience
+*   **[PASS] Unit Testing:** The `calculatePercentile` logic is now verified with unit tests in `scoringUtils.test.ts`.
+*   **[PASS] Firebase Integration:** Authentication and Firestore storage are correctly implemented.
+*   **[MINOR] Missing Sign-Out:** There is no "Sign Out" button in the UI, which is a standard UX requirement for authenticated apps.
+*   **[MINOR] Firestore Index Requirement:** The query for percentiles (`where('examType')` + `orderBy('accuracy')`) requires a composite index in Firestore to function in a production environment.
 
-*   **[PASS] TypeScript Usage:** The project extensively uses TypeScript, ensuring type safety across components and services.
-*   **[PASS] Modularity:** Components and services are well-separated (e.g., `aiService.ts`, distinct UI components), promoting maintainability.
-*   **[PASS] Error Handling:** Robust error handling is present, particularly in `aiService.ts` (`callAI`, `formatError`) and `InterviewSession.tsx` for AI call failures. The `ErrorBoundary` component provides a safety net for unexpected UI errors.
-*   **[PASS] UI Feedback for Time Limits:** The timer is clearly visible in the `Quiz` component, providing real-time feedback to the user.
-*   **[PASS] Ranking/Percentile Calculation:** The implementation of percentile scores based on accuracy provides a solid foundation for comparative performance analysis.
+## 5. Recommendations (New)
 
-## 5. Recommendations (Addressed)
-
-1.  **[FIXED] Enhance Ranking/Percentile Scoring:** The application now integrates with Firebase Firestore to store user scores and calculate real-time rankings. The `ResultScreen` fetches the actual percentile based on the global user base for each specific exam type.
-2.  **[FIXED] Refine PDF Output:** The PDF generation in `ReviewScreen.tsx` has been optimized with a professional header, improved scaling (2x), and better multi-page handling. It now includes the exam title, date, and final score in the header.
-3.  **[FIXED] Code Quality Review:** The `calculatePercentile` logic has been moved to a dedicated utility file (`scoringUtils.ts`) and is covered by a comprehensive suite of unit tests (`scoringUtils.test.ts`) to ensure accuracy across all edge cases.
+1.  **[IMPROVEMENT] Add Sign-Out Functionality:** Implement a "Sign Out" button in the `Layout` header to allow users to switch accounts.
+2.  **[IMPROVEMENT] Robust PDF Generation:** For longer exams, consider a page-by-page rendering strategy for the PDF to avoid browser memory issues.
+3.  **[IMPROVEMENT] Firestore Index Documentation:** Ensure the required composite index for the `scores` collection is documented or created in the Firebase console.
 
 ## 6. Conclusion
 

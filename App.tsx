@@ -11,7 +11,7 @@ import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry } from './types';
 import { fetchDynamicSyllabus, formatError } from './services/aiService';
-import { auth, signIn, saveScore } from './firebase';
+import { auth, signIn, saveScore, signOutUser } from './firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
 
 enum View {
@@ -60,6 +60,15 @@ const App: React.FC = () => {
       await signIn();
     } catch (err) {
       console.error("Sign in failed:", err);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutUser();
+      handleGoHome();
+    } catch (err) {
+      console.error("Sign out failed:", err);
     }
   };
 
@@ -206,6 +215,7 @@ const App: React.FC = () => {
       title={syllabus?.title || (prefs?.subject ? `${prefs.examType}: ${prefs.subject}` : prefs?.examType)}
       user={user}
       onSignIn={handleSignIn}
+      onSignOut={handleSignOut}
     >
       <ErrorBoundary>
         {error && (currentView === View.MODEL_SELECT || currentView === View.SETUP) && (

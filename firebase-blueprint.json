@@ -1,0 +1,43 @@
+{
+  "entities": {
+    "ScoreRecord": {
+      "title": "Score Record",
+      "description": "A record of a user's exam score.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the user who took the exam."
+        },
+        "examType": {
+          "type": "string",
+          "description": "The type of exam (e.g., JEE, NEET, SAT)."
+        },
+        "score": {
+          "type": "number",
+          "description": "The raw score achieved."
+        },
+        "total": {
+          "type": "number",
+          "description": "The total possible score."
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "The percentage accuracy (score/total * 100)."
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the exam was completed."
+        }
+      },
+      "required": ["userId", "examType", "score", "total", "accuracy", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/scores/{scoreId}": {
+      "schema": "ScoreRecord",
+      "description": "Collection of exam scores for all users."
+    }
+  }
+}

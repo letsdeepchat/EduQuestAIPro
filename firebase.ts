@@ -10,6 +10,7 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const googleProvider = new GoogleAuthProvider();
 
 export const signIn = () => signInWithPopup(auth, googleProvider);
+export const signOutUser = () => auth.signOut();
 
 export interface ScoreRecord {
   userId: string;
