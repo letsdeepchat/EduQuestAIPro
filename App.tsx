@@ -11,6 +11,8 @@ import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry } from './types';
 import { fetchDynamicSyllabus, formatError } from './services/aiService';
+import { auth, signIn, saveScore } from './firebase';
+import { onAuthStateChanged, User } from 'firebase/auth';
 
 enum View {
   MODEL_SELECT,
@@ -44,6 +46,22 @@ const App: React.FC = () => {
   const [lastResult, setLastResult] = useState<{ score: number; total: number } | null>(null);
   const [reviewData, setReviewData] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleSignIn = async () => {
+    try {
+      await signIn();
+    } catch (err) {
+      console.error("Sign in failed:", err);
+    }
+  };
 
   const checkAndSelectKey = async () => {
     try {
@@ -165,6 +183,10 @@ const App: React.FC = () => {
       localStorage.setItem('mastered_topics', JSON.stringify(newMastered));
     }
 
+    if (user && prefs) {
+      saveScore(user.uid, prefs.examType, score, total);
+    }
+
     setLastResult({ score, total });
     setReviewData({ questions, userAnswers, score, total });
     setCurrentView(View.RESULT);
@@ -182,6 +204,8 @@ const App: React.FC = () => {
       onReviewPaper={() => setCurrentView(View.REVIEW)} 
       hasReviewData={!!reviewData}
       title={syllabus?.title || (prefs?.subject ? `${prefs.examType}: ${prefs.subject}` : prefs?.examType)}
+      user={user}
+      onSignIn={handleSignIn}
     >
       <ErrorBoundary>
         {error && (currentView === View.MODEL_SELECT || currentView === View.SETUP) && (
@@ -277,6 +301,7 @@ const App: React.FC = () => {
             score={lastResult.score} 
             total={lastResult.total} 
             syllabus={syllabus}
+            examType={prefs?.examType}
             onRestart={() => setCurrentView(View.QUIZ)}
             onGoHome={handleGoHome}
             onReview={() => setCurrentView(View.REVIEW)}
@@ -287,6 +312,8 @@ const App: React.FC = () => {
           <ReviewScreen 
             questions={reviewData.questions}
             userAnswers={reviewData.userAnswers}
+            score={reviewData.score}
+            total={reviewData.total}
             onBack={() => setCurrentView(View.RESULT)}
           />
         )}

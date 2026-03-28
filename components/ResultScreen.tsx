@@ -1,31 +1,43 @@
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { SyllabusData } from '../types';
+import { calculatePercentile } from '../services/scoringUtils';
+import { getPercentile } from '../firebase';
 
 interface ResultScreenProps {
   score: number;
   total: number;
   syllabus?: SyllabusData | null;
+  examType?: string;
   onRestart: () => void;
   onGoHome: () => void;
   onReview: () => void;
 }
 
-const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, onRestart, onGoHome, onReview }) => {
+const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, examType, onRestart, onGoHome, onReview }) => {
+  const [percentile, setPercentile] = useState<number>(0);
+  const [loadingPercentile, setLoadingPercentile] = useState(true);
   const percentage = (score / total) * 100;
-  
-  // Mock percentile calculation based on score and exam difficulty
-  // In a real app, this would compare against other users' scores.
-  const calculatePercentile = (pct: number) => {
-    if (pct === 100) return 99.9;
-    if (pct >= 90) return 95 + (pct - 90) * 0.4;
-    if (pct >= 80) return 85 + (pct - 80) * 1.0;
-    if (pct >= 70) return 70 + (pct - 70) * 1.5;
-    if (pct >= 50) return 40 + (pct - 50) * 1.5;
-    return Math.max(5, pct * 0.8);
-  };
 
-  const percentile = calculatePercentile(percentage);
+  useEffect(() => {
+    async function fetchRanking() {
+      setLoadingPercentile(true);
+      try {
+        if (examType) {
+          const p = await getPercentile(examType, percentage);
+          setPercentile(p);
+        } else {
+          setPercentile(calculatePercentile(percentage));
+        }
+      } catch (err) {
+        console.error("Failed to fetch percentile:", err);
+        setPercentile(calculatePercentile(percentage));
+      } finally {
+        setLoadingPercentile(false);
+      }
+    }
+    fetchRanking();
+  }, [examType, percentage]);
   
   let message = "";
   let emoji = "";
@@ -54,8 +66,16 @@ const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, onR
               <div className="text-[10px] font-black text-purple-400 uppercase tracking-widest mt-2">Accuracy</div>
             </div>
             <div className="text-center p-6 bg-emerald-50 rounded-[2rem] border border-emerald-100">
-              <div className="text-4xl font-black text-emerald-600">{percentile.toFixed(1)}</div>
-              <div className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mt-2">Est. Percentile</div>
+              <div className="text-4xl font-black text-emerald-600">
+                {loadingPercentile ? (
+                  <div className="w-8 h-8 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin mx-auto"></div>
+                ) : (
+                  percentile.toFixed(1)
+                )}
+              </div>
+              <div className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mt-2">
+                {examType ? 'Global Percentile' : 'Est. Percentile'}
+              </div>
             </div>
           </div>
 

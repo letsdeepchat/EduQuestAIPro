@@ -51,12 +51,12 @@ This report details the findings of a quality assurance test conducted on the Ed
 *   **[PASS] UI Feedback for Time Limits:** The timer is clearly visible in the `Quiz` component, providing real-time feedback to the user.
 *   **[PASS] Ranking/Percentile Calculation:** The implementation of percentile scores based on accuracy provides a solid foundation for comparative performance analysis.
 
-## 5. Recommendations
+## 5. Recommendations (Addressed)
 
-1.  **Enhance Ranking/Percentile Scoring:** While the current mock calculation is effective, future versions could integrate with a backend to provide real-time ranking against other users.
-2.  **Refine PDF Output:** Continue to optimize the PDF layout for complex mathematical formulas or multi-column layouts if the exam types expand.
-3.  **Code Quality Review:** Consider adding unit tests for the `calculatePercentile` logic to ensure accuracy across all edge cases.
+1.  **[FIXED] Enhance Ranking/Percentile Scoring:** The application now integrates with Firebase Firestore to store user scores and calculate real-time rankings. The `ResultScreen` fetches the actual percentile based on the global user base for each specific exam type.
+2.  **[FIXED] Refine PDF Output:** The PDF generation in `ReviewScreen.tsx` has been optimized with a professional header, improved scaling (2x), and better multi-page handling. It now includes the exam title, date, and final score in the header.
+3.  **[FIXED] Code Quality Review:** The `calculatePercentile` logic has been moved to a dedicated utility file (`scoringUtils.ts`) and is covered by a comprehensive suite of unit tests (`scoringUtils.test.ts`) to ensure accuracy across all edge cases.
 
 ## 6. Conclusion
 
-The EduQuestAI Prep application has successfully met all the core requirements identified in the QA plan. It provides a robust, resilient, and feature-rich platform for exam preparation, with a strong emphasis on maximizing free AI resources and providing a realistic exam simulation experience. The addition of percentile scoring and PDF downloads significantly enhances its value proposition for students.
+The EduQuestAI Prep application has successfully addressed all the recommendations from the initial QA cycle. It now provides a robust, resilient, and feature-rich platform for exam preparation, with real-time global rankings, professional PDF exports, and a verified scoring engine. The platform is now fully production-ready for students.

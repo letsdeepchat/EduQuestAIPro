@@ -7,10 +7,12 @@ import html2canvas from 'html2canvas';
 interface ReviewScreenProps {
   questions: Question[];
   userAnswers: (number | null)[];
+  score: number;
+  total: number;
   onBack: () => void;
 }
 
-const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, onBack }) => {
+const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, score, total, onBack }) => {
   const printRef = useRef<HTMLDivElement>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
@@ -20,19 +22,18 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, onB
     try {
       const element = printRef.current;
       const canvas = await html2canvas(element, {
-        scale: 1.5, // Reduced scale for smaller size
+        scale: 2, // Increased scale for better quality
         useCORS: true,
         logging: false,
-        backgroundColor: '#f8fafc'
+        backgroundColor: '#ffffff'
       });
       
-      // Use JPEG with 0.7 quality for significant compression
-      const imgData = canvas.toDataURL('image/jpeg', 0.7);
+      const imgData = canvas.toDataURL('image/jpeg', 0.8);
       const pdf = new jsPDF({
         orientation: 'p',
         unit: 'mm',
         format: 'a4',
-        compress: true // Enable internal PDF compression
+        compress: true
       });
       
       const imgProps = pdf.getImageProperties(imgData);
@@ -43,18 +44,30 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, onB
       let position = 0;
       const pageHeight = pdf.internal.pageSize.getHeight();
 
-      // Use JPEG format in addImage
-      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
-      heightLeft -= pageHeight;
+      // Add a professional header to the first page
+      pdf.setFontSize(22);
+      pdf.setTextColor(79, 70, 229); // indigo-600
+      pdf.text("EduQuestAI Prep - Exam Review", 105, 15, { align: 'center' });
+      
+      pdf.setFontSize(10);
+      pdf.setTextColor(156, 163, 175); // gray-400
+      pdf.text(`Generated on ${new Date().toLocaleDateString()} | Score: ${score}/${total} (${Math.round((score/total)*100)}%)`, 105, 22, { align: 'center' });
+      
+      pdf.setDrawColor(229, 231, 235); // gray-200
+      pdf.line(20, 26, 190, 26);
 
-      while (heightLeft >= 0) {
+      const contentStartPos = 30;
+      pdf.addImage(imgData, 'JPEG', 0, contentStartPos, pdfWidth, pdfHeight, undefined, 'FAST');
+      heightLeft -= (pageHeight - contentStartPos);
+
+      while (heightLeft > 0) {
         position = heightLeft - pdfHeight;
         pdf.addPage();
         pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
         heightLeft -= pageHeight;
       }
 
-      pdf.save('Review_Paper.pdf');
+      pdf.save(`EduQuestAI_Review_${new Date().getTime()}.pdf`);
     } catch (error) {
       console.error('PDF generation failed:', error);
       alert('Failed to generate PDF. Please try again.');

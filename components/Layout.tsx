@@ -1,5 +1,6 @@
 
 import React from 'react';
+import { User } from 'firebase/auth';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -7,9 +8,11 @@ interface LayoutProps {
   onReviewPaper?: () => void;
   hasReviewData: boolean;
   title?: string;
+  user: User | null;
+  onSignIn: () => void;
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasReviewData, title }) => {
+const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasReviewData, title, user, onSignIn }) => {
   return (
     <div className="min-h-screen flex flex-col">
       <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
@@ -39,6 +42,19 @@ const Layout: React.FC<LayoutProps> = ({ children, onGoHome, onReviewPaper, hasR
               >
                 Review Paper
               </button>
+              {user ? (
+                <div className="flex items-center space-x-3 pl-4 border-l border-gray-100">
+                  <img src={user.photoURL || ''} alt="" className="w-8 h-8 rounded-full border border-gray-200" referrerPolicy="no-referrer" />
+                  <span className="text-sm font-bold text-gray-700">{user.displayName?.split(' ')[0]}</span>
+                </div>
+              ) : (
+                <button 
+                  onClick={onSignIn}
+                  className="bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-700 transition-all"
+                >
+                  Sign In
+                </button>
+              )}
             </nav>
           </div>
         </div>
