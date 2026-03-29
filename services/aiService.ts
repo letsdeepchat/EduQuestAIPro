@@ -7,6 +7,17 @@ import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, A
 
 // --- API Key Management Logic ---
 
+export interface LastAIUsage {
+  provider: AIProvider;
+  model: string;
+  keyMasked: string;
+  timestamp: number;
+}
+
+let lastAIUsage: LastAIUsage | null = null;
+
+export const getLastAIUsage = () => lastAIUsage;
+
 interface KeyState {
   usageCount: number;
   isExhausted: boolean;
@@ -125,6 +136,15 @@ async function callAI<T>(
     try {
       const result = await operation(apiKey);
       incrementUsage(apiKey);
+      
+      // Track last usage for debugging
+      lastAIUsage = {
+        provider,
+        model: prefs.aiConfig?.model || 'unknown',
+        keyMasked: apiKey.length > 8 ? `${apiKey.slice(0, 4)}...${apiKey.slice(-4)}` : '****',
+        timestamp: Date.now()
+      };
+      
       return result;
     } catch (err: any) {
       lastError = err;
@@ -250,31 +270,30 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   const prevYear = currentYear - 1;
 
   const prompt = `SEARCH GROUNDING REQUIRED: You are a world-class academic researcher. 
-  Perform an exhaustive web search for the CURRENT year (${prevYear}-${currentYear}) examination pattern, chapters, and marking scheme for:
+  Perform an exhaustive web search for the OFFICIAL and CURRENT year (${prevYear}-${currentYear}) examination pattern, chapters, and marking scheme for:
   - Exam: ${prefs.examType}
   - Class: ${prefs.className}
   - ${subjectStr}
   - Language: ${prefs.language}
 
   Based on search results, provide:
-  1. A specific title reflecting the exam, class, and year.
-  2. A summary of the latest marking scheme or exam changes found.
+  1. A specific title reflecting the exam, class, and year (e.g., "Delhi Police Constable 2025-26 Official Syllabus").
+  2. A summary of the latest marking scheme or exam changes found in OFFICIAL notifications.
   3. Total Questions (e.g., "100 Questions").
-  4. Total Marks for the exam (e.g., "400 Marks").
-  5. Duration of the exam (e.g., "180 Minutes").
-  6. Negative Marking details (e.g., "-1 per wrong answer").
-  6. Cutoff Trends: Provide the latest expected or previous year's cutoff marks.
-  7. Exam Pattern: Briefly describe the structure (e.g., "Objective MCQ, 3 Sections").
-  8. Rank Analysis: Provide a concise summary of AIR (All India Rank), State Rank, or Global Percentile trends from the last 3 years.
-  9. A breakdown of 5-7 core units/modules as they appear in the latest official syllabus.
-  10. 3-4 specific topics per unit.
-  11. A concise, high-impact "Mastery Study Plan" (3-4 sentences) for this specific exam.
-  12. Interview Eligibility: Determine if this exam has a personality test, interview, or document verification stage.
+  4. Total Marks for the exam (e.g., "100 Marks").
+  5. Duration of the exam (e.g., "90 Minutes").
+  6. Negative Marking details (e.g., "0.25 per wrong answer").
+  7. Cutoff Trends: Provide the latest expected or previous year's cutoff marks for different categories.
+  8. Exam Pattern: Describe the EXACT structure (e.g., "CBT with 4 sections: Reasoning, GK, Math, Computer").
+  9. Rank Analysis: Provide a concise summary of AIR (All India Rank) or State Rank trends.
+  10. A breakdown of 5-7 core units/modules as they appear in the LATEST OFFICIAL SYLLABUS.
+  11. 3-4 specific topics per unit.
+  12. A concise, high-impact "Mastery Study Plan" (3-4 sentences) for this specific exam.
+  13. Interview Eligibility: Determine if this exam has a personality test, interview, or document verification stage.
 
   CRITICAL INSTRUCTIONS:
-  - DO NOT use "N/A", "Varies", "TBD", or "Not Found".
-  - If exact data is not found via search, use your expert internal knowledge to provide the most realistic ESTIMATE.
-  - DEFAULT PATTERN IF UNKNOWN: 100 Questions, 400 Marks, -1 Negative Marking.
+  - DO NOT use generic descriptions. Use data from OFFICIAL sources (SSC, UPSC, State Boards, etc.).
+  - If the exam has specific sections (like Delhi Police Constable has 4 sections), you MUST reflect that in the 'sections' array.
   - Translate everything accurately into ${prefs.language}.
   - Use ONLY valid JSON.`;
 
@@ -286,7 +305,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
         contents: prompt,
         config: {
           tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -400,8 +419,14 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   } else {
     return callAI(config.provider, prefs, async (apiKey) => {
       let client;
+      const baseURL = config.baseURL || (
+        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
+        config.provider === 'deepseek' ? 'https://api.deepseek.com' :
+        undefined
+      );
+
       if (config.provider === 'openai') {
-        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'anthropic') {
         const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
         const response = await anthropic.messages.create({
@@ -444,7 +469,8 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
 export async function generateQuestions(
   topic: Topic, 
   prefs: UserPreferences, 
-  count: number = 5
+  count: number = 5,
+  syllabus?: SyllabusData | null
 ): Promise<Question[]> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
@@ -452,14 +478,29 @@ export async function generateQuestions(
   const currentYear = new Date().getFullYear();
   const prevYear = currentYear - 1;
   const subjectContext = prefs.subject ? `for ${prefs.subject}` : "";
+  
+  const syllabusContext = syllabus ? `
+  OFFICIAL SYLLABUS CONTEXT:
+  - Exam Pattern: ${syllabus.examPattern}
+  - Marking Scheme: ${syllabus.negativeMarking}
+  - Exam Info: ${syllabus.examInfo}
+  - Cutoff Trends: ${syllabus.cutoff}
+  ` : "";
+
   const prompt = `SEARCH GROUNDING REQUIRED: You are an elite question designer for ${prefs.examType}.
   Research the ACTUAL level and type of questions asked in recent (${prevYear}-${currentYear}) papers for:
   - Exam: ${prefs.examType}
   - Class: ${prefs.className}
   - Chapter/Topic: "${topic.name}" ${subjectContext}
   - Language: ${prefs.language}
+  ${syllabusContext}
 
   Generate ${count} original, high-difficulty questions matching the target exam's standard.
+  
+  CRITICAL: 
+  - Ensure the questions align with the OFFICIAL SYLLABUS and EXAM PATTERN provided above.
+  - If the exam is for a specific level (e.g., Graduation level), the questions MUST reflect that difficulty.
+  - For ${prefs.examType}, focus on the specific sub-topics and trends found in recent years.
 
   STRICT CONTENT RULES:
   1. CONCEPTUAL FOCUS: Prioritize logic, calculations, and multi-step reasoning.
@@ -479,7 +520,7 @@ export async function generateQuestions(
         contents: prompt,
         config: {
           tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.ARRAY,
@@ -504,8 +545,14 @@ export async function generateQuestions(
   } else {
     questions = await callAI(config.provider, prefs, async (apiKey) => {
       let client;
+      const baseURL = config.baseURL || (
+        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
+        config.provider === 'deepseek' ? 'https://api.deepseek.com' :
+        undefined
+      );
+
       if (config.provider === 'openai') {
-        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'anthropic') {
         const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
         const response = await anthropic.messages.create({

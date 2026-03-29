@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { Question } from '../types';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { AIStatus } from './AIStatus';
 
 interface ReviewScreenProps {
   questions: Question[];
@@ -17,84 +18,42 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
   const [isGenerating, setIsGenerating] = useState(false);
 
   const handleDownloadPDF = async () => {
+    if (!printRef.current) return;
     setIsGenerating(true);
     try {
+      // Use html2canvas to capture the content as an image to support Hindi/UTF-8
+      const canvas = await html2canvas(printRef.current, {
+        scale: 2,
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff'
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const pdf = new jsPDF({
         orientation: 'p',
         unit: 'mm',
-        format: 'a4',
-        compress: true
+        format: 'a4'
       });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
+      const imgProps = pdf.getImageProperties(imgData);
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+      
+      let heightLeft = pdfHeight;
+      let position = 0;
       const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 20;
-      const contentWidth = pageWidth - (margin * 2);
 
-      // Add Header
-      pdf.setFontSize(20);
-      pdf.setTextColor(79, 70, 229); // indigo-600
-      pdf.text("EduQuestAI Prep - Solutions", pageWidth / 2, 20, { align: 'center' });
-      
-      pdf.setFontSize(10);
-      pdf.setTextColor(107, 114, 128); // gray-500
-      pdf.text(`Generated on ${new Date().toLocaleDateString()} | Score: ${score}/${total} (${Math.round((score/total)*100)}%)`, pageWidth / 2, 28, { align: 'center' });
-      
-      pdf.setDrawColor(229, 231, 235);
-      pdf.line(margin, 32, pageWidth - margin, 32);
+      // Add first page
+      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+      heightLeft -= pageHeight;
 
-      let yPos = 40;
-
-      for (let i = 0; i < questions.length; i++) {
-        const q = questions[i];
-        
-        // Truncate explanation to 40 words if needed (safety measure)
-        const words = q.explanation.split(/\s+/);
-        const truncatedExplanation = words.length > 40 
-          ? words.slice(0, 40).join(' ') + '...' 
-          : q.explanation;
-
-        // Question Text
-        pdf.setFont("helvetica", "bold");
-        pdf.setFontSize(11);
-        pdf.setTextColor(31, 41, 55); // gray-800
-        const qLines = pdf.splitTextToSize(`${i + 1}. ${q.text}`, contentWidth);
-        
-        // Check for page break
-        if (yPos + (qLines.length * 6) + 20 > pageHeight - margin) {
-          pdf.addPage();
-          yPos = 20;
-        }
-
-        pdf.text(qLines, margin, yPos);
-        yPos += (qLines.length * 6) + 2;
-
-        // Correct Answer
-        pdf.setFont("helvetica", "bold");
-        pdf.setFontSize(10);
-        pdf.setTextColor(22, 163, 74); // green-600
-        const correctText = `Correct Answer: ${String.fromCharCode(65 + q.correctAnswer)}. ${q.options[q.correctAnswer]}`;
-        pdf.text(correctText, margin + 5, yPos);
-        yPos += 6;
-
-        // Explanation
-        pdf.setFont("helvetica", "normal");
-        pdf.setFontSize(9);
-        pdf.setTextColor(75, 85, 99); // gray-600
-        const expLines = pdf.splitTextToSize(`Explanation: ${truncatedExplanation}`, contentWidth - 10);
-        
-        // Check for page break before explanation if it's long
-        if (yPos + (expLines.length * 5) + 10 > pageHeight - margin) {
-          pdf.addPage();
-          yPos = 20;
-        }
-
-        pdf.text(expLines, margin + 5, yPos);
-        yPos += (expLines.length * 5) + 10;
-
-        // Separator
-        pdf.setDrawColor(243, 244, 246);
-        pdf.line(margin, yPos - 5, pageWidth - margin, yPos - 5);
+      // Add subsequent pages if content is longer than one page
+      while (heightLeft >= 0) {
+        position = heightLeft - pdfHeight;
+        pdf.addPage();
+        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+        heightLeft -= pageHeight;
       }
 
       pdf.save(`EduQuestAI_Solutions_${Date.now()}.pdf`);
@@ -144,6 +103,16 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
       </div>
 
       <div ref={printRef} className="space-y-6 p-4">
+        <div className="flex justify-between items-end border-b-2 border-indigo-100 pb-4 mb-8">
+          <div>
+            <h1 className="text-4xl font-black text-indigo-600 tracking-tight">EduQuestAI Prep</h1>
+            <p className="text-gray-500 font-bold">Solutions & Explanations Report</p>
+          </div>
+          <div className="text-right">
+            <AIStatus />
+            <p className="text-[10px] text-gray-400 mt-1 font-mono uppercase tracking-widest">Generated on {new Date().toLocaleDateString()}</p>
+          </div>
+        </div>
         {questions.map((q, idx) => {
           const userAnswer = userAnswers[idx];
           const isCorrect = userAnswer === q.correctAnswer;

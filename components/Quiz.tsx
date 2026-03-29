@@ -1,7 +1,10 @@
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Question, QuizState, Topic, UserPreferences, SyllabusData } from '../types';
 import { generateQuestions, formatError } from '../services/aiService';
+import { AIStatus } from './AIStatus';
+import { ChevronDown, Clock, Grid, Layout, CheckCircle2, Circle, HelpCircle, AlertTriangle } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 
 interface QuizProps {
   topic?: Topic;
@@ -18,6 +21,20 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const [state, setState] = useState<QuizState | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
   const [totalTimeLeft, setTotalTimeLeft] = useState(isMock ? 3600 : 900);
+  const [showPalette, setShowPalette] = useState(false);
+  const [showSectionMenu, setShowSectionMenu] = useState(false);
+
+  const targetTimePerQuestion = useMemo(() => {
+    if (!state || state.questions.length === 0) return 60;
+    const totalSeconds = isMock ? totalTimeLeft : 900;
+    return Math.floor(totalSeconds / state.questions.length);
+  }, [state?.questions.length, isMock]);
+
+  const getTimeStatusColor = (seconds: number) => {
+    if (seconds < targetTimePerQuestion * 0.7) return 'text-green-500';
+    if (seconds < targetTimePerQuestion) return 'text-yellow-500';
+    return 'text-red-500';
+  };
 
   useEffect(() => {
     if (isMock && syllabus?.duration) {
@@ -51,42 +68,72 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         if (isMock && syllabus?.totalQuestions) {
           const match = syllabus.totalQuestions.match(/\d+/);
           if (match) {
-            totalTargetCount = Math.min(parseInt(match[0], 10), 50); 
+            // Increase limit to 100 as requested by user
+            totalTargetCount = Math.min(parseInt(match[0], 10), 100); 
           }
         }
 
         // Initial batch of 10
         const initialCount = Math.min(totalTargetCount, 10);
-        const initialQuestions = await generateQuestions(targetTopic, prefs, initialCount);
+        const initialQuestions = await generateQuestions(targetTopic, prefs, initialCount, syllabus);
+        
+        // Assign sections if mock
+        const processedInitial = initialQuestions.map((q, idx) => {
+          if (!isMock || !syllabus?.sections) return q;
+          const sectionIdx = Math.floor((idx / totalTargetCount) * syllabus.sections.length);
+          return { ...q, section: syllabus.sections[sectionIdx].name };
+        });
 
         setState({
-          questions: initialQuestions,
+          questions: processedInitial,
           currentIndex: 0,
           score: 0,
-          userAnswers: Array(initialQuestions.length).fill(null),
+          userAnswers: Array(processedInitial.length).fill(null),
+          touchedIndices: [0],
           isComplete: false,
           startTime: Date.now()
         });
         setLoading(false);
 
-        // Background generation for the rest
+        // Background generation for the rest in batches
         if (totalTargetCount > initialCount) {
           const remainingCount = totalTargetCount - initialCount;
-          generateQuestions(targetTopic, prefs, remainingCount).then(moreQuestions => {
-            setState(prev => {
-              if (!prev || prev.isComplete) return prev;
-              const newQuestions = [...prev.questions, ...moreQuestions];
-              const newUserAnswers = [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)];
-              return {
-                ...prev,
-                questions: newQuestions,
-                userAnswers: newUserAnswers
-              };
-            });
-          }).catch(err => {
-            console.error("Background question generation failed:", err);
-            // We don't set error here because we already have initial questions
-          });
+          const batchSize = 15; // Smaller batches for reliability
+          
+          const fetchRemaining = async () => {
+            let fetchedSoFar = 0;
+            while (fetchedSoFar < remainingCount) {
+              const currentBatchSize = Math.min(batchSize, remainingCount - fetchedSoFar);
+              try {
+                const moreQuestions = await generateQuestions(targetTopic, prefs, currentBatchSize, syllabus);
+                setState(prev => {
+                  if (!prev || prev.isComplete) return prev;
+                  
+                  const startIndex = prev.questions.length;
+                  const processedMore = moreQuestions.map((q, idx) => {
+                    if (!isMock || !syllabus?.sections) return q;
+                    const globalIdx = startIndex + idx;
+                    const sectionIdx = Math.floor((globalIdx / totalTargetCount) * syllabus.sections.length);
+                    return { ...q, section: syllabus.sections[sectionIdx].name };
+                  });
+
+                  const newQuestions = [...prev.questions, ...processedMore];
+                  const newUserAnswers = [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)];
+                  return {
+                    ...prev,
+                    questions: newQuestions,
+                    userAnswers: newUserAnswers
+                  };
+                });
+                fetchedSoFar += currentBatchSize;
+              } catch (err) {
+                console.error("Background generation batch failed:", err);
+                break; // Stop if a batch fails to avoid infinite loops or excessive errors
+              }
+            }
+          };
+          
+          fetchRemaining();
         }
       } catch (err) {
         console.error(err);
@@ -121,9 +168,24 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   }, [state]);
 
   useEffect(() => {
+    if (state && !state.touchedIndices.includes(state.currentIndex)) {
+      setState(prev => prev ? {
+        ...prev,
+        touchedIndices: [...prev.touchedIndices, prev.currentIndex]
+      } : null);
+    }
     setQuestionSeconds(0);
     setIsTimeBlinking(false);
   }, [state?.currentIndex]);
+
+  const sections = useMemo(() => {
+    if (!state) return [];
+    const uniqueSections = Array.from(new Set(state.questions.map(q => q.section || 'General')));
+    return uniqueSections.map(name => ({
+      name,
+      startIndex: state.questions.findIndex(q => (q.section || 'General') === name)
+    }));
+  }, [state?.questions]);
 
   const handleFinish = () => {
     if (state) onComplete(state.score, state.questions, state.userAnswers);
@@ -151,10 +213,17 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const handleNext = () => {
     setShowExplanation(false);
     if (state!.currentIndex < state!.questions.length - 1) {
-      setState({ ...state!, currentIndex: state!.currentIndex + 1 });
+      const nextIndex = state!.currentIndex + 1;
+      setState({ ...state!, currentIndex: nextIndex });
     } else {
       handleFinish();
     }
+  };
+
+  const jumpToQuestion = (index: number) => {
+    setState(prev => prev ? { ...prev, currentIndex: index } : null);
+    setShowPalette(false);
+    setShowSectionMenu(false);
   };
 
   if (loading) {
@@ -212,34 +281,141 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const progress = ((state.currentIndex + 1) / state.questions.length) * 100;
 
   return (
-    <div className="h-[calc(100vh-120px)] flex flex-col px-6 py-4 bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden">
+    <div className="h-[calc(100vh-120px)] flex flex-col px-6 py-4 bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden relative">
       {/* Header */}
       <div className="flex justify-between items-center mb-3 h-10 shrink-0">
         <div className="flex items-center space-x-3">
           <button onClick={onCancel} className="p-1 hover:bg-gray-100 rounded-full">
             <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
-          <div>
-            <h2 className="text-xs font-bold text-gray-800 leading-none mb-1 truncate max-w-[200px]">{topic?.name || 'Mock Exam'}</h2>
-            <div className="flex items-center space-x-2">
-              <span className="text-[9px] font-bold text-indigo-600">Q {state.currentIndex + 1}/{state.questions.length}</span>
-              <div className="h-0.5 w-16 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-indigo-500 transition-all" style={{ width: `${progress}%` }}></div>
+          <div className="flex items-center gap-3">
+            <div className="hidden md:block">
+              <h2 className="text-xs font-bold text-gray-800 leading-none mb-1 truncate max-w-[150px]">{topic?.name || 'Mock Exam'}</h2>
+              <div className="flex items-center space-x-2">
+                <span className="text-[9px] font-bold text-indigo-600">Q {state.currentIndex + 1}/{state.questions.length}</span>
+                <div className="h-0.5 w-16 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="h-full bg-indigo-500 transition-all" style={{ width: `${progress}%` }}></div>
+                </div>
               </div>
             </div>
+
+            {/* Section Switcher */}
+            {isMock && sections.length > 1 && (
+              <div className="relative">
+                <button 
+                  onClick={() => setShowSectionMenu(!showSectionMenu)}
+                  className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 border border-indigo-100 rounded-xl text-indigo-700 text-[10px] font-black uppercase tracking-tight hover:bg-indigo-100 transition-all"
+                >
+                  <Layout className="w-3 h-3" />
+                  {currentQuestion.section || 'General'}
+                  <ChevronDown className={`w-3 h-3 transition-transform ${showSectionMenu ? 'rotate-180' : ''}`} />
+                </button>
+                <AnimatePresence>
+                  {showSectionMenu && (
+                    <motion.div 
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 10 }}
+                      className="absolute top-full left-0 mt-2 w-48 bg-white border border-gray-100 rounded-2xl shadow-2xl z-50 overflow-hidden"
+                    >
+                      {sections.map((s, idx) => (
+                        <button
+                          key={idx}
+                          onClick={() => jumpToQuestion(s.startIndex)}
+                          className={`w-full text-left px-4 py-3 text-[10px] font-bold uppercase tracking-tight transition-colors flex items-center justify-between ${
+                            (currentQuestion.section || 'General') === s.name ? 'bg-indigo-50 text-indigo-600' : 'text-gray-600 hover:bg-gray-50'
+                          }`}
+                        >
+                          {s.name}
+                          {(currentQuestion.section || 'General') === s.name && <CheckCircle2 className="w-3 h-3" />}
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="flex space-x-2 items-center">
+          <AIStatus />
+          
+          {/* Question Palette Toggle */}
+          <button 
+            onClick={() => setShowPalette(!showPalette)}
+            className="p-2 bg-gray-50 border border-gray-100 rounded-xl text-gray-500 hover:bg-gray-100 transition-all"
+            title="Question Palette"
+          >
+            <Grid className="w-4 h-4" />
+          </button>
+
           <div className={`px-2 py-0.5 rounded-lg border flex items-center gap-2 ${isTimeBlinking ? 'bg-red-50 border-red-200 animate-pulse' : 'bg-gray-50 border-gray-100'}`}>
-            <span className="text-[7px] font-black uppercase text-gray-400">Step</span>
+            <Clock className={`w-3 h-3 ${getTimeStatusColor(questionSeconds)}`} />
             <span className={`text-[11px] font-mono font-bold ${isTimeBlinking ? 'text-red-600' : 'text-gray-700'}`}>{formatTime(questionSeconds)}</span>
           </div>
           <div className="px-2 py-0.5 rounded-lg border bg-indigo-50 border-indigo-100 flex items-center gap-2">
-            <span className="text-[7px] font-black uppercase text-indigo-400">Test</span>
+            <span className="text-[7px] font-black uppercase text-indigo-400">Total</span>
             <span className="text-[11px] font-mono font-bold text-indigo-700">{formatTime(totalTimeLeft)}</span>
           </div>
         </div>
       </div>
+
+      {/* Question Palette Overlay */}
+      <AnimatePresence>
+        {showPalette && (
+          <motion.div
+            initial={{ opacity: 0, x: 300 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 300 }}
+            className="absolute top-0 right-0 h-full w-80 bg-white border-l border-gray-100 shadow-2xl z-[60] p-6 flex flex-col"
+          >
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-sm font-black uppercase tracking-tight text-gray-900">Question Palette</h3>
+              <button onClick={() => setShowPalette(false)} className="p-1 hover:bg-gray-100 rounded-full">
+                <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-5 gap-2 overflow-y-auto pr-2 custom-scrollbar flex-grow">
+              {state.questions.map((_, idx) => {
+                const isCurrent = state.currentIndex === idx;
+                const isAttempted = state.userAnswers[idx] !== null;
+                const isTouched = state.touchedIndices.includes(idx);
+                
+                let bgColor = "bg-gray-50 text-gray-400 border-gray-100";
+                if (isAttempted) bgColor = "bg-green-500 text-white border-green-600";
+                else if (isTouched) bgColor = "bg-yellow-400 text-white border-yellow-500";
+                if (isCurrent) bgColor = "ring-2 ring-indigo-500 ring-offset-2 " + bgColor;
+
+                return (
+                  <button
+                    key={idx}
+                    onClick={() => jumpToQuestion(idx)}
+                    className={`h-10 w-10 rounded-lg border flex items-center justify-center text-xs font-bold transition-all hover:scale-105 ${bgColor}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 pt-6 border-t border-gray-100 grid grid-cols-2 gap-4">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-green-500" />
+                <span className="text-[10px] font-bold text-gray-500 uppercase">Attempted</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-yellow-400" />
+                <span className="text-[10px] font-bold text-gray-500 uppercase">Touched</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-gray-100" />
+                <span className="text-[10px] font-bold text-gray-500 uppercase">Not Touched</span>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Scrollable Content Area */}
       <div className="flex-grow overflow-y-auto pr-2 -mr-2 custom-scrollbar">

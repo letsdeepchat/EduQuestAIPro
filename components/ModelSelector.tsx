@@ -21,6 +21,7 @@ const PROVIDERS: {
   color: string; 
   keyUrl: string;
   envVar: string;
+  baseURL?: string;
   models: { id: string; name: string; desc: string }[] 
 }[] = [
   {
@@ -67,6 +68,7 @@ const PROVIDERS: {
     color: 'text-cyan-400',
     keyUrl: 'https://platform.deepseek.com/api_keys',
     envVar: 'DEEPSEEK_API_KEY',
+    baseURL: 'https://api.deepseek.com',
     models: [
       { id: 'deepseek-v3', name: 'DeepSeek V3', desc: 'State-of-the-art MoE model for general tasks.' },
       { id: 'deepseek-r1', name: 'DeepSeek R1', desc: 'Specialized in reasoning and complex logic.' }
@@ -79,9 +81,11 @@ const PROVIDERS: {
     color: 'text-blue-600',
     keyUrl: 'https://console.groq.com/keys',
     envVar: 'GROQ_API_KEY',
+    baseURL: 'https://api.groq.com/openai/v1',
     models: [
-      { id: 'llama-3.1-405b', name: 'Llama 3.1 405B', desc: 'Open-weights giant, rivals GPT-4o.' },
-      { id: 'llama-3.1-70b', name: 'Llama 3.1 70B', desc: 'Highly capable for most reasoning tasks.' }
+      { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', desc: 'Latest versatile model, extremely fast and smart.' },
+      { id: 'llama-3.1-70b-versatile', name: 'Llama 3.1 70B', desc: 'Highly capable for most reasoning tasks.' },
+      { id: 'llama3-70b-8192', name: 'Llama 3 70B', desc: 'Proven performance for complex generation.' }
     ]
   },
   {
@@ -100,18 +104,35 @@ const PROVIDERS: {
 
 const getEnvKey = (provider: AIProvider): string | undefined => {
   try {
-    switch (provider) {
-      case 'google': return process.env.GEMINI_API_KEY || process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.API_KEY;
-      case 'openai': return process.env.OPENAI_API_KEY;
-      case 'anthropic': return process.env.ANTHROPIC_API_KEY;
-      case 'mistral': return process.env.MISTRAL_API_KEY;
-      case 'deepseek': return process.env.DEEPSEEK_API_KEY;
-      case 'meta': return process.env.GROQ_API_KEY || process.env.META_API_KEY;
-      default: return undefined;
+    // Static access for Vite replacement
+    if (provider === 'google') {
+      const gKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.API_KEY;
+      if (gKey) return gKey;
     }
-  } catch (e) {
-    return undefined;
-  }
+    if (provider === 'openai') return process.env.OPENAI_API_KEY;
+    if (provider === 'anthropic') return process.env.ANTHROPIC_API_KEY;
+    if (provider === 'mistral') return process.env.MISTRAL_API_KEY;
+    if (provider === 'deepseek') return process.env.DEEPSEEK_API_KEY;
+    if (provider === 'meta') return process.env.GROQ_API_KEY || process.env.META_API_KEY;
+  } catch (e) {}
+
+  try {
+    // Dynamic fallback if process is polyfilled
+    const proc = (window as any).process;
+    if (proc?.env && typeof proc.env === 'object') {
+      const envVars: Record<AIProvider, string | undefined> = {
+        google: proc.env.GEMINI_API_KEY || proc.env.GOOGLE_MAPS_PLATFORM_KEY || proc.env.API_KEY,
+        openai: proc.env.OPENAI_API_KEY,
+        anthropic: proc.env.ANTHROPIC_API_KEY,
+        mistral: proc.env.MISTRAL_API_KEY,
+        deepseek: proc.env.DEEPSEEK_API_KEY,
+        meta: proc.env.GROQ_API_KEY || proc.env.META_API_KEY
+      };
+      return envVars[provider];
+    }
+  } catch (e) {}
+
+  return undefined;
 };
 
 const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
@@ -181,7 +202,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     const config: AIConfig = {
       provider: selectedProvider,
       model: selectedModelId,
-      apiKey: keys[selectedProvider] || getEnvKey(selectedProvider) || undefined
+      apiKey: keys[selectedProvider] || getEnvKey(selectedProvider) || undefined,
+      baseURL: PROVIDERS.find(p => p.id === selectedProvider)?.baseURL
     };
 
     // Reset key states in aiService to allow retrying previously failed keys
@@ -344,6 +366,19 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-indigo-500/10 border border-indigo-100/10 flex items-start gap-4">
+              <AlertCircle className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
+              <div className="space-y-2">
+                <h4 className="text-xs font-black uppercase tracking-widest text-indigo-400">Shared Link & Privacy</h4>
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  API keys are stored <span className="text-white font-bold underline">locally in your browser</span>. When you share this app via a link, other users <span className="text-white font-bold underline">will NOT see your keys</span>.
+                </p>
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  To allow others to use the app without entering their own keys, you must set the keys as <span className="text-white font-bold underline">Environment Variables</span> in the AI Studio settings.
+                </p>
               </div>
             </div>
 

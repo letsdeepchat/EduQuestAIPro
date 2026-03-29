@@ -74,6 +74,7 @@ export interface Question {
   explanation: string;
   difficulty: string;
   imageUrl?: string;
+  section?: string;
 }
 
 export interface QuizState {
@@ -81,6 +82,7 @@ export interface QuizState {
   currentIndex: number;
   score: number;
   userAnswers: (number | null)[];
+  touchedIndices: number[];
   isComplete: boolean;
   startTime: number;
 }

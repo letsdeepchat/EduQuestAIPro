@@ -6,15 +6,19 @@ EduQuestAI Prep is a feature-rich application designed to provide a comprehensiv
 
 ### 1. Dynamic Syllabus Generation
 The application generates a detailed syllabus for any exam type, subject, and language.
-- **Search Grounding:** Uses Google Search grounding to research the latest exam patterns, subjects, and topics.
+- **Official Syllabus Research:** Uses deep search grounding to research the latest official notifications (SSC, UPSC, State Boards, etc.) for the current year.
 - **Structured Content:** The generated syllabus is organized into sections, each with a set of specific topics.
 - **Study Plan:** Provides a high-level study plan to guide the student's preparation.
 - **Exam Info:** Includes key details like total marks, questions, negative marking, and cutoff trends.
 - **Sources:** Lists the sources used to generate the syllabus for transparency.
 
 ### 2. Interactive Practice Quizzes
-Students can test their knowledge with AI-generated practice quizzes.
+Students can test their knowledge with AI-generated practice quizzes that simulate real exam environments.
 - **Topic-Specific:** Quizzes are generated based on the specific topics within the syllabus.
+- **Exam-Specific Alignment:** Questions are generated using the researched official syllabus context, ensuring they match the target exam's difficulty and pattern.
+- **Section Switching:** For combined papers, students can switch between sections (e.g., English, Quant, Reasoning, GA) using a dropdown menu.
+- **Question Palette:** A real-time status tracker shows which questions are Attempted (Green), Touched (Yellow), or Not Touched (Gray).
+- **Smart Time Management:** Calculates a target time per question and provides visual color-coded alerts (Green/Yellow/Red) based on the student's speed.
 - **AI-Generated Questions:** Each question is created on-the-fly, ensuring a fresh set of challenges every time.
 - **Visual Aids:** Uses Gemini Image generation to create relevant images for each question, enhancing the learning experience.
 - **Detailed Explanations:** Provides a thorough explanation for each answer, helping students learn from their mistakes.

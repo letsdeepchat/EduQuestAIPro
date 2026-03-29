@@ -162,6 +162,13 @@ const App: React.FC = () => {
     if (savedConfig) {
       try {
         const config: AIConfig = JSON.parse(savedConfig);
+        
+        // Validate model ID - if it's the old invalid one, reset to a valid default
+        if (config.model === 'gemini-2.5-flash-latest') {
+          config.model = 'gemini-3-flash-preview';
+          localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
+        }
+        
         setAiConfig(config);
         
         if (savedKeys) {
