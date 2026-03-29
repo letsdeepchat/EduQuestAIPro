@@ -69,6 +69,7 @@ export interface SyllabusData {
 export interface Question {
   id: string;
   text: string;
+  question?: string;
   options: string[];
   correctAnswer: number;
   explanation: string;

@@ -51,15 +51,24 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     if (scores.length === 0) return 99.9; // First user
     if (scores.length === 1) return 99.9; // Only current user
 
-    const lowerScores = scores.filter(s => s.accuracy < accuracy).length;
-    const sameScores = scores.filter(s => s.accuracy === accuracy).length;
+    const below = scores.filter(s => s.accuracy < accuracy).length;
+    const same = scores.filter(s => s.accuracy === accuracy).length;
     
-    // Intuitive percentile: (Number of people I did as well as or better than) / Total
-    // If I'm tied for top, I should be at 99.9%
-    const betterOrEqual = scores.filter(s => s.accuracy <= accuracy).length;
-    const percentile = (betterOrEqual / scores.length) * 100;
+    // Standard percentile formula: (Below + 0.5 * Same) / Total * 100
+    // But for a competitive exam app, users expect "Top X%" or "Better than X%"
+    // We'll use: (Number of users with score <= current) / Total * 100
+    // And for the very top, we'll use a value close to 100 but not 100.
     
-    return Math.max(5, Math.min(99.9, percentile));
+    let percentileValue = ((below + same) / scores.length) * 100;
+    
+    // If you're at the top, we want to show a high but dynamic-looking number
+    if (percentileValue >= 99.9) {
+      // Use the score itself to add a tiny bit of variation so it's not always exactly 99.9
+      const variation = (accuracy / 1000); 
+      percentileValue = 99.9 - (0.1 - variation);
+    }
+    
+    return Math.max(5, Math.min(99.9, percentileValue));
   } catch (error) {
     console.error("Error fetching ranking:", error);
     return 0; // Fallback

@@ -203,23 +203,35 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   };
 
   const handleAnswerSelect = (index: number) => {
-    if (state!.userAnswers[state!.currentIndex] !== null && !isMock) return;
-    const newState = { ...state! };
-    newState.userAnswers[state!.currentIndex] = index;
-    let newScore = 0;
-    newState.userAnswers.forEach((ans, idx) => {
-      if (ans === newState.questions[idx].correctAnswer) newScore++;
+    if (!state) return;
+    if (state.userAnswers[state.currentIndex] !== null && !isMock) return;
+    
+    setState(prev => {
+      if (!prev) return null;
+      const newUserAnswers = [...prev.userAnswers];
+      newUserAnswers[prev.currentIndex] = index;
+      
+      let newScore = 0;
+      newUserAnswers.forEach((ans, idx) => {
+        if (ans === prev.questions[idx].correctAnswer) newScore++;
+      });
+      
+      return {
+        ...prev,
+        userAnswers: newUserAnswers,
+        score: newScore
+      };
     });
-    newState.score = newScore;
-    setState(newState);
+    
     if (!isMock) setShowExplanation(true);
   };
 
   const handleNext = () => {
+    if (!state) return;
     setShowExplanation(false);
-    if (state!.currentIndex < state!.questions.length - 1) {
-      const nextIndex = state!.currentIndex + 1;
-      setState({ ...state!, currentIndex: nextIndex });
+    if (state.currentIndex < state.questions.length - 1) {
+      const nextIndex = state.currentIndex + 1;
+      setState(prev => prev ? { ...prev, currentIndex: nextIndex } : null);
     } else {
       handleFinish();
     }
@@ -230,7 +242,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [state.currentIndex]);
+  }, [state?.currentIndex]);
 
   const jumpToQuestion = (index: number) => {
     setState(prev => prev ? { ...prev, currentIndex: index } : null);
@@ -521,7 +533,12 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         <div className="text-[7px] font-black text-gray-300 uppercase tracking-widest">{isMock ? 'Examination Mode' : 'Step Practice'}</div>
         <div className="flex space-x-2">
           {state.currentIndex > 0 && (
-            <button onClick={() => setState({...state, currentIndex: state.currentIndex - 1})} className="px-3 py-1.5 rounded-lg border border-gray-200 font-bold text-gray-600 text-[10px]">Previous</button>
+            <button 
+              onClick={() => setState(prev => prev ? { ...prev, currentIndex: prev.currentIndex - 1 } : null)} 
+              className="px-3 py-1.5 rounded-lg border border-gray-200 font-bold text-gray-600 text-[10px]"
+            >
+              Previous
+            </button>
           )}
           <button
             onClick={handleNext}
