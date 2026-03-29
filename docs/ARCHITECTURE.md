@@ -19,14 +19,21 @@ The application uses React's built-in `useState`, `useReducer`, and `useContext`
 - **Quiz State:** Managed within the `Quiz.tsx` component, tracking questions, scores, and user answers.
 - **Interview Session:** Maintains a chat history and session state for real-time interaction.
 
+### 4. Data Layer (Firebase)
+The application uses Firebase for user-related data and global rankings:
+- **Authentication:** Google Login for secure student identity.
+- **Score Tracking:** Saves quiz results (score, accuracy, exam type) to Firestore.
+- **Global Percentile:** A sophisticated logic in `firebase.ts` calculates a student's rank by comparing their accuracy with up to 1000 other users in the same exam category. It uses a weighted blend of rank and accuracy for small sample sizes to ensure a high-quality user experience from the first user.
+
 ## System Components
 
 ### Frontend Layer (React + Tailwind CSS)
 - **App.tsx:** The root component that orchestrates the overall flow (Setup -> Dashboard -> Quiz/Interview).
 - **ModelSelector.tsx:** A specialized component for managing AI configurations and API keys.
 - **Dashboard.tsx:** The main hub for students to view their syllabus and start practice sessions.
-- **Quiz.tsx:** A dynamic question engine that generates and evaluates practice tests.
+- **Quiz.tsx:** A dynamic question engine with section switching and real-time status tracking.
 - **InterviewSession.tsx:** A real-time chat interface with voice support (STT/TTS).
+- **ReviewScreen.tsx:** A detailed scorecard with Global Percentile display and PDF report generation using `jspdf` and `html2canvas`.
 
 ### Service Layer (TypeScript)
 - **aiService.ts:** The "brain" of the application. It contains the logic for:

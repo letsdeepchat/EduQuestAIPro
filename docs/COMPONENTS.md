@@ -15,6 +15,7 @@ The initial screen that guides the student through the setup process.
 - **Language Selection:** Allows students to choose between English and Hindi.
 - **Class Selection:** Provides a list of classes (Class 6 - 12, Graduate, Professional).
 - **Exam Type Selection:** Categorizes exams into Olympiad, Entrance, and Competitive.
+- **State Selection:** Dynamically prompts for an Indian state when "State Police Constable" is selected.
 - **Form Validation:** Ensures all required fields are filled before proceeding.
 
 ### 3. `ModelSelector.tsx`
@@ -30,15 +31,15 @@ The main hub for students to view their syllabus and start practice sessions.
 - **Syllabus Display:** Shows the generated syllabus organized into sections and topics.
 - **Progress Tracking:** Allows students to mark topics as "Mastered."
 - **Action Buttons:** Provides buttons to start a "Practice Quiz" or an "Interview Session."
-- **Loading State:** Displays a detailed loading screen while the syllabus is being researched and generated.
+- **Loading State:** Displays a detailed loading screen with reassuring messages while the syllabus is being researched and generated.
 
 ### 5. `Quiz.tsx`
 A dynamic question engine that generates and evaluates practice tests.
 - **Question Generation:** Calls `generateQuestions` to create topic-specific questions.
-- **Timer:** Tracks the time taken for each quiz.
-- **Interactive UI:** Allows students to select answers and view immediate feedback.
+- **Section Switching:** Allows students to switch between different exam sections (e.g., GK, Math, Reasoning).
+- **Question Palette:** A real-time status tracker for all questions in the quiz.
+- **Smart Timer:** Provides visual feedback on time management per question.
 - **Visual Aids:** Displays AI-generated images for each question.
-- **Score Tracking:** Keeps track of the student's score and progress through the quiz.
 
 ### 6. `InterviewSession.tsx`
 A real-time chat interface with voice support for mock interviews.
@@ -46,12 +47,12 @@ A real-time chat interface with voice support for mock interviews.
 - **Voice Support:** Integrates Speech-to-Text (STT) and Text-to-Speech (TTS).
 - **Mentor Mode Toggle:** Allows students to switch between "Interviewer" and "Mentor" modes.
 - **Accuracy Scoring:** Displays a score and feedback for each student response.
-- **Professional UI:** Designed to simulate a formal interview environment.
 
 ### 7. `ReviewScreen.tsx`
 A detailed scorecard that shows the student's performance after a quiz.
-- **Score Summary:** Displays the final score and time taken.
+- **Score Summary:** Displays the final score, time taken, and Global Percentile.
 - **Question Review:** Shows each question, the student's answer, the correct answer, and the AI-generated explanation.
+- **PDF Generation:** Integrates `jspdf` and `html2canvas` to allow students to download their results as a professional PDF report.
 - **Action Buttons:** Allows students to "Retake Quiz" or "Back to Dashboard."
 
 ### 8. `ErrorBoundary.tsx`

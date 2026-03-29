@@ -24,10 +24,11 @@ A core feature of EduQuestAI Prep is its ability to manage multiple API keys per
 
 ### 3. Dynamic and Grounded Content
 Unlike static prep apps, EduQuestAI Prep generates content on-the-fly:
-- **Official Syllabus Research:** Researches and generates detailed syllabi for any exam type, subject, and language using deep Google Search grounding to find the latest official notifications and patterns.
+- **Official Syllabus Research:** Researches and generates detailed syllabi for any exam type, subject, and language using deep Google Search grounding to find the latest official notifications and patterns. For State Police Constable exams, students can select their specific Indian state for a localized experience.
 - **Realistic Exam Simulation:** Quizzes now feature section switching for combined papers, a question palette for status tracking (Attempted/Touched/Not Touched), and smart time management with color-coded alerts.
 - **Contextual Quizzes:** Generates practice questions tailored to the specific syllabus sections, complete with AI-generated visual aids and difficulty-level categorization.
 - **Realistic Interviews:** Conducts personality tests and mock interviews with real-time feedback, accuracy scoring, and "Mentor Mode" for guidance.
+- **Offline Review:** Students can generate and download professional PDF reports of their quiz results, including full solutions and explanations.
 
 ### 4. Student-Centric Design
 The UI is crafted to be intuitive and encouraging, with features like:

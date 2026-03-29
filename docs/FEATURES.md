@@ -7,6 +7,7 @@ EduQuestAI Prep is a feature-rich application designed to provide a comprehensiv
 ### 1. Dynamic Syllabus Generation
 The application generates a detailed syllabus for any exam type, subject, and language.
 - **Official Syllabus Research:** Uses deep search grounding to research the latest official notifications (SSC, UPSC, State Boards, etc.) for the current year.
+- **State-Specific Selection:** For "State Police Constable" exams, students can select their specific Indian state (e.g., Uttar Pradesh, Maharashtra, Delhi) to get a localized syllabus and exam pattern.
 - **Structured Content:** The generated syllabus is organized into sections, each with a set of specific topics.
 - **Study Plan:** Provides a high-level study plan to guide the student's preparation.
 - **Exam Info:** Includes key details like total marks, questions, negative marking, and cutoff trends.
@@ -24,6 +25,8 @@ Students can test their knowledge with AI-generated practice quizzes that simula
 - **Detailed Explanations:** Provides a thorough explanation for each answer, helping students learn from their mistakes.
 - **Difficulty Levels:** Questions are categorized by difficulty (Easy, Medium, Hard).
 - **Scorecard:** A detailed review screen shows the student's performance, including a score and a review of all questions.
+- **Global Percentile:** Calculates a dynamic "Global Percentile" based on the student's accuracy compared to other users in the same exam category, blended with their actual score for a more intuitive feel.
+- **PDF Report Generation:** Students can download a professional PDF report containing the full list of questions, their selected answers, correct answers, and detailed AI-generated explanations for offline review.
 
 ### 3. AI Interview Sessions
 A unique feature that prepares students for the personality test or interview stage of their exams.
