@@ -1,4 +1,6 @@
 
+@import "tailwindcss";
+
 /* Custom Scrollbar for Quiz */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
