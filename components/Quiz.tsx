@@ -59,81 +59,117 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
       try {
         const targetTopic = topic || { 
           id: 'full-mock', 
-          name: `${prefs.examType} Mock Test`, 
+          name: syllabus?.title || `${prefs.examType} Mock Test`, 
           description: 'Comprehensive Exam Simulation', 
           section: 'Mock' 
         };
         
         let totalTargetCount = isMock ? 35 : 10;
-        
-        if (isMock && syllabus?.totalQuestions) {
+        let sectionDistribution: { name: string, count: number }[] = [];
+
+        if (isMock && syllabus?.sections) {
+          // Calculate distribution from syllabus
+          sectionDistribution = syllabus.sections.map(s => ({
+            name: s.name,
+            count: s.questionCount || Math.floor(35 / syllabus.sections.length)
+          }));
+          
+          totalTargetCount = sectionDistribution.reduce((acc, s) => acc + s.count, 0);
+          // Cap at 150 for performance
+          if (totalTargetCount > 150) {
+            const scale = 150 / totalTargetCount;
+            sectionDistribution = sectionDistribution.map(s => ({
+              ...s,
+              count: Math.max(1, Math.floor(s.count * scale))
+            }));
+            totalTargetCount = sectionDistribution.reduce((acc, s) => acc + s.count, 0);
+          }
+        } else if (isMock && syllabus?.totalQuestions) {
           const match = syllabus.totalQuestions.match(/\d+/);
           if (match) {
             totalTargetCount = Math.min(parseInt(match[0], 10), 100); 
           }
         }
 
-        // Initial batch of 10
+        // Initial batch of 10 (or less if total is less)
         const initialCount = Math.min(totalTargetCount, 10);
-        const initialQuestions = await generateQuestions(targetTopic, prefs, initialCount, syllabus);
-        
-        // Assign sections if mock
-        const processedInitial = initialQuestions.map((q, idx) => {
-          if (!isMock || !syllabus?.sections) return q;
-          const sectionIdx = Math.floor((idx / totalTargetCount) * syllabus.sections.length);
-          return { ...q, section: syllabus.sections[sectionIdx].name };
-        });
+        let initialQuestions: Question[] = [];
+
+        if (isMock && sectionDistribution.length > 0) {
+          // Get a mix for the initial batch
+          const firstSection = sectionDistribution[0];
+          const countForFirst = Math.min(initialCount, firstSection.count);
+          initialQuestions = await generateQuestions(targetTopic, prefs, countForFirst, syllabus, firstSection.name);
+          initialQuestions = initialQuestions.map(q => ({ ...q, section: firstSection.name }));
+        } else {
+          initialQuestions = await generateQuestions(targetTopic, prefs, initialCount, syllabus);
+        }
 
         setState({
-          questions: processedInitial,
+          questions: initialQuestions,
           currentIndex: 0,
           score: 0,
-          userAnswers: Array(processedInitial.length).fill(null),
+          userAnswers: Array(initialQuestions.length).fill(null),
           touchedIndices: [0],
           isComplete: false,
           startTime: Date.now()
         });
         setLoading(false);
 
-        // Background generation for the rest in smaller batches for reliability
-        if (totalTargetCount > initialCount) {
-          const remainingCount = totalTargetCount - initialCount;
-          const batchSize = 5; // Smaller batches for reliability
-          
+        // Background generation for the rest
+        if (totalTargetCount > initialQuestions.length) {
           const fetchRemaining = async () => {
-            let fetchedSoFar = 0;
-            while (fetchedSoFar < remainingCount) {
-              // Add a small delay between batches to avoid rate limits
-              await new Promise(resolve => setTimeout(resolve, 1500));
-              
-              const currentBatchSize = Math.min(batchSize, remainingCount - fetchedSoFar);
-              try {
-                const moreQuestions = await generateQuestions(targetTopic, prefs, currentBatchSize, syllabus);
-                setState(prev => {
-                  if (!prev || prev.isComplete) return prev;
-                  
-                  const startIndex = prev.questions.length;
-                  const processedMore = moreQuestions.map((q, idx) => {
-                    if (!isMock || !syllabus?.sections) return q;
-                    const globalIdx = startIndex + idx;
-                    const sectionIdx = Math.floor((globalIdx / totalTargetCount) * syllabus.sections.length);
-                    return { ...q, section: syllabus.sections[sectionIdx].name };
+            if (isMock && sectionDistribution.length > 0) {
+              // Generate section by section
+              for (const section of sectionDistribution) {
+                let fetchedForSection = (section.name === sectionDistribution[0].name) ? initialQuestions.length : 0;
+                const remainingForSection = section.count - fetchedForSection;
+                
+                let currentBatchFetched = 0;
+                while (currentBatchFetched < remainingForSection) {
+                  const batchSize = Math.min(5, remainingForSection - currentBatchFetched);
+                  try {
+                    const moreQuestions = await generateQuestions(targetTopic, prefs, batchSize, syllabus, section.name);
+                    const processedMore = moreQuestions.map(q => ({ ...q, section: section.name }));
+                    
+                    setState(prev => {
+                      if (!prev || prev.isComplete) return prev;
+                      return {
+                        ...prev,
+                        questions: [...prev.questions, ...processedMore],
+                        userAnswers: [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)]
+                      };
+                    });
+                    currentBatchFetched += batchSize;
+                    await new Promise(resolve => setTimeout(resolve, 1500));
+                  } catch (err) {
+                    console.error(`Failed to fetch batch for ${section.name}:`, err);
+                    await new Promise(resolve => setTimeout(resolve, 3000));
+                  }
+                }
+              }
+            } else {
+              // Generic background generation
+              const remainingCount = totalTargetCount - initialCount;
+              let fetchedSoFar = 0;
+              while (fetchedSoFar < remainingCount) {
+                const batchSize = Math.min(5, remainingCount - fetchedSoFar);
+                try {
+                  const moreQuestions = await generateQuestions(targetTopic, prefs, batchSize, syllabus);
+                  setState(prev => {
+                    if (!prev || prev.isComplete) return prev;
+                    return {
+                      ...prev,
+                      questions: [...prev.questions, ...moreQuestions],
+                      userAnswers: [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)]
+                    };
                   });
-
-                  const newQuestions = [...prev.questions, ...processedMore];
-                  const newUserAnswers = [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)];
-                  return {
-                    ...prev,
-                    questions: newQuestions,
-                    userAnswers: newUserAnswers
-                  };
-                });
-                fetchedSoFar += currentBatchSize;
-              } catch (err) {
-                console.error("Background generation batch failed:", err);
-                // Try again for this batch after a longer delay
-                await new Promise(resolve => setTimeout(resolve, 3000));
-                continue; 
+                  fetchedSoFar += batchSize;
+                  await new Promise(resolve => setTimeout(resolve, 1500));
+                } catch (err) {
+                  console.error("Background generation batch failed:", err);
+                  await new Promise(resolve => setTimeout(resolve, 3000));
+                }
               }
             }
           };

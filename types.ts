@@ -71,6 +71,7 @@ export interface SyllabusData {
     icon: string;
     description: string;
     topics: Topic[];
+    questionCount?: number;
   }[];
   sources?: { title: string; uri: string }[];
 }

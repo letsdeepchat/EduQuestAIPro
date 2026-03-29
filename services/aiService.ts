@@ -305,11 +305,13 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   11. 3-4 specific topics per unit. Each topic MUST have a unique 'id' (e.g., 'unit1-topic1').
   12. A concise, high-impact "Mastery Study Plan" (3-4 sentences) for this specific exam.
   13. Interview Eligibility: Determine if this exam has a personality test, interview, or document verification stage.
+  14. Section-wise Question Distribution: For each unit/section, provide the approximate number of questions asked in the actual exam (e.g., "Reasoning: 25 questions").
 
   CRITICAL INSTRUCTIONS:
   - DO NOT use generic descriptions. Use data from OFFICIAL sources (SSC, UPSC, State Boards, etc.).
   - ICONS: For the 'icon' field in sections, use ONLY a single relevant EMOJI (e.g., "🧠", "📊", "💻"). DO NOT use image URLs or dummy links.
   - OFFICIAL LINKS: Ensure the search grounding identifies the official notification URL or official board website.
+  - DYNAMIC EXAM: The 'questionCount' for each section MUST accurately reflect the official exam pattern.
   - If the exam has specific sections (like Delhi Police Constable has 4 sections), you MUST reflect that in the 'sections' array.
   - Translate everything accurately into ${prefs.language}.
   - Use ONLY valid JSON.`;
@@ -398,6 +400,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
                       name: { type: Type.STRING },
                       icon: { type: Type.STRING },
                       description: { type: Type.STRING },
+                      questionCount: { type: Type.INTEGER },
                       topics: {
                         type: Type.ARRAY,
                         items: {
@@ -461,6 +464,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
             "name": "string",
             "icon": "string",
             "description": "string",
+            "questionCount": number,
             "topics": [
               {
                 "id": "string",
@@ -549,7 +553,8 @@ export async function generateQuestions(
   topic: Topic, 
   prefs: UserPreferences, 
   count: number = 5,
-  syllabus?: SyllabusData | null
+  syllabus?: SyllabusData | null,
+  sectionName?: string
 ): Promise<Question[]> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
@@ -567,6 +572,11 @@ export async function generateQuestions(
   - Cutoff Trends: ${syllabus.cutoff}
   ` : "";
 
+  const sectionContext = sectionName ? `
+  TARGET SECTION: "${sectionName}"
+  Focus ONLY on questions relevant to this section of the ${prefs.examType} exam.
+  ` : "";
+
   const prompt = `SEARCH GROUNDING REQUIRED: You are an elite question designer for ${prefs.examType}.
   Research the ACTUAL level and type of questions asked in recent (${prevYear}-${currentYear}) papers for:
   - Exam: ${prefs.examType} ${stateContext}
@@ -574,6 +584,7 @@ export async function generateQuestions(
   - Chapter/Topic: "${topic.name}" ${subjectContext}
   - Language: ${prefs.language}
   ${syllabusContext}
+  ${sectionContext}
 
   Generate ${count} original, high-difficulty questions matching the target exam's standard.
   
