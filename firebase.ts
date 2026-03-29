@@ -49,12 +49,16 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     const scores = snapshot.docs.map(doc => doc.data() as ScoreRecord);
     
     if (scores.length === 0) return 99.9; // First user
+    if (scores.length === 1) return 99.9; // Only current user
 
     const lowerScores = scores.filter(s => s.accuracy < accuracy).length;
     const sameScores = scores.filter(s => s.accuracy === accuracy).length;
     
-    // Standard percentile formula: (L + 0.5S) / N * 100
-    const percentile = ((lowerScores + 0.5 * sameScores) / scores.length) * 100;
+    // Intuitive percentile: (Number of people I did as well as or better than) / Total
+    // If I'm tied for top, I should be at 99.9%
+    const betterOrEqual = scores.filter(s => s.accuracy <= accuracy).length;
+    const percentile = (betterOrEqual / scores.length) * 100;
+    
     return Math.max(5, Math.min(99.9, percentile));
   } catch (error) {
     console.error("Error fetching ranking:", error);

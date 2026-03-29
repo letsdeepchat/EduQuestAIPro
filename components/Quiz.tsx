@@ -23,6 +23,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const [totalTimeLeft, setTotalTimeLeft] = useState(isMock ? 3600 : 900);
   const [showPalette, setShowPalette] = useState(false);
   const [showSectionMenu, setShowSectionMenu] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const targetTimePerQuestion = useMemo(() => {
     if (!state || state.questions.length === 0) return 60;
@@ -224,6 +225,13 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
     }
   };
 
+  // Reset scroll position when question changes
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [state.currentIndex]);
+
   const jumpToQuestion = (index: number) => {
     setState(prev => prev ? { ...prev, currentIndex: index } : null);
     setShowPalette(false);
@@ -282,6 +290,15 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   }
 
   const currentQuestion = state.questions[state.currentIndex];
+
+  if (!currentQuestion) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
+        <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+        <p className="text-gray-500 font-bold">Loading question...</p>
+      </div>
+    );
+  }
   const progress = ((state.currentIndex + 1) / state.questions.length) * 100;
 
   return (
@@ -428,7 +445,10 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
       </AnimatePresence>
 
       {/* Scrollable Content Area */}
-      <div className="flex-grow overflow-y-auto pr-2 -mr-2 custom-scrollbar">
+      <div 
+        ref={scrollContainerRef}
+        className="flex-grow overflow-y-auto pr-2 -mr-2 custom-scrollbar"
+      >
         <div className="flex flex-col min-h-full">
           <div className="shrink-0 mb-4 space-y-4">
             <div className="flex items-center justify-between">
@@ -448,7 +468,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
               </button>
             </div>
             <h3 className="text-lg md:text-xl font-bold text-gray-900 leading-tight">
-              {currentQuestion.text}
+              {currentQuestion.text || currentQuestion.question || "Question text not available."}
             </h3>
             {currentQuestion.imageUrl && (
               <div className="w-full max-w-2xl mx-auto rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
