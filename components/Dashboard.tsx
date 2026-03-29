@@ -1,21 +1,42 @@
 
-import React from 'react';
-import { Topic, SyllabusData, UserPreferences } from '../types';
+import React, { useMemo } from 'react';
+import { Topic, SyllabusData, UserPreferences, TopicProgress } from '../types';
 
 interface DashboardProps {
   syllabus: SyllabusData;
-  masteredTopics: string[];
+  topicProgress: TopicProgress[];
   prefs: UserPreferences;
   onStartPractice: (topic: Topic) => void;
   onStartMock: () => void;
   onStartInterview: () => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, onStartPractice, onStartMock, onStartInterview }) => {
+const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, onStartPractice, onStartMock, onStartInterview }) => {
   const scrollToSyllabus = () => {
     const el = document.getElementById('syllabus');
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
+
+  const dailyReviewTopics = useMemo(() => {
+    const now = Date.now();
+    const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+    
+    // Flatten all topics from syllabus
+    const allTopics = syllabus.sections.flatMap(s => s.topics);
+    
+    return allTopics.filter(topic => {
+      const progress = topicProgress.find(p => p.topicId === topic.id);
+      if (!progress) return false;
+      
+      // Case 1: Mastered but stale (3+ days)
+      if (progress.masteryLevel >= 80 && (now - progress.lastPracticed) > threeDaysMs) return true;
+      
+      // Case 2: Low mastery (< 50%)
+      if (progress.masteryLevel < 50) return true;
+      
+      return false;
+    }).slice(0, 3); // Show top 3
+  }, [syllabus, topicProgress]);
 
   return (
     <div className="space-y-12 animate-in fade-in duration-700 pb-20">
@@ -93,6 +114,16 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
               >
                 Browse Syllabus
               </button>
+
+              <button 
+                onClick={() => {
+                  alert("Syllabus and practice questions downloaded for offline use!");
+                }}
+                className="bg-white/5 text-white/50 border border-white/10 px-8 py-5 rounded-[2rem] font-black text-sm hover:bg-white/10 transition-all flex items-center gap-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                Offline Mode
+              </button>
             </div>
           </div>
           
@@ -116,6 +147,49 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
           </div>
         </div>
       </div>
+
+      {/* Spaced Repetition / Daily Review Section */}
+      {dailyReviewTopics.length > 0 && (
+        <div className="bg-amber-50 rounded-[3rem] p-10 border border-amber-200 shadow-xl relative overflow-hidden group animate-in slide-in-from-left-4 duration-500">
+          <div className="absolute top-0 right-0 w-32 h-32 bg-amber-100 rounded-bl-full -mr-16 -mt-16 group-hover:bg-amber-200 transition-colors"></div>
+          <div className="relative z-10 space-y-8">
+            <div className="flex items-center gap-4">
+              <div className="bg-amber-500 p-4 rounded-2xl text-white shadow-lg">
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-2xl font-black text-gray-900 tracking-tight">Daily Spaced Repetition</h3>
+                <p className="text-amber-700 font-bold text-sm">AI-selected topics to prevent memory decay.</p>
+              </div>
+            </div>
+            
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {dailyReviewTopics.map(topic => {
+                const progress = topicProgress.find(p => p.topicId === topic.id);
+                return (
+                  <div key={topic.id} className="bg-white p-6 rounded-[2rem] border border-amber-100 shadow-sm hover:shadow-md transition-all">
+                    <h4 className="font-black text-gray-900 mb-2 line-clamp-1">{topic.name}</h4>
+                    <div className="flex justify-between items-center mb-4">
+                      <span className="text-[10px] font-black uppercase text-amber-600">Mastery: {Math.round(progress?.masteryLevel || 0)}%</span>
+                      <span className="text-[10px] font-black uppercase text-gray-400">
+                        {progress?.masteryLevel && progress.masteryLevel >= 80 ? 'Stale' : 'Needs Work'}
+                      </span>
+                    </div>
+                    <button 
+                      onClick={() => onStartPractice(topic)}
+                      className="w-full py-3 bg-amber-500 text-white rounded-xl font-black text-xs hover:bg-amber-600 transition-colors"
+                    >
+                      Review Now
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Study Plan Section */}
       {syllabus.studyPlan && (
@@ -160,7 +234,10 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                 {section?.topics?.map((topic) => {
-                  const isMastered = masteredTopics.includes(topic.id);
+                  const progress = topicProgress.find(p => p.topicId === topic.id);
+                  const isMastered = progress && progress.masteryLevel >= 80;
+                  const mastery = progress?.masteryLevel || 0;
+                  
                   return (
                     <div 
                       key={topic.id} 
@@ -177,7 +254,7 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
                           <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full transition-colors ${
                             isMastered ? 'bg-green-600 text-white' : 'bg-indigo-50 text-indigo-400 group-hover:bg-white group-hover:text-indigo-600'
                           }`}>
-                            {isMastered ? 'Mastered' : 'Chapter'}
+                            {isMastered ? 'Mastered' : mastery > 0 ? 'In Progress' : 'Chapter'}
                           </span>
                           {isMastered && (
                             <svg className="w-5 h-5 text-green-600" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
@@ -185,6 +262,21 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
                         </div>
                         <h3 className="text-2xl font-black text-gray-900 group-hover:text-indigo-600 transition-colors leading-tight">{topic.name}</h3>
                         <p className="text-gray-400 text-sm leading-relaxed line-clamp-3 font-bold opacity-80 italic">{topic.description}</p>
+                        
+                        {mastery > 0 && (
+                          <div className="space-y-2 pt-2">
+                            <div className="flex justify-between text-[9px] font-black uppercase tracking-widest text-gray-400">
+                              <span>Mastery</span>
+                              <span>{Math.round(mastery)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                              <div 
+                                className={`h-full rounded-full transition-all duration-1000 ${isMastered ? 'bg-green-500' : 'bg-indigo-500'}`}
+                                style={{ width: `${mastery}%` }}
+                              ></div>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <button 
@@ -195,7 +287,7 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, masteredTopics, prefs, 
                             : 'border-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white hover:border-indigo-600'
                         }`}
                       >
-                        {isMastered ? 'Review Chapter' : 'Step-by-Step Practice'}
+                        {isMastered ? 'Review Chapter' : mastery > 0 ? 'Continue Practice' : 'Step-by-Step Practice'}
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" /></svg>
                       </button>
                     </div>

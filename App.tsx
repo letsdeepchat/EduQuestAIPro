@@ -9,7 +9,7 @@ import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
 import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
-import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry } from './types';
+import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
 import { fetchDynamicSyllabus, formatError } from './services/aiService';
 import { auth, signIn, saveScore, signOutUser } from './firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -150,11 +150,27 @@ const App: React.FC = () => {
     setCurrentView(View.QUIZ);
   };
 
-  const [masteredTopics, setMasteredTopics] = useState<string[]>([]);
+  const [topicProgress, setTopicProgress] = useState<TopicProgress[]>([]);
 
   useEffect(() => {
-    const saved = localStorage.getItem('mastered_topics');
-    if (saved) setMasteredTopics(JSON.parse(saved));
+    const saved = localStorage.getItem('topic_progress');
+    if (saved) {
+      setTopicProgress(JSON.parse(saved));
+    } else {
+      // Migration from old masteredTopics if exists
+      const oldMastered = localStorage.getItem('mastered_topics');
+      if (oldMastered) {
+        const ids: string[] = JSON.parse(oldMastered);
+        const migrated: TopicProgress[] = ids.map(id => ({
+          topicId: id,
+          lastPracticed: Date.now(),
+          masteryLevel: 100,
+          attempts: 1
+        }));
+        setTopicProgress(migrated);
+        localStorage.setItem('topic_progress', JSON.stringify(migrated));
+      }
+    }
 
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
     const savedKeys = localStorage.getItem('edu_quest_all_keys');
@@ -193,10 +209,17 @@ const App: React.FC = () => {
     const total = questions.length;
     const percentage = (score / total) * 100;
     
-    if (selectedTopic && percentage >= 80) {
-      const newMastered = [...new Set([...masteredTopics, selectedTopic.id])];
-      setMasteredTopics(newMastered);
-      localStorage.setItem('mastered_topics', JSON.stringify(newMastered));
+    if (selectedTopic) {
+      const existing = topicProgress.find(p => p.topicId === selectedTopic.id);
+      const newProgress: TopicProgress = {
+        topicId: selectedTopic.id,
+        lastPracticed: Date.now(),
+        masteryLevel: existing ? Math.max(existing.masteryLevel, percentage) : percentage,
+        attempts: (existing?.attempts || 0) + 1
+      };
+      const updated = [...topicProgress.filter(p => p.topicId !== selectedTopic.id), newProgress];
+      setTopicProgress(updated);
+      localStorage.setItem('topic_progress', JSON.stringify(updated));
     }
 
     if (user && prefs) {
@@ -287,7 +310,7 @@ const App: React.FC = () => {
         {currentView === View.DASHBOARD && syllabus && prefs && (
           <Dashboard 
             syllabus={syllabus}
-            masteredTopics={masteredTopics}
+            topicProgress={topicProgress}
             prefs={prefs}
             onStartPractice={handleStartPractice} 
             onStartMock={handleStartMock} 

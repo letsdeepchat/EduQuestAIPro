@@ -29,6 +29,13 @@ export interface AIConfig {
   baseURL?: string;
 }
 
+export interface TopicProgress {
+  topicId: string;
+  lastPracticed: number;
+  masteryLevel: number; // 0-100
+  attempts: number;
+}
+
 export interface UserPreferences {
   language: string;
   className: string;
@@ -37,6 +44,7 @@ export interface UserPreferences {
   state?: string;
   aiConfig?: AIConfig;
   apiKeys?: AIKeyEntry[];
+  progress?: TopicProgress[];
 }
 
 export interface Topic {

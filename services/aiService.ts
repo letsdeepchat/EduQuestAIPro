@@ -181,20 +181,33 @@ export const extractJSON = (text: string) => {
     let cleanedText = text.trim();
     
     // Remove markdown code blocks if present
-    if (cleanedText.startsWith("```json")) {
-      cleanedText = cleanedText.replace(/^```json\n?/, "").replace(/\n?```$/, "");
-    } else if (cleanedText.startsWith("```")) {
-      cleanedText = cleanedText.replace(/^```\n?/, "").replace(/\n?```$/, "");
+    cleanedText = cleanedText.replace(/```json\n?|```\n?/g, "").replace(/\n?```/g, "");
+
+    // Find the first { or [ and the last } or ]
+    const firstBrace = cleanedText.indexOf('{');
+    const firstBracket = cleanedText.indexOf('[');
+    const lastBrace = cleanedText.lastIndexOf('}');
+    const lastBracket = cleanedText.lastIndexOf(']');
+
+    let start = -1;
+    let end = -1;
+
+    if (firstBrace !== -1 && (firstBracket === -1 || firstBrace < firstBracket)) {
+      start = firstBrace;
+      end = lastBrace;
+    } else if (firstBracket !== -1) {
+      start = firstBracket;
+      end = lastBracket;
     }
 
-    const match = cleanedText.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
-    if (match) {
+    if (start !== -1 && end !== -1 && end > start) {
+      const jsonStr = cleanedText.substring(start, end + 1);
       try {
-        return JSON.parse(match[0]);
+        return JSON.parse(jsonStr);
       } catch (e2) {
         // One last attempt: try to fix trailing commas or common issues
         try {
-          const fixed = match[0]
+          const fixed = jsonStr
             .replace(/,\s*([\]\}])/g, '$1') // remove trailing commas
             .replace(/(\w+):/g, '"$1":'); // quote unquoted keys
           return JSON.parse(fixed);
@@ -289,7 +302,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   8. Exam Pattern: Describe the EXACT structure (e.g., "CBT with 4 sections: Reasoning, GK, Math, Computer").
   9. Rank Analysis: Provide a concise summary of AIR (All India Rank) or State Rank trends.
   10. A breakdown of 5-7 core units/modules as they appear in the LATEST OFFICIAL SYLLABUS.
-  11. 3-4 specific topics per unit.
+  11. 3-4 specific topics per unit. Each topic MUST have a unique 'id' (e.g., 'unit1-topic1').
   12. A concise, high-impact "Mastery Study Plan" (3-4 sentences) for this specific exam.
   13. Interview Eligibility: Determine if this exam has a personality test, interview, or document verification stage.
 

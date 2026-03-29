@@ -48,8 +48,10 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     const snapshot = await getDocs(q);
     const scores = snapshot.docs.map(doc => doc.data() as ScoreRecord);
     
-    if (scores.length === 0) return 99.9; // First user
-    if (scores.length === 1) return 99.9; // Only current user
+    // If no other scores, base it purely on accuracy but keep it dynamic
+    if (scores.length === 0) {
+      return Math.max(0.1, Math.min(99.9, accuracy));
+    }
 
     const below = scores.filter(s => s.accuracy < accuracy).length;
     const same = scores.filter(s => s.accuracy === accuracy).length;

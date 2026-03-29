@@ -25,6 +25,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const [isVoiceEnabled, setIsVoiceEnabled] = useState(true);
   const [hasStarted, setHasStarted] = useState(false);
   const [isAskMode, setIsAskMode] = useState(false);
+  const [isVoiceOnly, setIsVoiceOnly] = useState(false);
   const chatRef = useRef<any>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -40,6 +41,13 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const speak = async (text: string) => {
     if (!isVoiceEnabled) return;
     
+    // Auto-start recognition after AI speaks if in voice-only mode
+    const onEnd = () => {
+      if (isVoiceOnly && !isRecording) {
+        setTimeout(() => toggleRecording(), 500);
+      }
+    };
+
     const tryTTS = async (modelName: string) => {
       const apiKey = getBestKey('google', prefs);
       if (!apiKey) throw new Error("No Google API key for TTS");
@@ -87,6 +95,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
           const source = audioContext.createBufferSource();
           source.buffer = audioBuffer;
           source.connect(audioContext.destination);
+          source.onended = onEnd;
           source.start(0);
         } catch (decodeError) {
           const pcmData = new Int16Array(bytes.buffer);
@@ -98,6 +107,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
           const source = audioContext.createBufferSource();
           source.buffer = audioBuffer;
           source.connect(audioContext.destination);
+          source.onended = onEnd;
           source.start(0);
         }
       }
@@ -108,6 +118,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = prefs.language === 'English' ? 'en-US' : 
                         prefs.language === 'Hindi' ? 'hi-IN' : 'en-US';
+        utterance.onend = onEnd;
         window.speechSynthesis.speak(utterance);
       }
     }
@@ -342,6 +353,13 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         </div>
         <div className="flex items-center gap-3">
           <button 
+            onClick={() => setIsVoiceOnly(!isVoiceOnly)}
+            className={`p-2 rounded-full transition-all ${isVoiceOnly ? 'bg-amber-400 text-white' : 'bg-white/20 text-white'}`}
+            title={isVoiceOnly ? "Exit Immersive Mode" : "Enter Immersive Mode"}
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+          </button>
+          <button 
             onClick={() => setIsVoiceEnabled(!isVoiceEnabled)}
             className={`p-2 rounded-full transition-all ${isVoiceEnabled ? 'bg-white/20 text-white' : 'bg-red-500/20 text-red-200'}`}
             title={isVoiceEnabled ? "Mute AI Voice" : "Unmute AI Voice"}
@@ -380,6 +398,43 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
               {isLoading ? 'Initializing...' : 'Begin Interview Session'}
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
             </button>
+          </div>
+        ) : isVoiceOnly ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-12 text-center space-y-12 bg-indigo-900 text-white z-30">
+            <div className="relative">
+              <div className={`w-48 h-48 rounded-full border-8 border-white/10 flex items-center justify-center transition-all duration-500 ${isRecording ? 'scale-110 border-indigo-400' : 'scale-100'}`}>
+                <div className={`w-32 h-32 rounded-full bg-indigo-600 flex items-center justify-center shadow-2xl ${isRecording ? 'animate-pulse' : ''}`}>
+                  <svg className="w-16 h-16 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
+                </div>
+                {isRecording && (
+                  <div className="absolute inset-0 rounded-full border-4 border-indigo-400 animate-ping opacity-50"></div>
+                )}
+              </div>
+            </div>
+            
+            <div className="space-y-6">
+              <h3 className="text-4xl font-black tracking-tight">
+                {isRecording ? "Listening to you..." : isLoading ? "AI is thinking..." : "AI is speaking..."}
+              </h3>
+              <p className="text-indigo-200 font-bold text-xl max-w-lg mx-auto leading-relaxed">
+                {messages[messages.length - 1]?.role === 'model' ? messages[messages.length - 1].text : "Speak naturally, the AI is listening."}
+              </p>
+            </div>
+
+            <div className="flex gap-4">
+              <button 
+                onClick={toggleRecording}
+                className={`px-10 py-5 rounded-full font-black text-lg transition-all ${isRecording ? 'bg-red-500 text-white' : 'bg-white text-indigo-900'}`}
+              >
+                {isRecording ? "Stop Speaking" : "Start Speaking"}
+              </button>
+              <button 
+                onClick={() => setIsVoiceOnly(false)}
+                className="px-10 py-5 rounded-full font-black text-lg bg-white/10 text-white border border-white/20 hover:bg-white/20"
+              >
+                Exit Immersive Mode
+              </button>
+            </div>
           </div>
         ) : (
           <>
