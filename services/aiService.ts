@@ -308,6 +308,8 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
 
   CRITICAL INSTRUCTIONS:
   - DO NOT use generic descriptions. Use data from OFFICIAL sources (SSC, UPSC, State Boards, etc.).
+  - ICONS: For the 'icon' field in sections, use ONLY a single relevant EMOJI (e.g., "🧠", "📊", "💻"). DO NOT use image URLs or dummy links.
+  - OFFICIAL LINKS: Ensure the search grounding identifies the official notification URL or official board website.
   - If the exam has specific sections (like Delhi Police Constable has 4 sections), you MUST reflect that in the 'sections' array.
   - Translate everything accurately into ${prefs.language}.
   - Use ONLY valid JSON.`;

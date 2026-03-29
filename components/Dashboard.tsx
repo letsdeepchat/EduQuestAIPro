@@ -60,27 +60,32 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
               {syllabus.examInfo}
             </p>
 
-            {/* Quick Stats Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 pt-2">
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+            {/* Quick Stats Bar - Redesigned for better readability and row-based layout */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+              {/* Row 1: Primary Stats */}
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Total Questions</p>
-                <p className="text-xl font-black text-white">{syllabus.totalQuestions || 'N/A'}</p>
+                <p className="text-2xl font-black text-white">{syllabus.totalQuestions || 'N/A'}</p>
               </div>
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Total Marks</p>
-                <p className="text-xl font-black text-white">{syllabus.totalMarks || 'N/A'}</p>
+                <p className="text-2xl font-black text-white">{syllabus.totalMarks || 'N/A'}</p>
               </div>
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+              
+              {/* Row 2: Detailed Trends */}
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Negative Marking</p>
-                <p className="text-xl font-black text-white">{syllabus.negativeMarking || 'N/A'}</p>
+                <p className="text-[13px] font-bold text-white leading-tight">{syllabus.negativeMarking || 'N/A'}</p>
               </div>
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Cutoff Trends</p>
-                <p className="text-xl font-black text-white">{syllabus.cutoff || 'N/A'}</p>
+                <p className="text-[13px] font-bold text-white leading-tight">{syllabus.cutoff || 'N/A'}</p>
               </div>
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-[1.5rem] hover:bg-white/15 transition-colors col-span-2 sm:col-span-1">
-                <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Exam Pattern</p>
-                <p className="text-[11px] font-bold text-white line-clamp-2">{syllabus.examPattern || 'N/A'}</p>
+
+              {/* Row 3: Full Width Exam Pattern */}
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors md:col-span-2">
+                <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Official Exam Pattern</p>
+                <p className="text-[13px] font-bold text-white leading-relaxed">{syllabus.examPattern || 'N/A'}</p>
               </div>
             </div>
 
@@ -127,20 +132,30 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
             </div>
           </div>
           
-          <div className="hidden lg:block shrink-0">
-             <div className="bg-white/5 p-8 rounded-[3rem] backdrop-blur-2xl border border-white/10 shadow-2xl w-80 rotate-2 hover:rotate-0 transition-transform duration-500">
-                <h4 className="text-[11px] font-black uppercase tracking-widest mb-6 text-indigo-300">Researched Sources</h4>
-                <div className="space-y-5">
-                  {syllabus.sources?.slice(0, 4).map((s, i) => (
-                    <div key={i} className="flex items-start gap-4 group">
-                      <div className="w-5 h-5 rounded-lg bg-indigo-500/20 flex items-center justify-center shrink-0 mt-0.5 border border-indigo-400/30">
-                        <svg className="w-2.5 h-2.5 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
+          <div className="hidden lg:block shrink-0 self-start">
+             <div className="bg-white/5 p-8 rounded-[3rem] backdrop-blur-2xl border border-white/10 shadow-2xl w-80 transition-all duration-500">
+                <div className="flex items-center gap-2 mb-6">
+                  <div className="w-2 h-2 bg-indigo-400 rounded-full animate-pulse"></div>
+                  <h4 className="text-[11px] font-black uppercase tracking-widest text-indigo-300">Researched Sources</h4>
+                </div>
+                <div className="space-y-4">
+                  {syllabus.sources?.slice(0, 3).map((s, i) => (
+                    <div key={i} className="flex items-start gap-3 group">
+                      <div className="w-6 h-6 rounded-lg bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-400/30 group-hover:bg-indigo-500/40 transition-colors">
+                        <svg className="w-3 h-3 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
                       </div>
-                      <a href={s.uri} target="_blank" rel="noopener noreferrer" className="text-[12px] font-bold text-indigo-100 hover:text-white transition-colors line-clamp-2 leading-tight opacity-70 group-hover:opacity-100">{s.title}</a>
+                      <a href={s.uri} target="_blank" rel="noopener noreferrer" className="text-[11px] font-bold text-indigo-100 hover:text-white transition-colors line-clamp-2 leading-tight opacity-80 group-hover:opacity-100">{s.title}</a>
                     </div>
                   ))}
                   {(!syllabus.sources || syllabus.sources.length === 0) && (
-                    <div className="text-xs text-indigo-200/50 italic font-bold">Researching verified educational databases...</div>
+                    <div className="py-4 text-center space-y-3">
+                      <div className="flex justify-center gap-1">
+                        <div className="w-1 h-1 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+                        <div className="w-1 h-1 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
+                        <div className="w-1 h-1 bg-indigo-400 rounded-full animate-bounce"></div>
+                      </div>
+                      <p className="text-[10px] text-indigo-200/40 italic font-bold uppercase tracking-tighter">Syncing Official Databases</p>
+                    </div>
                   )}
                 </div>
              </div>
@@ -298,6 +313,52 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
           ))}
         </div>
       </div>
+
+      {/* Official Sources & Links Section */}
+      {syllabus.sources && syllabus.sources.length > 0 && (
+        <div className="bg-slate-900 rounded-[3rem] p-12 text-white shadow-2xl relative overflow-hidden mt-20">
+          <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/10 rounded-full -mr-32 -mt-32 blur-3xl"></div>
+          <div className="relative z-10 space-y-8">
+            <div className="flex items-center gap-4">
+              <div className="bg-indigo-600 p-4 rounded-2xl text-white shadow-lg">
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-3xl font-black tracking-tight">Official Syllabus & Sources</h3>
+                <p className="text-indigo-300 font-bold text-sm">Verified links used to generate this curriculum.</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {syllabus.sources.map((source, i) => (
+                <a 
+                  key={i} 
+                  href={source.uri} 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  className="bg-white/5 border border-white/10 p-6 rounded-[2rem] hover:bg-white/10 transition-all flex items-center justify-between group"
+                >
+                  <div className="space-y-1">
+                    <p className="text-indigo-400 text-[10px] font-black uppercase tracking-widest">Verified Source</p>
+                    <h4 className="font-bold text-white line-clamp-1">{source.title}</h4>
+                  </div>
+                  <svg className="w-5 h-5 text-indigo-400 group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                  </svg>
+                </a>
+              ))}
+            </div>
+            
+            <div className="pt-6 border-t border-white/10 text-center">
+              <p className="text-indigo-300/50 text-xs font-bold italic">
+                Note: This syllabus is dynamically generated using real-time search grounding from the official sources listed above.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
