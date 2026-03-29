@@ -425,6 +425,40 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
         undefined
       );
 
+      const jsonSchemaPrompt = `
+      Return the data in the following JSON format:
+      {
+        "title": "string",
+        "examInfo": "string",
+        "studyPlan": "string",
+        "totalQuestions": "string",
+        "totalMarks": "string",
+        "duration": "string",
+        "negativeMarking": "string",
+        "cutoff": "string",
+        "examPattern": "string",
+        "rankAnalysis": "string",
+        "hasInterview": boolean,
+        "sections": [
+          {
+            "name": "string",
+            "icon": "string",
+            "description": "string",
+            "topics": [
+              {
+                "id": "string",
+                "name": "string",
+                "description": "string",
+                "section": "string"
+              }
+            ]
+          }
+        ]
+      }
+      `;
+
+      const finalPrompt = prompt + "\n" + jsonSchemaPrompt + "\nReturn ONLY JSON.";
+
       if (config.provider === 'openai') {
         client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'anthropic') {
@@ -432,33 +466,61 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
         const response = await anthropic.messages.create({
           model: config.model,
           max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }]
+          messages: [{ role: 'user', content: finalPrompt }]
         });
         const text = (response.content[0] as any).text;
         const data = extractJSON(text || '{}');
+        
+        if (!data.sections || data.sections.length === 0) {
+          const fallbackResponse = await anthropic.messages.create({
+            model: config.model,
+            max_tokens: 4096,
+            messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }]
+          });
+          const fallbackText = (fallbackResponse.content[0] as any).text;
+          return { ...extractJSON(fallbackText || '{}'), sources: [] };
+        }
         return { ...data, sources: [] };
       } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'mistral') {
         const mistral = new Mistral({ apiKey });
         const response = await mistral.chat.complete({
           model: config.model,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
+          messages: [{ role: 'user', content: finalPrompt }],
           responseFormat: { type: 'json_object' }
         });
         const data = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
+        
+        if (!data.sections || data.sections.length === 0) {
+          const fallbackResponse = await mistral.chat.complete({
+            model: config.model,
+            messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }],
+            responseFormat: { type: 'json_object' }
+          });
+          return { ...extractJSON(fallbackResponse.choices?.[0]?.message?.content as string || '{}'), sources: [] };
+        }
         return { ...data, sources: [] };
       } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       }
 
       if (client) {
         const response = await client.chat.completions.create({
           model: config.model,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON." }],
+          messages: [{ role: 'user', content: finalPrompt }],
           response_format: { type: 'json_object' }
         });
         const data = extractJSON(response.choices[0].message.content || '{}');
+        
+        if (!data.sections || data.sections.length === 0) {
+          const fallbackResponse = await client.chat.completions.create({
+            model: config.model,
+            messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }],
+            response_format: { type: 'json_object' }
+          });
+          return { ...extractJSON(fallbackResponse.choices[0].message.content || '{}'), sources: [] };
+        }
         return { ...data, sources: [] };
       }
       throw new Error("Unsupported provider configuration");

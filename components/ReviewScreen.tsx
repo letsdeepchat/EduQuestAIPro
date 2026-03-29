@@ -21,15 +21,20 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
     if (!printRef.current) return;
     setIsGenerating(true);
     try {
+      // Scroll to top to ensure all content is captured correctly
+      window.scrollTo(0, 0);
+      
       // Use html2canvas to capture the content as an image to support Hindi/UTF-8
       const canvas = await html2canvas(printRef.current, {
-        scale: 2,
+        scale: 3, // Higher scale for better quality
         useCORS: true,
         logging: false,
-        backgroundColor: '#ffffff'
+        backgroundColor: '#ffffff',
+        windowWidth: printRef.current.scrollWidth,
+        windowHeight: printRef.current.scrollHeight
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const imgData = canvas.toDataURL('image/png'); // Use PNG for better text clarity
       const pdf = new jsPDF({
         orientation: 'p',
         unit: 'mm',
@@ -45,14 +50,14 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
       const pageHeight = pdf.internal.pageSize.getHeight();
 
       // Add first page
-      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+      pdf.addImage(imgData, 'PNG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
       heightLeft -= pageHeight;
 
       // Add subsequent pages if content is longer than one page
-      while (heightLeft >= 0) {
+      while (heightLeft > 0) {
         position = heightLeft - pdfHeight;
         pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+        pdf.addImage(imgData, 'PNG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
         heightLeft -= pageHeight;
       }
 

@@ -68,7 +68,6 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         if (isMock && syllabus?.totalQuestions) {
           const match = syllabus.totalQuestions.match(/\d+/);
           if (match) {
-            // Increase limit to 100 as requested by user
             totalTargetCount = Math.min(parseInt(match[0], 10), 100); 
           }
         }
@@ -95,14 +94,17 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         });
         setLoading(false);
 
-        // Background generation for the rest in batches
+        // Background generation for the rest in smaller batches for reliability
         if (totalTargetCount > initialCount) {
           const remainingCount = totalTargetCount - initialCount;
-          const batchSize = 15; // Smaller batches for reliability
+          const batchSize = 5; // Smaller batches for reliability
           
           const fetchRemaining = async () => {
             let fetchedSoFar = 0;
             while (fetchedSoFar < remainingCount) {
+              // Add a small delay between batches to avoid rate limits
+              await new Promise(resolve => setTimeout(resolve, 1500));
+              
               const currentBatchSize = Math.min(batchSize, remainingCount - fetchedSoFar);
               try {
                 const moreQuestions = await generateQuestions(targetTopic, prefs, currentBatchSize, syllabus);
@@ -128,7 +130,9 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
                 fetchedSoFar += currentBatchSize;
               } catch (err) {
                 console.error("Background generation batch failed:", err);
-                break; // Stop if a batch fails to avoid infinite loops or excessive errors
+                // Try again for this batch after a longer delay
+                await new Promise(resolve => setTimeout(resolve, 3000));
+                continue; 
               }
             }
           };
@@ -357,6 +361,12 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
             <span className="text-[7px] font-black uppercase text-indigo-400">Total</span>
             <span className="text-[11px] font-mono font-bold text-indigo-700">{formatTime(totalTimeLeft)}</span>
           </div>
+          {state && state.questions.length < (isMock && syllabus?.totalQuestions ? Math.min(parseInt(syllabus.totalQuestions.match(/\d+/)?.[0] || "35", 10), 100) : (isMock ? 35 : 10)) && (
+            <div className="flex items-center gap-1.5 bg-indigo-500/10 px-2 py-0.5 rounded-lg animate-pulse">
+              <div className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce"></div>
+              <span className="text-[8px] font-black uppercase tracking-widest text-indigo-400">Generating more...</span>
+            </div>
+          )}
         </div>
       </div>
 
