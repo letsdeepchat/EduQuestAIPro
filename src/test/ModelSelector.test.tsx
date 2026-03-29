@@ -1,53 +1,78 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ModelSelector from '../../components/ModelSelector';
 import React from 'react';
 
 describe('ModelSelector', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
   it('renders the configuration title', () => {
     render(<ModelSelector onSelect={() => {}} />);
     expect(screen.getByText(/Configure/i)).toBeInTheDocument();
     expect(screen.getByText(/AI Core/i)).toBeInTheDocument();
   });
 
-  it('saves configuration to localStorage on submit', () => {
+  it('saves configuration to localStorage on submit', async () => {
     const onSelect = vi.fn();
     render(<ModelSelector onSelect={onSelect} />);
     
-    // Select OpenAI
-    const providerSelect = screen.getByLabelText(/Select AI Tool/i);
-    fireEvent.change(providerSelect, { target: { value: 'openai' } });
+    // Select OpenAI by clicking the button in the provider list
+    const providerButtons = screen.getAllByRole('button');
+    const openaiButton = providerButtons.find(b => b.textContent?.includes('OpenAI GPT'));
+    if (openaiButton) fireEvent.click(openaiButton);
     
-    // Enter API Key
-    const keyInput = screen.getByLabelText(/API Access Key/i);
-    fireEvent.change(keyInput, { target: { value: 'sk-test-key' } });
+    // Enter API Key in the OpenAI input
+    const keyInputs = screen.getAllByPlaceholderText(/Secret value/i);
+    // OpenAI is the second provider in the list (index 1)
+    fireEvent.change(keyInputs[1], { target: { value: 'sk-test-key' } });
     
     // Submit
-    const submitButton = screen.getByRole('button', { name: /Initialize Core/i });
+    const submitButton = screen.getByText(/Initialize Intelligence Core/i);
     fireEvent.click(submitButton);
     
-    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
-      provider: 'openai',
-      apiKey: 'sk-test-key'
-    }));
+    // Wait for the simulated validation delay (1500ms)
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'openai',
+          model: 'gpt-4o'
+        }),
+        expect.any(Array)
+      );
+    }, { timeout: 2000 });
     
-    const saved = localStorage.getItem('edu_quest_ai_config');
-    expect(saved).toContain('openai');
-    expect(saved).toContain('sk-test-key');
+    const savedConfig = localStorage.getItem('edu_quest_ai_config');
+    expect(savedConfig).toContain('openai');
+    
+    const savedKeys = localStorage.getItem('edu_quest_all_keys');
+    expect(savedKeys).toContain('sk-test-key');
   });
 
   it('loads saved configuration from localStorage on mount', () => {
     const config = {
       provider: 'anthropic',
-      model: 'claude-3-5-sonnet-latest',
-      apiKey: 'ant-test-key'
+      model: 'claude-3-5-sonnet-latest'
+    };
+    const keys = {
+      anthropic: 'ant-test-key'
     };
     localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
+    localStorage.setItem('edu_quest_all_keys', JSON.stringify(keys));
     
     render(<ModelSelector onSelect={() => {}} />);
     
-    expect(screen.getByDisplayValue('Anthropic Claude')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Claude 3.5 Sonnet')).toBeInTheDocument();
+    // Check if Anthropic is selected (it should have the active classes)
+    const anthropicButton = screen.getAllByRole('button').find(b => b.textContent?.includes('Anthropic Claude'));
+    expect(anthropicButton).toHaveClass('bg-indigo-500/10');
+    
+    // Check if model is selected in the dropdown
+    const modelSelect = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(modelSelect.value).toBe('claude-3-5-sonnet-latest');
+    
+    // Check if key is loaded
     expect(screen.getByDisplayValue('ant-test-key')).toBeInTheDocument();
   });
 });

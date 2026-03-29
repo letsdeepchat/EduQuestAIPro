@@ -1,5 +1,6 @@
 
-import React, { Component, ErrorInfo, ReactNode } from "react";
+import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
@@ -10,48 +11,76 @@ interface State {
   error: Error | null;
 }
 
-class ErrorBoundary extends React.Component<Props, State> {
-  constructor(props: Props) {
-    super(props);
-    this.state = {
-      hasError: false,
-      error: null
-    };
-  }
+class ErrorBoundary extends Component<Props, State> {
+  public state: State = {
+    hasError: false,
+    error: null
+  };
 
   public static getDerivedStateFromError(error: Error): State {
     return { hasError: true, error };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught error:", error, errorInfo);
+    console.error('Uncaught error:', error, errorInfo);
   }
+
+  private handleReset = () => {
+    // Clear potentially corrupted state but keep preferences if possible
+    // For a "Safe Reset", we might want to clear specific quiz progress if that caused the crash
+    localStorage.removeItem('eduquest_current_quiz');
+    this.setState({ hasError: false, error: null });
+    window.location.href = '/';
+  };
+
+  private handleReload = () => {
+    window.location.reload();
+  };
 
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
-          <div className="max-w-md w-full bg-white rounded-[2.5rem] p-10 shadow-2xl border border-red-100 text-center space-y-6">
+        <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl border border-red-100 p-8 text-center space-y-6 animate-in fade-in zoom-in duration-300">
             <div className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center mx-auto">
-              <svg className="w-10 h-10 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
+              <AlertTriangle className="w-10 h-10 text-red-500" />
             </div>
-            <h2 className="text-3xl font-black text-gray-900 tracking-tight">System Error</h2>
-            <p className="text-gray-500 font-bold leading-relaxed">
-              Something went wrong while rendering the dashboard. This usually happens if the AI provided malformed data.
+            
+            <div className="space-y-2">
+              <h1 className="text-2xl font-black text-gray-900 tracking-tight">Something went wrong</h1>
+              <p className="text-gray-500 text-sm leading-relaxed">
+                An unexpected error occurred. We've logged the issue and you can try resetting the application.
+              </p>
+              {this.state.error && (
+                <div className="mt-4 p-3 bg-gray-50 rounded-xl text-left overflow-hidden">
+                  <p className="text-[10px] font-mono text-red-600 break-words">
+                    {this.state.error.message}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 pt-4">
+              <button
+                onClick={this.handleReload}
+                className="flex items-center justify-center gap-2 w-full py-3 bg-indigo-600 text-white rounded-2xl font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-200"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Reload Page
+              </button>
+              
+              <button
+                onClick={this.handleReset}
+                className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-gray-200 text-gray-600 rounded-2xl font-bold hover:bg-gray-50 transition-all"
+              >
+                <Home className="w-4 h-4" />
+                Safe Reset to Home
+              </button>
+            </div>
+            
+            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-widest">
+              EduQuest AI Recovery System
             </p>
-            <div className="p-4 bg-red-50 rounded-2xl text-left overflow-auto max-h-40">
-              <code className="text-xs text-red-600 font-mono">
-                {this.state.error?.message || "Unknown error"}
-              </code>
-            </div>
-            <button
-              onClick={() => window.location.reload()}
-              className="w-full bg-indigo-600 text-white py-4 rounded-2xl font-black hover:bg-indigo-700 transition-all shadow-lg"
-            >
-              Reload Application
-            </button>
           </div>
         </div>
       );

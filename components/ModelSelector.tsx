@@ -256,6 +256,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                       setSelectedProvider(p.id);
                       setSelectedModelId(p.models[0].id);
                     }}
+                    aria-label={`Select ${p.name} as primary provider`}
                     className={cn(
                       "flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left",
                       selectedProvider === p.id 
@@ -350,6 +351,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                         <button
                           type="button"
                           onClick={() => toggleShowKey(p.id)}
+                          aria-label={showKeys[p.id] ? "Hide API Key" : "Show API Key"}
                           className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-white transition-colors"
                         >
                           {showKeys[p.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}

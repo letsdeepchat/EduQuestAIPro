@@ -172,7 +172,8 @@ async function callAI<T>(
 
 // --- End API Key Management Logic ---
 
-export const extractJSON = (text: string) => {
+export const extractJSON = (text: string, defaultValue?: any): any => {
+  if (!text && defaultValue !== undefined) return defaultValue;
   try {
     // Try direct parse first
     return JSON.parse(text);
@@ -212,11 +213,13 @@ export const extractJSON = (text: string) => {
             .replace(/(\w+):/g, '"$1":'); // quote unquoted keys
           return JSON.parse(fixed);
         } catch (e3) {
+          if (defaultValue !== undefined) return defaultValue;
           console.error("Failed to parse extracted JSON:", e2);
           throw new Error("Invalid JSON structure in AI response");
         }
       }
     }
+    if (defaultValue !== undefined) return defaultValue;
     throw new Error("No JSON found in AI response");
   }
 };
