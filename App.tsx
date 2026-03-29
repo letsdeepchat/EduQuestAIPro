@@ -105,7 +105,7 @@ const App: React.FC = () => {
     setPrefs(finalPrefs);
     
     // If using Google, ensure API Key is selected
-    const isProModel = aiConfig?.model?.toLowerCase().includes('pro');
+    const isProModel = aiConfig?.model?.toLowerCase()?.includes('pro');
     if (aiConfig?.provider === 'google' && isProModel) {
       const keyReady = await checkAndSelectKey();
       if (!keyReady) {

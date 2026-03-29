@@ -433,11 +433,11 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
           <div className="shrink-0 mb-4 space-y-4">
             <div className="flex items-center justify-between">
               <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-                currentQuestion.difficulty.toLowerCase() === 'hard' ? 'bg-red-50 text-red-600 border border-red-100' :
-                currentQuestion.difficulty.toLowerCase() === 'medium' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
+                currentQuestion.difficulty?.toLowerCase() === 'hard' ? 'bg-red-50 text-red-600 border border-red-100' :
+                currentQuestion.difficulty?.toLowerCase() === 'medium' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
                 'bg-green-50 text-green-600 border border-green-100'
               }`}>
-                {currentQuestion.difficulty} Level
+                {currentQuestion.difficulty || 'Standard'} Level
               </span>
               <button 
                 onClick={() => alert("Thank you for reporting. Our academic team will review this question.")}
