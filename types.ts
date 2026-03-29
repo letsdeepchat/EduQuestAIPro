@@ -34,6 +34,7 @@ export interface UserPreferences {
   className: string;
   examType: string;
   subject?: string;
+  state?: string;
   aiConfig?: AIConfig;
   apiKeys?: AIKeyEntry[];
 }

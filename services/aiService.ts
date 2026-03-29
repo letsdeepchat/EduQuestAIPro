@@ -266,6 +266,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   if (!config) throw new Error("AI Configuration missing");
 
   const subjectStr = prefs.subject ? `Subject: ${prefs.subject}` : "";
+  const stateStr = prefs.state ? `State: ${prefs.state}` : "";
   const currentYear = new Date().getFullYear();
   const prevYear = currentYear - 1;
 
@@ -273,6 +274,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   Perform an exhaustive web search for the OFFICIAL and CURRENT year (${prevYear}-${currentYear}) examination pattern, chapters, and marking scheme for:
   - Exam: ${prefs.examType}
   - Class: ${prefs.className}
+  - ${stateStr}
   - ${subjectStr}
   - Language: ${prefs.language}
 
@@ -540,6 +542,7 @@ export async function generateQuestions(
   const currentYear = new Date().getFullYear();
   const prevYear = currentYear - 1;
   const subjectContext = prefs.subject ? `for ${prefs.subject}` : "";
+  const stateContext = prefs.state ? `in ${prefs.state}` : "";
   
   const syllabusContext = syllabus ? `
   OFFICIAL SYLLABUS CONTEXT:
@@ -551,7 +554,7 @@ export async function generateQuestions(
 
   const prompt = `SEARCH GROUNDING REQUIRED: You are an elite question designer for ${prefs.examType}.
   Research the ACTUAL level and type of questions asked in recent (${prevYear}-${currentYear}) papers for:
-  - Exam: ${prefs.examType}
+  - Exam: ${prefs.examType} ${stateContext}
   - Class: ${prefs.className}
   - Chapter/Topic: "${topic.name}" ${subjectContext}
   - Language: ${prefs.language}

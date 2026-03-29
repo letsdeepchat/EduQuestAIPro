@@ -129,7 +129,9 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
                   <span className="bg-indigo-50 text-indigo-600 w-8 h-8 rounded-lg flex items-center justify-center font-bold shrink-0">
                     {idx + 1}
                   </span>
-                  <h3 className="text-xl font-bold text-gray-900 leading-tight">{q.text}</h3>
+                  <h3 className="text-xl font-bold text-gray-900 leading-tight">
+                    {q.text || q.question || "Question text not available."}
+                  </h3>
                 </div>
                 {userAnswer !== null ? (
                   isCorrect ? (

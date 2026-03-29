@@ -19,6 +19,15 @@ const CLASSES = [
   "Interview Practice"
 ];
 
+const INDIAN_STATES = [
+  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", 
+  "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", 
+  "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", 
+  "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi", "Jammu and Kashmir", 
+  "Ladakh", "Puducherry", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu", "Lakshadweep", 
+  "Andaman and Nicobar Islands"
+];
+
 const EXAMS = [
   // School Level / Olympiads (1st - 10th)
   { id: 'SOF_IMO', name: 'SOF IMO (Math)', category: ExamCategory.OLYMPIAD, subjects: [], minClass: 1, maxClass: 12 },
@@ -98,6 +107,7 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
 
   const selectedExam = filteredExams.find(e => e.name === prefs.examType) || filteredExams[0];
   const showSubject = selectedExam && selectedExam.subjects.length > 0 && prefs.className !== "Interview Practice";
+  const showStateSelection = prefs.examType === 'State Police Constable';
 
   useEffect(() => {
     // Reset exam type if current one is not valid for the new class
@@ -105,6 +115,14 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
       setPrefs(p => ({ ...p, examType: filteredExams[0].name }));
     }
   }, [prefs.className]);
+
+  useEffect(() => {
+    if (showStateSelection && !prefs.state) {
+      setPrefs(p => ({ ...p, state: INDIAN_STATES[0] }));
+    } else if (!showStateSelection && prefs.state) {
+      setPrefs(p => ({ ...p, state: undefined }));
+    }
+  }, [prefs.examType]);
 
   useEffect(() => {
     if (prefs.className === "Interview Practice") {
@@ -180,6 +198,19 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
             </select>
           </div>
         </div>
+
+        {showStateSelection && (
+          <div className="space-y-3 animate-in fade-in slide-in-from-top-4 duration-500">
+            <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Select State</label>
+            <select 
+              value={prefs.state}
+              onChange={(e) => setPrefs({...prefs, state: e.target.value})}
+              className="w-full p-5 bg-gray-50 border-2 border-gray-100 rounded-2xl font-black text-gray-700 focus:border-indigo-500 focus:bg-white transition-all outline-none appearance-none"
+            >
+              {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
+            </select>
+          </div>
+        )}
 
         {showSubject && (
           <div className="space-y-4 animate-in fade-in slide-in-from-top-4 duration-500">
