@@ -205,8 +205,8 @@ const App: React.FC = () => {
     }
   }, []);
 
-  const handleQuizComplete = (score: number, questions: Question[], userAnswers: (number | null)[]) => {
-    const total = questions.length;
+  const handleQuizComplete = (score: number, questions: Question[], userAnswers: (number | null)[], totalOverride?: number) => {
+    const total = totalOverride || questions.length;
     const percentage = (score / total) * 100;
     
     if (selectedTopic) {

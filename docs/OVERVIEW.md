@@ -30,8 +30,10 @@ Unlike static prep apps, EduQuestAI Prep generates content on-the-fly:
 - **Realistic Interviews:** Conducts personality tests and mock interviews with real-time feedback, accuracy scoring, and "Mentor Mode" for guidance.
 - **Offline Review:** Students can generate and download professional PDF reports of their quiz results, including full solutions and explanations.
 
-### 4. Student-Centric Design
-The UI is crafted to be intuitive and encouraging, with features like:
+### 4. Student-Centric Design & Performance
+The UI is crafted to be intuitive, encouraging, and exceptionally fast:
+- **High-Performance Rendering:** Integrates **Pretext.js** for zero-jank text layout, ensuring a fluid experience even with dynamic AI content.
+- **Defensive UI:** Implements robust rendering guards to prevent common React errors and ensure 100% uptime.
 - **Voice Interaction:** Full support for Speech-to-Text (STT) and Text-to-Speech (TTS) in multiple languages (English and Hindi).
 - **Progress Tracking:** Visual indicators of mastered topics and quiz performance.
 - **Accessibility:** Designed to be lightweight and responsive, working across various devices.

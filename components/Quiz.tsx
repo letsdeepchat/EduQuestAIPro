@@ -26,13 +26,15 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const [totalTimeLeft, setTotalTimeLeft] = useState(isMock ? 3600 : 900);
   const [showPalette, setShowPalette] = useState(false);
   const [showSectionMenu, setShowSectionMenu] = useState(false);
+  const [intendedTotal, setIntendedTotal] = useState(isMock ? 35 : 10);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const targetTimePerQuestion = useMemo(() => {
     if (!state || state.questions.length === 0) return 60;
     const totalSeconds = isMock ? totalTimeLeft : 900;
-    return Math.floor(totalSeconds / state.questions.length);
-  }, [state?.questions.length, isMock]);
+    const divisor = Math.max(state.questions.length, intendedTotal);
+    return Math.floor(totalSeconds / divisor);
+  }, [state?.questions.length, intendedTotal, isMock, totalTimeLeft]);
 
   const getTimeStatusColor = (seconds: number) => {
     if (seconds < targetTimePerQuestion * 0.7) return 'text-green-500';
@@ -93,6 +95,8 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
             totalTargetCount = Math.min(parseInt(match[0], 10), 100); 
           }
         }
+
+        setIntendedTotal(totalTargetCount);
 
         // Initial batch of 10 (or less if total is less)
         const initialCount = Math.min(totalTargetCount, 10);
@@ -232,7 +236,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   }, [state?.questions]);
 
   const handleFinish = () => {
-    if (state) onComplete(state.score, state.questions, state.userAnswers);
+    if (state) onComplete(state.score, state.questions, state.userAnswers, intendedTotal);
   };
 
   const formatTime = (seconds: number) => {

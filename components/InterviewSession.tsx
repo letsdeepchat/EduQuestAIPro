@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { Mistral } from "@mistralai/mistralai";
 import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from '../types';
 import { formatError, getBestKey } from '../services/aiService';
+import { PretextText } from './ui/PretextText';
 
 interface Message {
   role: 'user' | 'model';
@@ -445,7 +446,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
                     ? 'bg-indigo-600 text-white rounded-tr-none' 
                     : 'bg-white text-gray-800 border border-gray-100 rounded-tl-none'
                 }`}>
-                  <p className="text-sm font-medium leading-relaxed whitespace-pre-wrap">{msg.text}</p>
+                  <div className="text-sm font-medium leading-relaxed whitespace-pre-wrap">
+                    <PretextText text={msg.text} font="500 14px Inter" />
+                  </div>
                 </div>
               </div>
             ))}

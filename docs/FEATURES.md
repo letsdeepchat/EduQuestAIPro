@@ -64,10 +64,15 @@ A simple setup screen guides the student through selecting their language, class
 ### 2. Responsive Design
 The application is built with Tailwind CSS, ensuring it works seamlessly on desktops, tablets, and mobile devices.
 
-### 3. Error Handling & Resilience
+### 7. High-Performance Text Rendering (Pretext.js)
+The application uses **Pretext.js** to deliver a "next-level" user experience.
+- **Instant Layouts:** Pre-calculates text dimensions to prevent "jank" or layout shifts during content loading.
+- **Fluid AI Streaming:** Ensures that as AI responses stream in, the UI remains stable and responsive.
+
+### 8. Defensive UI & Error Resilience
+- **React Error #31 Prevention:** Uses `safeRender` to handle complex AI data structures gracefully.
 - **Smart Retries:** Automatically retries AI calls with different keys upon failure.
-- **User-Friendly Errors:** Provides clear and helpful error messages when things go wrong.
-- **Error Boundary:** A global error boundary catches and displays unexpected application errors.
+- **Global Error Boundary:** Catches and displays unexpected application errors with a user-friendly recovery system.
 
 ### 4. Accessibility
 - **Voice Interaction:** Enables students to interact with the app using their voice.

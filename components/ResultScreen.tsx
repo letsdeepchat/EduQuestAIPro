@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { SyllabusData } from '../types';
 import { calculatePercentile } from '../services/scoringUtils';
 import { getPercentile } from '../firebase';
+import { PretextText } from './ui/PretextText';
 
 interface ResultScreenProps {
   score: number;
@@ -101,19 +102,27 @@ const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, exa
             <div className="space-y-6">
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1">Total Questions</p>
-                <p className="text-sm font-bold text-indigo-100">{syllabus.totalQuestions || 'N/A'}</p>
+                <div className="text-sm font-bold text-indigo-100">
+                  <PretextText text={syllabus.totalQuestions || 'N/A'} font="bold 14px Inter" />
+                </div>
               </div>
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1">Negative Marking</p>
-                <p className="text-sm font-bold text-indigo-100">{syllabus.negativeMarking || 'N/A'}</p>
+                <div className="text-sm font-bold text-indigo-100">
+                  <PretextText text={syllabus.negativeMarking || 'N/A'} font="bold 14px Inter" />
+                </div>
               </div>
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1">Expected Cutoff</p>
-                <p className="text-sm font-bold text-indigo-100">{syllabus.cutoff || 'N/A'}</p>
+                <div className="text-sm font-bold text-indigo-100">
+                  <PretextText text={syllabus.cutoff || 'N/A'} font="bold 14px Inter" />
+                </div>
               </div>
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1">Rank & Percentile Analysis</p>
-                <p className="text-[11px] font-medium leading-relaxed text-gray-300 italic">{syllabus.rankAnalysis || 'N/A'}</p>
+                <div className="text-[11px] font-medium leading-relaxed text-gray-300 italic">
+                  <PretextText text={syllabus.rankAnalysis || 'N/A'} font="italic 11px Inter" />
+                </div>
               </div>
             </div>
           </div>

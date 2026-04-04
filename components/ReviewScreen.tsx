@@ -4,6 +4,7 @@ import { Question } from '../types';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { AIStatus } from './AIStatus';
+import { PretextText } from './ui/PretextText';
 
 interface ReviewScreenProps {
   questions: Question[];
@@ -152,7 +153,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
                     {idx + 1}
                   </span>
                   <h3 className="text-xl font-bold text-gray-900 leading-tight">
-                    {q.text || q.question || "Question text not available."}
+                    <PretextText text={q.text || q.question || "Question text not available."} font="bold 20px Inter" />
                   </h3>
                 </div>
                 {userAnswer !== null ? (
@@ -196,7 +197,9 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
                       }`}>
                         {String.fromCharCode(65 + optIdx)}
                       </span>
-                      <span className="font-medium text-sm">{option}</span>
+                      <span className="font-medium text-sm">
+                        <PretextText text={option} font="500 14px Inter" />
+                      </span>
                     </div>
                   );
                 })}
@@ -204,7 +207,9 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({ questions, userAnswers, sco
 
               <div className="bg-amber-50 rounded-2xl p-4 border-l-4 border-amber-400">
                 <p className="text-amber-900 font-bold text-xs uppercase mb-1">Explanation:</p>
-                <p className="text-amber-800 text-sm italic">{q.explanation}</p>
+                <div className="text-amber-800 text-sm italic">
+                  <PretextText text={q.explanation || ""} font="italic 14px Inter" />
+                </div>
               </div>
             </div>
           );

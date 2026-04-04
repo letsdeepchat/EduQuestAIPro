@@ -25,14 +25,22 @@ The application uses Firebase for user-related data and global rankings:
 - **Score Tracking:** Saves quiz results (score, accuracy, exam type) to Firestore.
 - **Global Percentile:** A sophisticated logic in `firebase.ts` calculates a student's rank by comparing their accuracy with up to 1000 other users in the same exam category. It uses a weighted blend of rank and accuracy for small sample sizes to ensure a high-quality user experience from the first user.
 
+### 5. High-Performance Text Layout (Pretext.js)
+The application integrates **Pretext.js** for text rendering in performance-critical areas (Dashboard, Quiz, Interview). This allows for:
+- **Zero Layout Thrashing:** Text dimensions are calculated using font metrics before DOM insertion.
+- **Fluid AI Streaming:** Smooth rendering of dynamic AI content without page jumps.
+
+### 6. Defensive Rendering (safeRender)
+A specialized `safeRender` utility in `lib/renderUtils.tsx` ensures that complex objects returned by AI models (e.g., objects with `summary` or `changes` keys) are rendered safely as strings or structured blocks, preventing React Error #31.
+
 ## System Components
 
 ### Frontend Layer (React + Tailwind CSS)
 - **App.tsx:** The root component that orchestrates the overall flow (Setup -> Dashboard -> Quiz/Interview).
 - **ModelSelector.tsx:** A specialized component for managing AI configurations and API keys.
-- **Dashboard.tsx:** The main hub for students to view their syllabus and start practice sessions.
+- **Dashboard.tsx:** The main hub for students to view their syllabus and start practice sessions. Uses `PretextText` for smooth topic rendering.
 - **Quiz.tsx:** A dynamic question engine with section switching and real-time status tracking.
-- **InterviewSession.tsx:** A real-time chat interface with voice support (STT/TTS).
+- **InterviewSession.tsx:** A real-time chat interface with voice support (STT/TTS). Uses `PretextText` for fluid chat bubbles.
 - **ReviewScreen.tsx:** A detailed scorecard with Global Percentile display and PDF report generation using `jspdf` and `html2canvas`.
 
 ### Service Layer (TypeScript)

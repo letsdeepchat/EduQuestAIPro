@@ -1,6 +1,7 @@
 
 import React, { memo } from 'react';
 import { Question } from '../../types';
+import { PretextText } from '../ui/PretextText';
 
 interface QuestionCardProps {
   question: Question;
@@ -37,7 +38,7 @@ export const QuestionCard = memo(({
           </button>
         </div>
         <h3 className="text-lg md:text-xl font-bold text-gray-900 leading-tight">
-          {question.text || question.question || "Question text not available."}
+          <PretextText text={question.text || question.question || "Question text not available."} font="bold 20px Inter" />
         </h3>
         {question.imageUrl && (
           <div className="w-full max-w-2xl mx-auto rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
@@ -70,7 +71,9 @@ export const QuestionCard = memo(({
                 <span className={`w-5 h-5 rounded flex items-center justify-center font-bold mr-3 shrink-0 text-[10px] ${isSelected ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-400'}`}>
                   {String.fromCharCode(65 + idx)}
                 </span>
-                <span className="text-xs font-semibold leading-snug">{option}</span>
+                <span className="text-xs font-semibold leading-snug">
+                  <PretextText text={option} font="600 12px Inter" />
+                </span>
               </button>
             );
           })}
@@ -79,7 +82,9 @@ export const QuestionCard = memo(({
 
       <div className={`transition-all duration-300 overflow-hidden ${showExplanation ? 'max-h-40 mt-2 opacity-100' : 'max-h-0 opacity-0'}`}>
         <div className="bg-amber-50 border-l-4 border-amber-400 p-3 rounded-r-lg">
-          <p className="text-amber-900 font-medium italic text-xs leading-relaxed">"{question.explanation}"</p>
+          <div className="text-amber-900 font-medium italic text-xs leading-relaxed">
+            <PretextText text={question.explanation || ""} font="italic 12px Inter" />
+          </div>
         </div>
       </div>
     </div>

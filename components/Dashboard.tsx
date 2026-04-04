@@ -1,6 +1,8 @@
 
 import React, { useMemo } from 'react';
 import { Topic, SyllabusData, UserPreferences, TopicProgress } from '../types';
+import { PretextText } from './ui/PretextText';
+import { safeRender } from '../lib/renderUtils';
 
 interface DashboardProps {
   syllabus: SyllabusData;
@@ -38,6 +40,24 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
     }).slice(0, 3); // Show top 3
   }, [syllabus, topicProgress]);
 
+  const safeRender = (val: any) => {
+    if (!val) return 'N/A';
+    if (typeof val === 'object') {
+      // Handle the specific object with keys {summary, officialLinks, changes}
+      if (val.summary || val.officialLinks || val.changes) {
+        return (
+          <div className="space-y-2">
+            {val.summary && <p>{val.summary}</p>}
+            {val.changes && <p className="text-xs italic opacity-75">Changes: {val.changes}</p>}
+            {val.officialLinks && <p className="text-[10px] font-mono opacity-50">{val.officialLinks}</p>}
+          </div>
+        );
+      }
+      return JSON.stringify(val);
+    }
+    return val;
+  };
+
   return (
     <div className="space-y-12 animate-in fade-in duration-700 pb-20">
       {/* Hero Header */}
@@ -56,37 +76,48 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
               {syllabus.title}
             </h1>
             
-            <p className="text-indigo-100 text-lg md:text-xl leading-relaxed font-bold opacity-80 max-w-xl">
-              {syllabus.examInfo}
-            </p>
+            <div className="text-indigo-100 text-lg md:text-xl leading-relaxed font-bold opacity-80 max-w-xl">
+              <PretextText 
+                text={typeof syllabus.examInfo === 'string' ? syllabus.examInfo : JSON.stringify(syllabus.examInfo)} 
+                font="bold 20px Inter" 
+              />
+            </div>
 
-            {/* Quick Stats Bar - Redesigned for better readability and row-based layout */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-              {/* Row 1: Primary Stats */}
+            {/* Quick Stats Bar - Redesigned for 3 lines/rows as requested */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
+              {/* Row 1: Core Stats */}
               <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Total Questions</p>
-                <p className="text-2xl font-black text-white">{syllabus.totalQuestions || 'N/A'}</p>
+                <p className="text-2xl font-black text-white">{safeRender(syllabus.totalQuestions)}</p>
               </div>
               <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Total Marks</p>
-                <p className="text-2xl font-black text-white">{syllabus.totalMarks || 'N/A'}</p>
+                <p className="text-2xl font-black text-white">{safeRender(syllabus.totalMarks)}</p>
+              </div>
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+                <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Duration</p>
+                <p className="text-2xl font-black text-white">{safeRender(syllabus.duration)}</p>
               </div>
               
               {/* Row 2: Detailed Trends */}
               <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Negative Marking</p>
-                <p className="text-[13px] font-bold text-white leading-tight">{syllabus.negativeMarking || 'N/A'}</p>
+                <p className="text-[13px] font-bold text-white leading-tight">{safeRender(syllabus.negativeMarking)}</p>
               </div>
               <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
                 <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Cutoff Trends</p>
-                <p className="text-[13px] font-bold text-white leading-tight">{syllabus.cutoff || 'N/A'}</p>
+                <p className="text-[13px] font-bold text-white leading-tight">{safeRender(syllabus.cutoff)}</p>
               </div>
+              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors">
+                <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Rank Analysis</p>
+                <p className="text-[13px] font-bold text-white leading-tight">{safeRender(syllabus.rankAnalysis)}</p>
+              </div>
+            </div>
 
-              {/* Row 3: Full Width Exam Pattern */}
-              <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[1.5rem] hover:bg-white/15 transition-colors md:col-span-2">
-                <p className="text-[9px] font-black uppercase tracking-widest text-indigo-300 mb-1">Official Exam Pattern</p>
-                <p className="text-[13px] font-bold text-white leading-relaxed">{syllabus.examPattern || 'N/A'}</p>
-              </div>
+            {/* Row 3: Full Width Exam Pattern */}
+            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-[2rem] mt-4">
+              <p className="text-[10px] font-black uppercase tracking-widest text-indigo-300 mb-2">Official Exam Pattern</p>
+              <p className="text-[13px] font-bold text-white leading-relaxed">{safeRender(syllabus.examPattern)}</p>
             </div>
 
             <div className="bg-white/5 backdrop-blur-md border border-white/10 p-5 rounded-[2rem] mt-4">
@@ -218,9 +249,9 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
             </div>
             <div className="space-y-3 text-center md:text-left">
               <h3 className="text-2xl font-black text-gray-900 tracking-tight">Mastery Study Plan</h3>
-              <p className="text-gray-600 font-bold text-lg leading-relaxed italic opacity-90">
-                "{syllabus.studyPlan}"
-              </p>
+              <div className="text-gray-600 font-bold text-lg leading-relaxed italic opacity-90">
+                {safeRender(syllabus.studyPlan)}
+              </div>
             </div>
           </div>
         </div>
@@ -275,8 +306,12 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
                             <svg className="w-5 h-5 text-green-600" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
                           )}
                         </div>
-                        <h3 className="text-2xl font-black text-gray-900 group-hover:text-indigo-600 transition-colors leading-tight">{topic.name}</h3>
-                        <p className="text-gray-400 text-sm leading-relaxed line-clamp-3 font-bold opacity-80 italic">{topic.description}</p>
+                        <h3 className="text-2xl font-black text-gray-900 group-hover:text-indigo-600 transition-colors leading-tight">
+                          <PretextText text={topic.name} font="900 24px Inter" />
+                        </h3>
+                        <div className="text-gray-400 text-sm leading-relaxed line-clamp-3 font-bold opacity-80 italic">
+                          <PretextText text={topic.description} font="bold italic 14px Inter" />
+                        </div>
                         
                         {mastery > 0 && (
                           <div className="space-y-2 pt-2">

@@ -708,6 +708,7 @@ async function generateImageForQuestion(text: string, prefs: UserPreferences): P
             {
               text: `Generate a clear, educational illustration for the following question in ${prefs.language}: "${text}". 
               The illustration should be simple, clean, and helpful for a student in ${prefs.className}. 
+              CRITICAL: DO NOT reveal the answer in the image. The image should provide context, a diagram, or a visual representation of the problem, NOT the solution or the final answer.
               Avoid text in the image. Focus on diagrams, shapes, or objects mentioned in the question.`,
             },
           ],

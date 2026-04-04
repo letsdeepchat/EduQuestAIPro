@@ -60,6 +60,15 @@ A global error boundary that catches and displays unexpected application errors.
 - **User-Friendly UI:** Provides a clear error message and a "Try Again" button.
 - **Error Logging:** Logs the error to the console for debugging.
 
+### 9. `PretextText.tsx`
+A high-performance text component using **Pretext.js**.
+- **Layout Calculation:** Pre-calculates text dimensions using font metrics.
+- **Performance:** Prevents layout thrashing in dynamic content areas.
+
+### 10. `renderUtils.tsx`
+A utility library for defensive rendering.
+- **safeRender:** A robust function that handles potentially complex AI-generated objects, preventing React Error #31 by ensuring all data is rendered as valid React children.
+
 ## UI Library & Styling
 
 ### Tailwind CSS
