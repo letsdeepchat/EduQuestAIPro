@@ -3,6 +3,9 @@ import React, { useMemo } from 'react';
 import { Topic, SyllabusData, UserPreferences, TopicProgress } from '../types';
 import { PretextText } from './ui/PretextText';
 import { safeRender } from '../lib/renderUtils';
+import { NotificationReminder } from './NotificationReminder';
+import { MasteryProgressChart } from './MasteryProgressChart';
+import { History } from 'lucide-react';
 
 interface DashboardProps {
   syllabus: SyllabusData;
@@ -11,9 +14,18 @@ interface DashboardProps {
   onStartPractice: (topic: Topic) => void;
   onStartMock: () => void;
   onStartInterview: () => void;
+  onOpenHistory?: () => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, onStartPractice, onStartMock, onStartInterview }) => {
+const Dashboard: React.FC<DashboardProps> = ({ 
+  syllabus, 
+  topicProgress, 
+  prefs, 
+  onStartPractice, 
+  onStartMock, 
+  onStartInterview,
+  onOpenHistory
+}) => {
   const scrollToSyllabus = () => {
     const el = document.getElementById('syllabus');
     if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -151,6 +163,16 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
                 Browse Syllabus
               </button>
 
+              {onOpenHistory && (
+                <button 
+                  onClick={onOpenHistory}
+                  className="bg-indigo-600/80 text-white backdrop-blur-xl border border-indigo-400/30 px-10 py-5 rounded-[2rem] font-black text-lg hover:bg-indigo-600 transition-all shadow-xl flex items-center gap-2.5"
+                >
+                  <History className="w-5 h-5 text-indigo-200" />
+                  <span>Exam History</span>
+                </button>
+              )}
+
               <button 
                 onClick={() => {
                   alert("Syllabus and practice questions downloaded for offline use!");
@@ -194,6 +216,13 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
         </div>
       </div>
 
+      {/* Push / Toast Reminder for Stale Topics (>48 Hours) */}
+      <NotificationReminder 
+        syllabus={syllabus} 
+        topicProgress={topicProgress} 
+        onStartPractice={onStartPractice} 
+      />
+
       {/* Spaced Repetition / Daily Review Section */}
       {dailyReviewTopics.length > 0 && (
         <div className="bg-amber-50 rounded-[3rem] p-10 border border-amber-200 shadow-xl relative overflow-hidden group animate-in slide-in-from-left-4 duration-500">
@@ -236,6 +265,12 @@ const Dashboard: React.FC<DashboardProps> = ({ syllabus, topicProgress, prefs, o
           </div>
         </div>
       )}
+
+      {/* Mastery Progress Over Time Chart (Recharts) */}
+      <MasteryProgressChart 
+        syllabus={syllabus} 
+        topicProgress={topicProgress} 
+      />
 
       {/* Study Plan Section */}
       {syllabus.studyPlan && (

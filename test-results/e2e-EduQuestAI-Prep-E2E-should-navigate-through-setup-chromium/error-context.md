@@ -12,18 +12,13 @@
 # Error details
 
 ```
-Error: expect(locator).toContainText(expected) failed
+Test timeout of 30000ms exceeded.
+```
 
-Locator: locator('h2')
-Expected substring: "AI Research in Progress"
-Received string:    "API Key Management"
-Timeout: 10000ms
-
+```
+Error: page.click: Test timeout of 30000ms exceeded.
 Call log:
-  - Expect "toContainText" with timeout 10000ms
-  - waiting for locator('h2')
-    13 × locator resolved to <h2 class="text-2xl font-black uppercase tracking-tight">API Key Management</h2>
-       - unexpected value "API Key Management"
+  - waiting for locator('button[aria-label*="Google Gemini"]')
 
 ```
 
@@ -38,158 +33,95 @@ Call log:
         - generic [ref=e11]: EduQuestAI
       - navigation [ref=e12]:
         - generic [ref=e13]: "|"
-        - generic [ref=e14]: SOF IMO (Math)
-        - button "Dashboard" [ref=e15] [cursor=pointer]
+        - generic [ref=e14]: Intelligent Prep
+        - button "Dashboard" [ref=e15]
         - button "Review Paper" [disabled] [ref=e16]
-        - button "Sign In" [ref=e17] [cursor=pointer]
-  - main [ref=e18]:
+  - main [ref=e17]:
     - generic [ref=e19]:
       - generic [ref=e20]:
-        - img [ref=e22]
-        - generic [ref=e24]:
-          - heading "System Error" [level=3] [ref=e25]
-          - paragraph [ref=e26]: "Authentication Error: Your API key is invalid or has expired. (Details: API key not valid. Please pass a valid API key.). Please check your AI Core settings."
-        - button [ref=e27] [cursor=pointer]:
-          - img [ref=e28]
-      - generic [ref=e31]:
-        - generic [ref=e32]:
-          - generic [ref=e33]:
-            - generic [ref=e34]:
-              - img [ref=e35]
-              - text: Intelligence Hub
-            - heading "Configure AI Core" [level=1] [ref=e38]
-            - paragraph [ref=e39]: Maximize your free daily tokens by providing multiple API keys. We'll automatically switch when limits are reached.
-          - generic [ref=e40]:
-            - generic [ref=e41]:
-              - generic [ref=e42]:
-                - img [ref=e43]
-                - text: Primary Provider
-              - generic [ref=e45]:
-                - button "Select Google Gemini as primary provider" [ref=e46] [cursor=pointer]:
-                  - img [ref=e47]
-                  - generic [ref=e50]: Google Gemini
-                - button "Select OpenAI GPT as primary provider" [ref=e51] [cursor=pointer]:
-                  - img [ref=e52]
-                  - generic [ref=e54]: OpenAI GPT
-                - button "Select Anthropic Claude as primary provider" [ref=e55] [cursor=pointer]:
-                  - img [ref=e56]
-                  - generic [ref=e59]: Anthropic Claude
-                - button "Select DeepSeek as primary provider" [ref=e60] [cursor=pointer]:
-                  - img [ref=e61]
-                  - generic [ref=e64]: DeepSeek
-                - button "Select Meta Llama (Groq) as primary provider" [ref=e65] [cursor=pointer]:
-                  - img [ref=e66]
-                  - generic [ref=e69]: Meta Llama (Groq)
-                - button "Select Mistral AI as primary provider" [ref=e70] [cursor=pointer]:
-                  - img [ref=e71]
-                  - generic [ref=e73]: Mistral AI
-            - generic [ref=e74]:
-              - generic [ref=e75]:
-                - img [ref=e76]
-                - text: Default Architecture
-              - generic [ref=e79]:
-                - combobox [ref=e80] [cursor=pointer]:
-                  - option "Gemini 3.1 Pro" [selected]
-                  - option "Gemini 3 Flash"
-                  - option "Gemini 3.1 Flash Lite"
-                - generic:
-                  - img
-        - generic [ref=e83]:
-          - generic [ref=e84]:
-            - generic [ref=e85]:
-              - heading "API Key Management" [level=2] [ref=e86]
-              - paragraph [ref=e87]: Enter multiple keys to enable auto-switching & limit optimization.
-            - generic [ref=e88]:
-              - img [ref=e89]
-              - text: Smart Routing Enabled
-          - generic [ref=e92]:
-            - generic [ref=e93]:
-              - generic [ref=e94]: Provider Name
-              - generic [ref=e95]: Access Key (Value)
-              - generic [ref=e96]: Status
-            - generic [ref=e97]:
-              - generic [ref=e98]:
-                - generic [ref=e99]:
-                  - img [ref=e101]
-                  - generic [ref=e104]:
-                    - paragraph [ref=e105]: Google Gemini
-                    - link "Get Key" [ref=e106] [cursor=pointer]:
-                      - /url: https://aistudio.google.com/app/apikey
-                - generic [ref=e107]:
-                  - textbox "Using system secret key" [ref=e108]
-                  - button "Show API Key" [ref=e109] [cursor=pointer]:
-                    - img [ref=e110]
-              - generic [ref=e115]:
-                - generic [ref=e116]:
-                  - img [ref=e118]
-                  - generic [ref=e120]:
-                    - paragraph [ref=e121]: OpenAI GPT
-                    - link "Get Key" [ref=e122] [cursor=pointer]:
-                      - /url: https://platform.openai.com/api-keys
-                - generic [ref=e123]:
-                  - textbox "Secret value" [ref=e124]
-                  - button "Show API Key" [ref=e125] [cursor=pointer]:
-                    - img [ref=e126]
-              - generic [ref=e131]:
-                - generic [ref=e132]:
-                  - img [ref=e134]
-                  - generic [ref=e137]:
-                    - paragraph [ref=e138]: Anthropic Claude
-                    - link "Get Key" [ref=e139] [cursor=pointer]:
-                      - /url: https://console.anthropic.com/settings/keys
-                - generic [ref=e140]:
-                  - textbox "Secret value" [ref=e141]
-                  - button "Show API Key" [ref=e142] [cursor=pointer]:
-                    - img [ref=e143]
-              - generic [ref=e148]:
-                - generic [ref=e149]:
-                  - img [ref=e151]
-                  - generic [ref=e154]:
-                    - paragraph [ref=e155]: DeepSeek
-                    - link "Get Key" [ref=e156] [cursor=pointer]:
-                      - /url: https://platform.deepseek.com/api_keys
-                - generic [ref=e157]:
-                  - textbox "Secret value" [ref=e158]
-                  - button "Show API Key" [ref=e159] [cursor=pointer]:
-                    - img [ref=e160]
-              - generic [ref=e165]:
-                - generic [ref=e166]:
-                  - img [ref=e168]
-                  - generic [ref=e171]:
-                    - paragraph [ref=e172]: Meta Llama (Groq)
-                    - link "Get Key" [ref=e173] [cursor=pointer]:
-                      - /url: https://console.groq.com/keys
-                - generic [ref=e174]:
-                  - textbox "Secret value" [ref=e175]
-                  - button "Show API Key" [ref=e176] [cursor=pointer]:
-                    - img [ref=e177]
-              - generic [ref=e182]:
-                - generic [ref=e183]:
-                  - img [ref=e185]
-                  - generic [ref=e187]:
-                    - paragraph [ref=e188]: Mistral AI
-                    - link "Get Key" [ref=e189] [cursor=pointer]:
-                      - /url: https://console.mistral.ai/api-keys/
-                - generic [ref=e190]:
-                  - textbox "Using system secret key" [ref=e191]
-                  - button "Show API Key" [ref=e192] [cursor=pointer]:
-                    - img [ref=e193]
-          - generic [ref=e198]:
-            - img [ref=e199]
-            - generic [ref=e201]:
-              - heading "Shared Link & Privacy" [level=4] [ref=e202]
-              - paragraph [ref=e203]: API keys are stored locally in your browser. When you share this app via a link, other users will NOT see your keys.
-              - paragraph [ref=e204]: To allow others to use the app without entering their own keys, you must set the keys as Environment Variables in the AI Studio settings.
-          - generic [ref=e205]:
-            - img [ref=e206]
-            - generic [ref=e208]:
-              - heading "Student Token Optimization" [level=4] [ref=e209]
-              - paragraph [ref=e210]: By providing multiple keys, you can bypass daily free limits. Our system will cycle through your keys (e.g., 100k + 100k + 100k...) to provide up to 800k+ free tokens daily.
-          - button "Initialize Intelligence Core" [ref=e211] [cursor=pointer]:
-            - text: Initialize Intelligence Core
-            - img [ref=e212]
-  - contentinfo [ref=e214]:
-    - paragraph [ref=e216]: © 2026 EduQuestAI Pro. Smart Search-Grounded AI Prep.
+        - heading "EduQuestAI Dashboard Live Core" [level=1] [ref=e21]:
+          - img [ref=e22]
+          - generic [ref=e25]: EduQuestAI Dashboard
+          - generic [ref=e26]: Live Core
+        - paragraph [ref=e27]: Real-time Search-grounded adaptive syllabus research engine
+      - generic [ref=e28]:
+        - generic [ref=e29]:
+          - generic [ref=e30]:
+            - generic [ref=e31]:
+              - img [ref=e32]
+              - generic [ref=e35]: Study Language
+            - combobox "Study Language" [ref=e36]:
+              - option "English" [selected]
+              - option "Hindi"
+              - option "Bengali"
+              - option "Telugu"
+              - option "Marathi"
+              - option "Tamil"
+              - option "Gujarati"
+              - option "Urdu"
+              - option "Kannada"
+              - option "Odia"
+              - option "Punjabi"
+              - option "Malayalam"
+              - option "Spanish"
+              - option "French"
+              - option "German"
+              - option "Chinese"
+              - option "Japanese"
+              - option "Arabic"
+              - option "Russian"
+          - generic [ref=e37]:
+            - generic [ref=e38]:
+              - img [ref=e39]
+              - generic [ref=e41]: Current Class
+            - combobox "Current Class" [ref=e42]:
+              - option "Class 1"
+              - option "Class 2"
+              - option "Class 3" [selected]
+              - option "Class 4"
+              - option "Class 5"
+              - option "Class 6"
+              - option "Class 7"
+              - option "Class 8"
+              - option "Class 9"
+              - option "Class 10"
+              - option "Class 11"
+              - option "Class 12"
+              - option "Graduation"
+              - option "Post-Graduation"
+              - option "Interview Practice"
+          - generic [ref=e43]:
+            - generic [ref=e44]:
+              - img [ref=e45]
+              - generic [ref=e48]: Target Examination
+            - combobox "Target Examination" [ref=e49]:
+              - option "SOF IMO (Math)" [selected]
+              - option "SOF NSO (Science)"
+              - option "SilverZone iOM (Math)"
+              - option "CREST CMO (Math)"
+              - option "Other / Custom Exam (Type Prompt Below)"
+        - generic [ref=e50]:
+          - generic [ref=e52]: Any Not-in-List Exam? Write Prompts to research directly
+          - textbox "e.g. Cambridge IGCSE Biology Exam 2026, Tokyo Prep Chemistry, Australian NSW Higher School Certificate Math..." [ref=e54]
+        - generic [ref=e55]:
+          - generic [ref=e56]: "Try Sandbox Prompts:"
+          - generic [ref=e57]:
+            - button "🇬🇧 AQA A-Level Biology" [ref=e58] [cursor=pointer]
+            - button "🇺🇸 MCAT Phys" [ref=e59] [cursor=pointer]
+            - button "🇯🇵 Tokyo Univ Physics" [ref=e60] [cursor=pointer]
+            - button "🌍 IB chemistry HL" [ref=e61] [cursor=pointer]
+        - generic [ref=e62]:
+          - button "Research & Create Exam Paper" [ref=e63]:
+            - img [ref=e64]
+            - generic [ref=e66]: Research & Create Exam Paper
+            - img [ref=e67]
+          - button "AI model & Token settings" [ref=e69]:
+            - img [ref=e70]
+      - generic [ref=e73]:
+        - generic [ref=e76]: "Global Search Grounding: Active"
+        - paragraph [ref=e77]: Sourced dynamically from current year state boards, universities & official records
+  - contentinfo [ref=e78]:
+    - paragraph [ref=e80]: © 2026 EduQuestAI Pro. Smart Search-Grounded AI Prep.
 ```
 
 # Test source
@@ -208,21 +140,24 @@ Call log:
   11 |     await page.goto('http://localhost:3000');
   12 |     
   13 |     // Select Google Gemini (it's the first one, but let's be explicit)
-  14 |     await page.click('button[aria-label*="Google Gemini"]');
+> 14 |     await page.click('button[aria-label*="Google Gemini"]');
+     |                ^ Error: page.click: Test timeout of 30000ms exceeded.
   15 |     
-  16 |     // Click "Initialize Intelligence Core"
-  17 |     await page.click('text=Initialize Intelligence Core');
+  16 |     // Fill a dummy key
+  17 |     await page.fill('input[placeholder="Secret value"] >> nth=0', 'dummy-key');
   18 |     
-  19 |     // Should be on Setup Screen - wait for it
-  20 |     await expect(page.locator('h1')).toContainText('EduQuestAI Pro', { timeout: 10000 });
+  19 |     // Click "Initialize Intelligence Core"
+  20 |     await page.click('text=Initialize Intelligence Core');
   21 |     
-  22 |     // Click "Research My Syllabus"
-  23 |     await page.click('text=Research My Syllabus');
+  22 |     // Should be on Setup Screen - wait for it
+  23 |     await expect(page.locator('h1')).toContainText('EduQuestAI Pro', { timeout: 10000 });
   24 |     
-  25 |     // Should show loading - wait for it
-> 26 |     await expect(page.locator('h2')).toContainText('AI Research in Progress', { timeout: 10000 });
-     |                                      ^ Error: expect(locator).toContainText(expected) failed
-  27 |   });
-  28 | });
-  29 | 
+  25 |     // Click "Research My Syllabus"
+  26 |     await page.click('text=Research My Syllabus');
+  27 |     
+  28 |     // Should show loading - wait for it
+  29 |     await expect(page.locator('h2')).toContainText('AI Research in Progress', { timeout: 10000 });
+  30 |   });
+  31 | });
+  32 | 
 ```

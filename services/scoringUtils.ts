@@ -1,7 +1,21 @@
+/**
+ * Helper to format duration seconds to human readable string (e.g. 4m 20s or 1h 12m)
+ */
+export const formatTime = (totalSeconds: number): string => {
+  if (!totalSeconds || totalSeconds <= 0) return '0s';
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (mins === 0) return `${secs}s`;
+  if (mins >= 60) {
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return `${hours}h ${remMins}m`;
+  }
+  return `${mins}m ${secs}s`;
+};
 
 /**
- * Mock percentile calculation based on score and exam difficulty.
- * In a real app, this would compare against other users' scores.
+ * Percentile calculation based on score and exam difficulty.
  * 
  * @param pct The accuracy percentage (0-100)
  * @returns The estimated percentile (0-99.9)

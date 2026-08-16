@@ -14,7 +14,7 @@ interface QuizProps {
   prefs: UserPreferences;
   syllabus?: SyllabusData | null;
   isMock?: boolean;
-  onComplete: (score: number, questions: Question[], userAnswers: (number | null)[]) => void;
+  onComplete: (score: number, questions: Question[], userAnswers: (number | null)[], totalOverride?: number, timeSpentSeconds?: number) => void;
   onCancel: () => void;
 }
 
@@ -137,14 +137,24 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
                   const batchSize = Math.min(5, remainingForSection - currentBatchFetched);
                   try {
                     const moreQuestions = await generateQuestions(targetTopic, prefs, batchSize, syllabus, section.name);
-                    const processedMore = moreQuestions.map(q => ({ ...q, section: section.name }));
+                    const processedMore = moreQuestions.map((q, idx) => ({ 
+                      ...q, 
+                      id: q.id || `${section.name}-${Date.now()}-${idx}`,
+                      section: section.name 
+                    }));
                     
                     setState(prev => {
                       if (!prev || prev.isComplete) return prev;
+                      // Filter out any potential duplicates by ID just in case
+                      const existingIds = new Set(prev.questions.map(q => q.id));
+                      const uniqueNew = processedMore.filter(q => !existingIds.has(q.id));
+                      
+                      if (uniqueNew.length === 0) return prev;
+
                       return {
                         ...prev,
-                        questions: [...prev.questions, ...processedMore],
-                        userAnswers: [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)]
+                        questions: [...prev.questions, ...uniqueNew],
+                        userAnswers: [...prev.userAnswers, ...Array(uniqueNew.length).fill(null)]
                       };
                     });
                     currentBatchFetched += batchSize;
@@ -163,12 +173,22 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
                 const batchSize = Math.min(5, remainingCount - fetchedSoFar);
                 try {
                   const moreQuestions = await generateQuestions(targetTopic, prefs, batchSize, syllabus);
+                  const processedMore = moreQuestions.map((q, idx) => ({
+                    ...q,
+                    id: q.id || `gen-${Date.now()}-${idx}`
+                  }));
+
                   setState(prev => {
                     if (!prev || prev.isComplete) return prev;
+                    const existingIds = new Set(prev.questions.map(q => q.id));
+                    const uniqueNew = processedMore.filter(q => !existingIds.has(q.id));
+                    
+                    if (uniqueNew.length === 0) return prev;
+
                     return {
                       ...prev,
-                      questions: [...prev.questions, ...moreQuestions],
-                      userAnswers: [...prev.userAnswers, ...Array(moreQuestions.length).fill(null)]
+                      questions: [...prev.questions, ...uniqueNew],
+                      userAnswers: [...prev.userAnswers, ...Array(uniqueNew.length).fill(null)]
                     };
                   });
                   fetchedSoFar += batchSize;
@@ -236,7 +256,10 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   }, [state?.questions]);
 
   const handleFinish = () => {
-    if (state) onComplete(state.score, state.questions, state.userAnswers, intendedTotal);
+    if (state) {
+      const timeSpent = Math.max(1, Math.round((Date.now() - state.startTime) / 1000));
+      onComplete(state.score, state.questions, state.userAnswers, intendedTotal, timeSpent);
+    }
   };
 
   const formatTime = (seconds: number) => {

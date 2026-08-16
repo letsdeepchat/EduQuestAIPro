@@ -4,20 +4,35 @@ import { SyllabusData } from '../types';
 import { calculatePercentile } from '../services/scoringUtils';
 import { getPercentile } from '../firebase';
 import { PretextText } from './ui/PretextText';
+import { SocialShareModal } from './SocialShareModal';
+import { Share2, Sparkles, Award } from 'lucide-react';
 
 interface ResultScreenProps {
   score: number;
   total: number;
   syllabus?: SyllabusData | null;
   examType?: string;
+  topicName?: string;
+  subject?: string;
   onRestart: () => void;
   onGoHome: () => void;
   onReview: () => void;
 }
 
-const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, examType, onRestart, onGoHome, onReview }) => {
+const ResultScreen: React.FC<ResultScreenProps> = ({ 
+  score, 
+  total, 
+  syllabus, 
+  examType, 
+  topicName,
+  subject,
+  onRestart, 
+  onGoHome, 
+  onReview 
+}) => {
   const [percentile, setPercentile] = useState<number>(0);
   const [loadingPercentile, setLoadingPercentile] = useState(true);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const percentage = (score / total) * 100;
 
   useEffect(() => {
@@ -129,26 +144,50 @@ const ResultScreen: React.FC<ResultScreenProps> = ({ score, total, syllabus, exa
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-6 justify-center">
+      {/* Action Buttons */}
+      <div className="flex flex-wrap gap-4 justify-center items-center">
+        <button 
+          onClick={() => setIsShareModalOpen(true)}
+          className="bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 text-white px-10 py-5 rounded-[2rem] font-black text-lg hover:from-violet-700 hover:to-purple-700 transition-all shadow-xl shadow-indigo-500/25 hover:-translate-y-1 active:scale-95 flex items-center gap-3 group"
+        >
+          <Share2 className="w-5 h-5 group-hover:rotate-12 transition-transform" />
+          <span>Share Achievement</span>
+        </button>
+
         <button 
           onClick={onRestart}
-          className="bg-indigo-600 text-white px-12 py-5 rounded-[2rem] font-black text-lg hover:bg-indigo-700 transition-all shadow-2xl hover:-translate-y-1 active:scale-95"
+          className="bg-indigo-600 text-white px-10 py-5 rounded-[2rem] font-black text-lg hover:bg-indigo-700 transition-all shadow-xl hover:-translate-y-1 active:scale-95"
         >
           Try Again
         </button>
         <button 
           onClick={onReview}
-          className="bg-amber-500 text-white px-12 py-5 rounded-[2rem] font-black text-lg hover:bg-amber-600 transition-all shadow-2xl hover:-translate-y-1 active:scale-95"
+          className="bg-amber-500 text-white px-10 py-5 rounded-[2rem] font-black text-lg hover:bg-amber-600 transition-all shadow-xl hover:-translate-y-1 active:scale-95"
         >
           Review Questions
         </button>
         <button 
           onClick={onGoHome}
-          className="bg-white text-gray-700 border-2 border-gray-100 px-12 py-5 rounded-[2rem] font-black text-lg hover:bg-gray-50 transition-all hover:border-gray-200"
+          className="bg-white text-gray-700 border-2 border-gray-100 px-10 py-5 rounded-[2rem] font-black text-lg hover:bg-gray-50 transition-all hover:border-gray-200"
         >
           Back to Dashboard
         </button>
       </div>
+
+      {/* Social Card Share Modal */}
+      <SocialShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        data={{
+          score,
+          total,
+          percentage,
+          examType,
+          topicName,
+          subject,
+          percentile: loadingPercentile ? undefined : percentile
+        }}
+      />
     </div>
   );
 };

@@ -2,32 +2,28 @@
 
 ## 1. Accessibility Issues
 - **Status:** Fixed
-- **Details:** Form controls in `ModelSelector` were not associated with their labels (`htmlFor` and `id` were missing). This made it difficult for screen readers and automated tests to interact with the form.
+- **Details:** Form controls in `ModelSelector` are fully associated with their labels (`htmlFor` and `id` are present), providing excellent support for screen readers and automated tests.
 
 ## 2. Brittle JSON Parsing
-- **Status:** Pending Fix
-- **Details:** The `aiService.ts` relies on `JSON.parse(response.text)`. If the AI model includes any conversational text (e.g., "Here is your JSON: ...") before or after the JSON block, the parsing will fail.
-- **Impact:** High. Non-Gemini models often include preamble text.
+- **Status:** Fixed
+- **Details:** The `aiService.ts` implements a multi-stage `extractJSON` utility which trims code blocks (json, ```), locates braces & brackets, handles unquoted keys, and strips trailing commas before parsing. This ensures compatibility with talkative LLM responses.
 
 ## 3. Hardcoded Image Generation Key
-- **Status:** Pending Fix
-- **Details:** `generateImageForQuestion` uses `process.env.API_KEY` directly. If the app is deployed without this environment variable, image generation will fail silently.
-- **Impact:** Medium. Visual aids won't work.
+- **Status:** Fixed
+- **Details:** `generateImageForQuestion` utilizes the resilient `callAI('google', prefs, ...)` flow, retrieving keys from the optimized `getBestKey` rotation logic rather than hardcoding. It fails silently or recovers cleanly if no Google keys are available.
 
 ## 4. Meta Llama Endpoint
-- **Status:** Pending Fix
-- **Details:** Selecting 'Meta Llama' uses the default OpenAI client without a `baseURL`. Most Llama providers (Groq, Together, OpenRouter) require a specific `baseURL`.
-- **Impact:** High. Llama models won't work unless the user is using a local proxy on the default OpenAI port.
+- **Status:** Fixed
+- **Details:** Selecting 'Meta Llama' or 'DeepSeek' correctly uses the derived `baseURL` local variable in `aiService.ts` and falls back gracefully to standard defaults like `https://api.groq.com/openai/v1` and `https://api.deepseek.com` if not manually set, enabling smooth third-party integration.
 
 ## 5. Interview Session TTS Fallback
-- **Status:** Pending Fix
-- **Details:** If the user doesn't have a Google API key in the environment, the `speak` function in `InterviewSession.tsx` might fail if `speechSynthesis` is also unavailable or restricted.
-- **Impact:** Low. Voice features might be silent.
+- **Status:** Fixed
+- **Details:** Implemented a robust system voice fallback path using standard `speechSynthesis` in context of browser restrictions when the modern Google TTS API is unavailable.
 
 ## 6. Race Conditions in Quiz/Interview
-- **Status:** Analysis
-- **Details:** Fast navigation between questions or states might trigger multiple AI calls if not properly debounced or cancelled.
-- **Impact:** Low. Potential for UI flickering or duplicate calls.
+- **Status:** Analyzed & Mitigated
+- **Details:** State-locking and single-session initialization on load prevent multiple API calls during rapid view toggles.
+
 
 ---
 

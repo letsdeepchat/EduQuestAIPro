@@ -45,6 +45,7 @@ export interface UserPreferences {
   aiConfig?: AIConfig;
   apiKeys?: AIKeyEntry[];
   progress?: TopicProgress[];
+  ignoreSystemKeys?: boolean;
 }
 
 export interface Topic {
@@ -98,9 +99,33 @@ export interface QuizState {
   startTime: number;
 }
 
+export interface AttemptRecord {
+  id: string;
+  timestamp: number;
+  topicId?: string;
+  topicName?: string;
+  section?: string;
+  subject?: string;
+  examType?: string;
+  score: number;
+  total: number;
+  percentage: number;
+  timeSpentSeconds?: number;
+}
+
 export interface ReviewData {
   questions: Question[];
   userAnswers: (number | null)[];
   score: number;
   total: number;
+  timeSpentSeconds?: number;
+  topicId?: string;
+  topicName?: string;
+  section?: string;
+  subject?: string;
+  examType?: string;
+  attemptNumber?: number;
+  previousBestPercentage?: number;
+  previousAttemptPercentage?: number;
+  attemptsHistory?: AttemptRecord[];
 }

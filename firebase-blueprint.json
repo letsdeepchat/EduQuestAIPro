@@ -1,43 +1,68 @@
 {
   "entities": {
-    "ScoreRecord": {
-      "title": "Score Record",
-      "description": "A record of a user's exam score.",
+    "User": {
+      "title": "User Profile",
+      "description": "User profile with generated AI API key and metadata.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the user who took the exam."
-        },
-        "examType": {
-          "type": "string",
-          "description": "The type of exam (e.g., JEE, NEET, SAT)."
-        },
-        "score": {
-          "type": "number",
-          "description": "The raw score achieved."
-        },
-        "total": {
-          "type": "number",
-          "description": "The total possible score."
-        },
-        "accuracy": {
-          "type": "number",
-          "description": "The percentage accuracy (score/total * 100)."
-        },
-        "timestamp": {
-          "type": "string",
-          "format": "date-time",
-          "description": "When the exam was completed."
-        }
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "examType", "score", "total", "accuracy", "timestamp"]
+      "required": ["uid", "email", "apiKey", "createdAt"]
+    },
+    "ExamHistory": {
+      "title": "Exam History Paper",
+      "description": "A detailed record of an attempted exam paper with questions, user answers, and analytics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "examType": { "type": "string" },
+        "topicId": { "type": "string" },
+        "topicName": { "type": "string" },
+        "section": { "type": "string" },
+        "subject": { "type": "string" },
+        "score": { "type": "number" },
+        "total": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "timeSpentSeconds": { "type": "number" },
+        "questions": { "type": "array" },
+        "userAnswers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "examType", "score", "total", "accuracy", "createdAt"]
+    },
+    "ScoreRecord": {
+      "title": "Global Score Record",
+      "description": "A lightweight score record for global ranking calculation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "examType": { "type": "string" },
+        "score": { "type": "number" },
+        "total": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examType", "score", "total", "accuracy", "timestamp"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profile with their automatic API key"
+    },
+    "/exam_history/{attemptId}": {
+      "schema": "ExamHistory",
+      "description": "Full attempted exam papers and performance per user"
+    },
     "/scores/{scoreId}": {
       "schema": "ScoreRecord",
-      "description": "Collection of exam scores for all users."
+      "description": "Global leaderboard and percentile scoring"
     }
   }
 }

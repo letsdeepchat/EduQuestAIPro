@@ -214,13 +214,13 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     } else if (aiConfig.provider === 'deepseek') {
       chatRef.current = new OpenAI({ 
         apiKey, 
-        baseURL: 'https://api.deepseek.com',
+        baseURL: aiConfig.baseURL || 'https://api.deepseek.com',
         dangerouslyAllowBrowser: true 
       });
     } else if (aiConfig.provider === 'meta') {
       chatRef.current = new OpenAI({ 
         apiKey, 
-        baseURL: aiConfig.baseURL,
+        baseURL: aiConfig.baseURL || 'https://api.groq.com/openai/v1',
         dangerouslyAllowBrowser: true 
       });
     }

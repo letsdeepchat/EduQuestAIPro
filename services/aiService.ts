@@ -80,6 +80,58 @@ const getEnvValue = (key: string): string | undefined => {
 };
 
 /**
+ * Validates an API key by making a minimal request to the provider.
+ */
+export const validateKey = async (provider: AIProvider, key: string, model: string): Promise<{ valid: boolean; error?: string }> => {
+  try {
+    if (provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey: key });
+      await ai.models.generateContent({
+        model,
+        contents: 'hi'
+      });
+      return { valid: true };
+    }
+    
+    if (provider === 'openai' || provider === 'deepseek' || provider === 'meta') {
+      const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 
+                      provider === 'meta' ? 'https://api.groq.com/openai/v1' : undefined;
+      const client = new OpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
+      await client.chat.completions.create({
+        model,
+        messages: [{ role: 'user', content: 'hi' }],
+        max_tokens: 1
+      });
+      return { valid: true };
+    }
+
+    if (provider === 'anthropic') {
+      const anthropic = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+      await anthropic.messages.create({
+        model,
+        max_tokens: 1,
+        messages: [{ role: 'user', content: 'hi' }]
+      });
+      return { valid: true };
+    }
+
+    if (provider === 'mistral') {
+      const mistral = new Mistral({ apiKey: key });
+      await mistral.chat.complete({
+        model,
+        messages: [{ role: 'user', content: 'hi' }],
+        maxTokens: 1
+      });
+      return { valid: true };
+    }
+
+    return { valid: false, error: 'Unsupported provider' };
+  } catch (err: any) {
+    return { valid: false, error: formatError(err) };
+  }
+};
+
+/**
  * Gets the best available API key for a provider.
  * Prioritizes user-provided keys that aren't exhausted/invalid.
  * Falls back to system environment variables.
@@ -95,7 +147,11 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string
     }
   }
 
-  // 2. Fallback to system environment variables
+  // 2. Fallback to system environment variables (if not ignored)
+  if (prefs.ignoreSystemKeys) {
+    return undefined;
+  }
+
   const envVars: Record<AIProvider, string | undefined> = {
     google: getEnvValue('GEMINI_API_KEY') || getEnvValue('GOOGLE_MAPS_PLATFORM_KEY') || getEnvValue('API_KEY'),
     openai: getEnvValue('OPENAI_API_KEY'),
@@ -658,7 +714,7 @@ export async function generateQuestions(
         const result = extractJSON(text || '{}');
         return Array.isArray(result) ? result : (result.questions || []);
       } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL: 'https://api.deepseek.com', dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'mistral') {
         const mistral = new Mistral({ apiKey });
         const response = await mistral.chat.complete({
@@ -669,7 +725,7 @@ export async function generateQuestions(
         const result = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
         return Array.isArray(result) ? result : (result.questions || []);
       } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL: config.baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       }
 
       if (client) {

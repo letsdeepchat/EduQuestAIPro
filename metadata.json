@@ -1,8 +1,11 @@
 {
   "name": "EduQuestAI Prep",
-  "description": "A comprehensive AI-powered preparation platform for Class 1 to 12 and competitive exams, featuring practice sessions, mock tests, and real-time syllabus research.",
+  "description": "A comprehensive AI-powered preparation platform for Class 1 to 12 and competitive exams, featuring Google Firebase authentication, automatic exam API keys, cloud exam paper archiving, and deep performance analytics.",
   "requestFramePermissions": [
     "geolocation",
     "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }

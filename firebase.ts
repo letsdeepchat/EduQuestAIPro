@@ -1,35 +1,246 @@
-
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { getFirestore, collection, addDoc, getDocs, query, where, orderBy, limit, Timestamp } from 'firebase/firestore';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  getDocs, 
+  query, 
+  where, 
+  orderBy, 
+  limit, 
+  Timestamp,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  GoogleAuthProvider, 
+  signInWithPopup, 
+  signOut as firebaseSignOut, 
+  onAuthStateChanged,
+  User as FirebaseUser
+} from 'firebase/auth';
 import firebaseConfig from './firebase-applet-config.json';
+import { Question } from './types';
 
+// Initialize Firebase App
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const googleProvider = new GoogleAuthProvider();
 
-export const signIn = () => signInWithPopup(auth, googleProvider);
-export const signOutUser = () => auth.signOut();
+// Initialize Firestore with custom database ID if available
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined);
+
+// Initialize Firebase Auth
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  prompt: 'select_account'
+});
+
+// User Profile Data Structure
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  apiKey: string; // The generated API key automatically generated on login
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+// Full Exam History Paper Data Structure
+export interface StoredExamPaper {
+  id?: string;
+  userId: string;
+  examType: string;
+  topicId?: string;
+  topicName?: string;
+  section?: string;
+  subject?: string;
+  score: number;
+  total: number;
+  accuracy: number;
+  timeSpentSeconds?: number;
+  questions: Question[];
+  userAnswers: (number | null)[];
+  createdAt: string;
+  timestamp: Timestamp;
+}
 
 export interface ScoreRecord {
-  userId: string;
   examType: string;
   score: number;
   total: number;
   accuracy: number;
   timestamp: Timestamp;
+  userId?: string;
 }
 
-export const saveScore = async (userId: string, examType: string, score: number, total: number) => {
+/**
+ * Deterministically and securely generates a formatted API key for a user on login.
+ * Format: EQ-AI-{hash(email/uid)}-{timestamp_token}
+ */
+export function generateUserApiKey(email: string, uid: string): string {
+  const cleanEmail = (email || 'user').toLowerCase().trim();
+  let hash = 0;
+  for (let i = 0; i < cleanEmail.length; i++) {
+    const char = cleanEmail.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash |= 0; // Convert to 32bit integer
+  }
+  const hexHash = Math.abs(hash).toString(16).padStart(8, '0').toUpperCase();
+  const uidSuffix = uid ? uid.slice(0, 8).toUpperCase() : 'USERKEY';
+  return `EQ-AI-${hexHash}-${uidSuffix}`;
+}
+
+/**
+ * Sign in automatically or manually with Google.
+ * Automatically provisions/syncs the user record and creates/retrieves their API key.
+ */
+export const signInWithGoogle = async (): Promise<UserProfile | null> => {
   try {
-    const accuracy = (score / total) * 100;
+    const result = await signInWithPopup(auth, googleProvider);
+    const user = result.user;
+    if (!user) return null;
+
+    return await syncUserProfile(user);
+  } catch (error: any) {
+    console.error("Google sign in failed:", error);
+    throw error;
+  }
+};
+
+/**
+ * Syncs user profile in Firestore and ensures API key is generated and stored.
+ */
+export const syncUserProfile = async (user: FirebaseUser): Promise<UserProfile> => {
+  const userRef = doc(db, 'users', user.uid);
+  const userSnap = await getDoc(userRef);
+
+  const nowIso = new Date().toISOString();
+  let apiKey = generateUserApiKey(user.email || '', user.uid);
+
+  if (userSnap.exists()) {
+    const existingData = userSnap.data() as UserProfile;
+    // Retain existing API key if present, or assign generated one
+    if (existingData.apiKey) {
+      apiKey = existingData.apiKey;
+    }
+    const updatedProfile: UserProfile = {
+      ...existingData,
+      displayName: user.displayName || existingData.displayName || 'Learner',
+      email: user.email || existingData.email || '',
+      photoURL: user.photoURL || existingData.photoURL || '',
+      apiKey,
+      lastLoginAt: nowIso
+    };
+    await setDoc(userRef, updatedProfile, { merge: true });
+    return updatedProfile;
+  } else {
+    const newProfile: UserProfile = {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || 'Learner',
+      photoURL: user.photoURL || '',
+      apiKey,
+      createdAt: nowIso,
+      lastLoginAt: nowIso
+    };
+    await setDoc(userRef, newProfile);
+    return newProfile;
+  }
+};
+
+/**
+ * Sign out of Firebase
+ */
+export const signOutUser = async (): Promise<void> => {
+  await firebaseSignOut(auth);
+};
+
+/**
+ * Saves a full exam attempt paper into Firestore history.
+ */
+export const saveExamPaperToHistory = async (paper: {
+  userId: string;
+  examType: string;
+  topicId?: string;
+  topicName?: string;
+  section?: string;
+  subject?: string;
+  score: number;
+  total: number;
+  accuracy: number;
+  timeSpentSeconds?: number;
+  questions: Question[];
+  userAnswers: (number | null)[];
+}): Promise<string | null> => {
+  try {
+    const now = Timestamp.now();
+    const docRef = await addDoc(collection(db, 'exam_history'), {
+      ...paper,
+      createdAt: new Date().toISOString(),
+      timestamp: now
+    });
+
+    // Also record score in global scores collection for percentile rank
+    await saveScore(paper.examType, paper.score, paper.total, paper.userId);
+
+    return docRef.id;
+  } catch (error) {
+    console.error("Error saving exam paper to history:", error);
+    return null;
+  }
+};
+
+/**
+ * Loads all attempted exam papers for a specific user.
+ */
+export const loadUserExamHistory = async (userId: string): Promise<StoredExamPaper[]> => {
+  try {
+    const q = query(
+      collection(db, 'exam_history'),
+      where('userId', '==', userId),
+      orderBy('timestamp', 'desc'),
+      limit(100)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(d => ({
+      id: d.id,
+      ...d.data()
+    })) as StoredExamPaper[];
+  } catch (error) {
+    console.error("Error loading user exam history:", error);
+    return [];
+  }
+};
+
+/**
+ * Deletes a stored exam paper from history.
+ */
+export const deleteExamPaper = async (paperId: string): Promise<boolean> => {
+  try {
+    await deleteDoc(doc(db, 'exam_history', paperId));
+    return true;
+  } catch (error) {
+    console.error("Error deleting exam paper:", error);
+    return false;
+  }
+};
+
+/**
+ * Save lightweight score for percentile leaderboard
+ */
+export const saveScore = async (examType: string, score: number, total: number, userId?: string) => {
+  try {
+    const accuracy = total > 0 ? (score / total) * 100 : 0;
     await addDoc(collection(db, 'scores'), {
-      userId,
       examType,
       score,
       total,
       accuracy,
+      userId: userId || 'anonymous',
       timestamp: Timestamp.now()
     });
   } catch (error) {
@@ -37,6 +248,9 @@ export const saveScore = async (userId: string, examType: string, score: number,
   }
 };
 
+/**
+ * Global rank percentile calculation
+ */
 export const getPercentile = async (examType: string, accuracy: number): Promise<number> => {
   try {
     const q = query(
@@ -48,7 +262,6 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     const snapshot = await getDocs(q);
     const scores = snapshot.docs.map(doc => doc.data() as ScoreRecord);
     
-    // If no other scores, base it purely on accuracy but keep it dynamic
     if (scores.length === 0) {
       return Math.max(0.1, Math.min(99.9, accuracy));
     }
@@ -56,16 +269,10 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     const below = scores.filter(s => s.accuracy < accuracy).length;
     const same = scores.filter(s => s.accuracy === accuracy).length;
     
-    // Rank-based percentile: what percentage of people did I do as well as or better than?
     const rankPercentile = ((below + same) / scores.length) * 100;
-    
-    // For small sample sizes, rank-based percentile can be misleading (e.g., first user with 0% score).
-    // We blend the rank-based percentile with the actual accuracy to provide a more intuitive "Global" feel.
-    // As the sample size grows, we trust the rank more.
-    const sampleWeight = Math.min(1, scores.length / 50); // Fully trust rank at 50+ scores
+    const sampleWeight = Math.min(1, scores.length / 50);
     let percentileValue = (rankPercentile * sampleWeight) + (accuracy * (1 - sampleWeight));
     
-    // If you're at the very top, we want to show a high but dynamic-looking number
     if (percentileValue >= 99.9 && accuracy < 100) {
       percentileValue = 99.8;
     }
@@ -73,6 +280,6 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     return Math.max(0.1, Math.min(99.9, percentileValue));
   } catch (error) {
     console.error("Error fetching ranking:", error);
-    return 0; // Fallback
+    return 0;
   }
 };

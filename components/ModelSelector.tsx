@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
-import { resetKeyStates } from '../services/aiService';
-import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Key, Eye, EyeOff, CheckCircle2, AlertCircle } from 'lucide-react';
+import { resetKeyStates, validateKey } from '../services/aiService';
+import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Key, Eye, EyeOff, CheckCircle2, AlertCircle, Play, Activity } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -148,25 +148,49 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   });
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [isValidating, setIsValidating] = useState(false);
+  const [hasSavedConfig, setHasSavedConfig] = useState(false);
+  const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, { valid: boolean; error?: string }>>({});
+  const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
 
   useEffect(() => {
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
     const savedKeys = localStorage.getItem('edu_quest_all_keys');
+    const savedIgnore = localStorage.getItem('edu_quest_ignore_system_keys');
     
+    if (savedIgnore) {
+      setIgnoreSystemKeys(savedIgnore === 'true');
+    }
+
+    const initialKeys = { ...keys };
+
     if (savedKeys) {
       try {
         const parsedKeys = JSON.parse(savedKeys);
-        setKeys(prev => ({ ...prev, ...parsedKeys }));
+        Object.assign(initialKeys, parsedKeys);
       } catch (e) {
         console.error("Failed to parse saved keys", e);
       }
     }
+
+    // Pre-fill from environment if still empty
+    PROVIDERS.forEach(p => {
+      if (!initialKeys[p.id]) {
+        const envKey = getEnvKey(p.id);
+        if (envKey) {
+          initialKeys[p.id] = envKey;
+        }
+      }
+    });
+
+    setKeys(initialKeys);
 
     if (savedConfig) {
       try {
         const config: AIConfig = JSON.parse(savedConfig);
         setSelectedProvider(config.provider);
         setSelectedModelId(config.model);
+        setHasSavedConfig(true);
       } catch (e) {
         console.error("Failed to parse saved AI config", e);
       }
@@ -179,6 +203,25 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
   const handleKeyChange = (provider: AIProvider, value: string) => {
     setKeys(prev => ({ ...prev, [provider]: value }));
+    // Clear test result when key changes
+    if (testResults[provider]) {
+      const newResults = { ...testResults };
+      delete newResults[provider];
+      setTestResults(newResults);
+    }
+  };
+
+  const handleTestKey = async (provider: AIProvider) => {
+    const key = keys[provider] || getEnvKey(provider);
+    if (!key) return;
+
+    setTestingKey(provider);
+    const providerData = PROVIDERS.find(p => p.id === provider);
+    const model = providerData?.models[0].id || '';
+
+    const result = await validateKey(provider, key, model);
+    setTestResults(prev => ({ ...prev, [provider]: result }));
+    setTestingKey(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -212,6 +255,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     // Save to localStorage
     localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
     localStorage.setItem('edu_quest_all_keys', JSON.stringify(keys));
+    localStorage.setItem('edu_quest_ignore_system_keys', ignoreSystemKeys.toString());
 
     // Simulate validation delay
     setTimeout(() => {
@@ -258,7 +302,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     }}
                     aria-label={`Select ${p.name} as primary provider`}
                     className={cn(
-                      "flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left",
+                      "flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left relative group",
                       selectedProvider === p.id 
                         ? "bg-indigo-500/10 border-indigo-500 text-white" 
                         : "bg-white/5 border-white/10 text-gray-500 hover:border-white/20"
@@ -266,8 +310,44 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   >
                     <p.icon className={cn("w-4 h-4", selectedProvider === p.id ? p.color : "text-gray-600")} />
                     <span className="text-xs font-bold">{p.name}</span>
+                    { (keys[p.id] || getEnvKey(p.id)) && (
+                      <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-[#050505] shadow-lg shadow-green-500/20" />
+                    )}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <label className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 flex items-center gap-2">
+                <Cpu className="w-3 h-3" />
+                Capabilities & Tools
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <div className={cn(
+                  "p-4 rounded-2xl border flex items-center gap-3 transition-all",
+                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white/5 border-white/10 opacity-50"
+                )}>
+                  <div className="w-8 h-8 rounded-xl bg-blue-500/20 flex items-center justify-center">
+                    <Globe className="w-4 h-4 text-blue-400" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white">Search</p>
+                    <p className="text-[8px] font-bold text-gray-500">Web Research</p>
+                  </div>
+                </div>
+                <div className={cn(
+                  "p-4 rounded-2xl border flex items-center gap-3 transition-all",
+                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white/5 border-white/10 opacity-50"
+                )}>
+                  <div className="w-8 h-8 rounded-xl bg-purple-500/20 flex items-center justify-center">
+                    <Sparkles className="w-4 h-4 text-purple-400" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white">Image Gen</p>
+                    <p className="text-[8px] font-bold text-gray-500">Visuals</p>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -306,9 +386,23 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                 <h2 className="text-2xl font-black uppercase tracking-tight">API Key Management</h2>
                 <p className="text-xs text-gray-500 font-medium">Enter multiple keys to enable auto-switching & limit optimization.</p>
               </div>
-              <div className="px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
-                <CheckCircle2 className="w-3 h-3" />
-                Smart Routing Enabled
+              <div className="flex flex-col items-end gap-2">
+                <div className="px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Smart Routing Enabled
+                </div>
+                <button
+                  onClick={() => setIgnoreSystemKeys(!ignoreSystemKeys)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-full border text-[9px] font-black uppercase tracking-widest transition-all flex items-center gap-2",
+                    ignoreSystemKeys 
+                      ? "bg-amber-500/10 border-amber-500/50 text-amber-500" 
+                      : "bg-white/5 border-white/10 text-gray-500 hover:border-white/20"
+                  )}
+                >
+                  <Shield className="w-3 h-3" />
+                  {ignoreSystemKeys ? "Ignoring System Keys" : "Use System Fallback"}
+                </button>
               </div>
             </div>
 
@@ -326,46 +420,76 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   const hasKey = !!keys[p.id] || hasEnv;
                   
                   return (
-                    <div key={p.id} className="grid grid-cols-12 gap-4 items-center bg-white/5 border border-white/10 rounded-2xl p-4 hover:bg-white/[0.07] transition-colors group">
-                      <div className="col-span-4 flex items-center gap-3">
-                        <div className={cn("p-2 rounded-lg bg-white/5", p.color)}>
-                          <p.icon className="w-4 h-4" />
+                    <React.Fragment key={p.id}>
+                      <div className="grid grid-cols-12 gap-4 items-center bg-white/5 border border-white/10 rounded-2xl p-4 hover:bg-white/[0.07] transition-colors group">
+                        <div className="col-span-4 flex items-center gap-3">
+                          <div className={cn("p-2 rounded-lg bg-white/5", p.color)}>
+                            <p.icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-tight">{p.name}</p>
+                            <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="text-[9px] text-indigo-400 hover:underline">Get Key</a>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-tight">{p.name}</p>
-                          <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="text-[9px] text-indigo-400 hover:underline">Get Key</a>
-                        </div>
-                      </div>
-                      
-                      <div className="col-span-7 relative">
-                        <input
-                          type={showKeys[p.id] ? "text" : "password"}
-                          value={keys[p.id]}
-                          onChange={(e) => handleKeyChange(p.id, e.target.value)}
-                          placeholder={hasEnv ? "Using system secret key" : "Secret value"}
-                          className={cn(
-                            "w-full bg-black/20 border border-white/5 rounded-xl px-4 py-3 text-xs font-mono focus:outline-none focus:border-indigo-500/50 transition-all",
-                            hasEnv && !keys[p.id] && "text-emerald-400/70 italic"
+                        
+                        <div className="col-span-7 relative">
+                          <input
+                            type={showKeys[p.id] ? "text" : "password"}
+                            value={keys[p.id]}
+                            onChange={(e) => handleKeyChange(p.id, e.target.value)}
+                            placeholder={hasEnv ? "Using system secret key" : "Secret value"}
+                            className={cn(
+                              "w-full bg-black/20 border border-white/5 rounded-xl px-4 py-3 text-xs font-mono focus:outline-none focus:border-indigo-500/50 transition-all",
+                              hasEnv && !keys[p.id] && "text-emerald-400/70 italic"
+                            )}
+                          />
+                          {hasEnv && !keys[p.id] && (
+                            <div className="absolute left-4 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
+                              <Shield className="w-3 h-3 text-emerald-500" />
+                              <span className="text-[9px] font-black uppercase tracking-widest text-emerald-500/80">System Provided</span>
+                            </div>
                           )}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => toggleShowKey(p.id)}
-                          aria-label={showKeys[p.id] ? "Hide API Key" : "Show API Key"}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-white transition-colors"
-                        >
-                          {showKeys[p.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleShowKey(p.id)}
+                            aria-label={showKeys[p.id] ? "Hide API Key" : "Show API Key"}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-white transition-colors"
+                          >
+                            {showKeys[p.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                          </button>
+                        </div>
 
-                      <div className="col-span-1 flex justify-center">
-                        {hasKey ? (
-                          <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
-                        ) : (
-                          <div className="w-2 h-2 rounded-full bg-gray-700" />
-                        )}
+                        <div className="col-span-1 flex justify-center items-center gap-2">
+                          {testingKey === p.id ? (
+                            <div className="w-4 h-4 border-2 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
+                          ) : testResults[p.id] ? (
+                            <div className={cn(
+                              "w-2 h-2 rounded-full",
+                              testResults[p.id].valid ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]" : "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
+                            )} />
+                          ) : hasKey ? (
+                            <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
+                          ) : (
+                            <div className="w-2 h-2 rounded-full bg-gray-700" />
+                          )}
+                          
+                          {hasKey && !testingKey && !testResults[p.id] && (
+                            <button
+                              onClick={() => handleTestKey(p.id)}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-500 hover:text-white transition-all"
+                              title="Test API Key"
+                            >
+                              <Play className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                      {testResults[p.id] && !testResults[p.id].valid && (
+                        <p className="text-[10px] text-red-400 font-bold px-4 py-2 bg-red-500/10 border border-red-500/20 rounded-xl">
+                          {testResults[p.id].error}
+                        </p>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -394,23 +518,49 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               </div>
             </div>
 
-            <button
-              onClick={handleSubmit}
-              disabled={isValidating}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black uppercase tracking-widest py-5 rounded-2xl transition-all shadow-2xl hover:-translate-y-1 flex items-center justify-center gap-3 group"
-            >
-              {isValidating ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Validating Keys...
-                </>
-              ) : (
-                <>
-                  Initialize Intelligence Core
-                  <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                </>
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={handleSubmit}
+                disabled={isValidating}
+                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black uppercase tracking-widest py-5 rounded-2xl transition-all shadow-2xl hover:-translate-y-1 flex items-center justify-center gap-3 group"
+              >
+                {isValidating ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Validating Keys...
+                  </>
+                ) : (
+                  <>
+                    {hasSavedConfig ? 'Update Intelligence Core' : 'Initialize Intelligence Core'}
+                    <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  </>
+                )}
+              </button>
+
+              {hasSavedConfig && !isValidating && (
+                <button 
+                  onClick={() => {
+                    const savedConfig = localStorage.getItem('edu_quest_ai_config');
+                    const savedKeys = localStorage.getItem('edu_quest_all_keys');
+                    if (savedConfig && savedKeys) {
+                      const config = JSON.parse(savedConfig);
+                      const keysObj = JSON.parse(savedKeys);
+                      const allKeys: AIKeyEntry[] = PROVIDERS.map(p => ({
+                        provider: p.id,
+                        key: keysObj[p.id] || getEnvKey(p.id) || '',
+                        status: 'active' as const,
+                        usageCount: 0
+                      })).filter(k => k.key);
+                      onSelect(config, allKeys);
+                    }
+                  }}
+                  className="w-full bg-white/5 border border-white/10 text-white py-4 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-white/10 transition-all flex items-center justify-center gap-2"
+                >
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  Resume Previous Session
+                </button>
               )}
-            </button>
+            </div>
           </div>
         </div>
       </div>

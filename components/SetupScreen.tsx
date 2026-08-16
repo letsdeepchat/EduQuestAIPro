@@ -1,6 +1,6 @@
-
 import React, { useState, useEffect } from 'react';
 import { UserPreferences, ExamCategory } from '../types';
+import { Globe, BookOpen, Search, Sparkles, GraduationCap, Zap, ArrowRight, Settings, Command } from 'lucide-react';
 
 interface SetupScreenProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -87,6 +87,13 @@ const EXAMS = [
   { id: 'NEET_PG', name: 'NEET PG', category: ExamCategory.COMPETITIVE, subjects: [], minClass: 14, maxClass: 15 }
 ];
 
+const SUGGESTIONS = [
+  { label: '🇬🇧 AQA A-Level Biology', text: 'AQA GCE A-Level Biology' },
+  { label: '🇺🇸 MCAT Phys', text: 'US MCAT Physical Sciences' },
+  { label: '🇯🇵 Tokyo Univ Physics', text: 'University of Tokyo Entrance Physics Exam' },
+  { label: '🌍 IB chemistry HL', text: 'IB Diploma Chemistry Higher Level' }
+];
+
 const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => {
   const [prefs, setPrefs] = useState<UserPreferences>({
     language: 'English',
@@ -95,23 +102,29 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
     subject: undefined
   });
 
+  const [customExam, setCustomExam] = useState<string>('');
+  const [customSubject, setCustomSubject] = useState<string>('');
+
   const getClassLevel = (className: string) => {
     if (className === "Graduation") return 13;
     if (className === "Post-Graduation") return 14;
-    if (className === "Interview Practice") return 15; // Treat as highest level to show all competitive exams
+    if (className === "Interview Practice") return 15;
     return parseInt(className.replace("Class ", ""));
   };
 
   const currentLevel = getClassLevel(prefs.className);
-  const filteredExams = EXAMS.filter(e => currentLevel >= e.minClass && currentLevel <= e.maxClass);
+  
+  const filteredExams = [
+    ...EXAMS.filter(e => currentLevel >= e.minClass && currentLevel <= e.maxClass),
+    { id: 'PRESET_CUSTOM', name: 'Other / Custom Exam (Type Prompt Below)', category: ExamCategory.COMPETITIVE, subjects: [], minClass: 1, maxClass: 15 }
+  ];
 
   const selectedExam = filteredExams.find(e => e.name === prefs.examType) || filteredExams[0];
-  const showSubject = selectedExam && selectedExam.subjects.length > 0 && prefs.className !== "Interview Practice";
+  const showSubject = selectedExam && selectedExam.subjects && selectedExam.subjects.length > 0 && prefs.className !== "Interview Practice";
   const showStateSelection = prefs.examType === 'State Police Constable';
 
   useEffect(() => {
-    // Reset exam type if current one is not valid for the new class
-    if (!filteredExams.find(e => e.name === prefs.examType)) {
+    if (!filteredExams.find(e => e.name === prefs.examType || e.name === 'Other / Custom Exam (Type Prompt Below)')) {
       setPrefs(p => ({ ...p, examType: filteredExams[0].name }));
     }
   }, [prefs.className]);
@@ -129,11 +142,9 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
       setPrefs(p => ({ ...p, subject: undefined }));
       return;
     }
-    if (selectedExam && selectedExam.subjects.length > 0) {
+    if (selectedExam && selectedExam.subjects && selectedExam.subjects.length > 0) {
       const combinedValue = `Combined (${selectedExam.subjects.join(', ')})`;
-      // If no subject is selected, or the current subject is invalid for this exam
       if (!prefs.subject || (!selectedExam.subjects.includes(prefs.subject) && prefs.subject !== combinedValue)) {
-        // Default to the first subject
         setPrefs(p => ({ ...p, subject: selectedExam.subjects[0] }));
       }
     } else {
@@ -141,56 +152,105 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
     }
   }, [prefs.examType, prefs.className]);
 
+  const handleSubmit = () => {
+    const isCustomActive = customExam.trim().length > 0 || prefs.examType === 'Other / Custom Exam (Type Prompt Below)';
+    
+    const finalPrefs: UserPreferences = {
+      ...prefs,
+      examType: isCustomActive ? (customExam.trim() || 'Custom AI-Researched Examination') : prefs.examType,
+      subject: isCustomActive 
+        ? (customSubject.trim() || undefined) 
+        : prefs.subject
+    };
+    onComplete(finalPrefs);
+  };
+
+  const handleSuggestClick = (text: string) => {
+    setCustomExam(text);
+    setPrefs(p => ({ ...p, examType: 'Other / Custom Exam (Type Prompt Below)' }));
+  };
+
+  const isCustomModeActive = customExam.trim().length > 0 || prefs.examType === 'Other / Custom Exam (Type Prompt Below)';
+
   return (
-    <div className="max-w-2xl mx-auto py-12 px-6">
-      <div className="text-center space-y-4 mb-10">
-        <div className="inline-block p-5 bg-indigo-600 rounded-[2rem] shadow-2xl mb-4 border-4 border-white">
-          <svg className="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-          </svg>
-        </div>
-        <h1 className="text-4xl md:text-5xl font-black text-gray-900 tracking-tight">EduQuestAI <span className="text-indigo-600">Pro</span></h1>
-        <p className="text-gray-500 font-bold text-lg">Intelligent Prep for Class 1 to 12 & Competitive Exams</p>
+    <div className="flex-1 flex flex-col justify-center items-center max-w-4xl mx-auto w-full py-1.5 md:py-3 px-4 text-gray-900 select-none overflow-hidden h-full">
+      
+      {/* Dynamic Header */}
+      <div className="text-center mb-2 md:mb-3 shrink-0">
+        <h1 className="text-2xl md:text-3xl font-black text-gray-900 tracking-tight flex items-center justify-center gap-1.5 md:gap-2">
+          <GraduationCap className="w-7 h-7 md:w-8 md:h-8 text-indigo-600 animate-pulse" />
+          <span>EduQuestAI Dashboard</span>
+          <span className="text-indigo-600 bg-indigo-50 px-1.5 md:px-2 py-0.5 rounded-lg text-[9px] md:text-[10px] uppercase tracking-widest border border-indigo-100 font-extrabold">Live Core</span>
+        </h1>
+        <p className="text-[9px] md:text-[10px] text-gray-400 font-black uppercase tracking-[0.15em] mt-0.5">Real-time Search-grounded adaptive syllabus research engine</p>
       </div>
 
-      <div className="bg-white rounded-[2.5rem] shadow-2xl border border-gray-100 p-8 md:p-12 space-y-8">
-        <div className="space-y-3">
-          <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Learning Language</label>
-          <select 
-            value={prefs.language}
-            onChange={(e) => setPrefs({...prefs, language: e.target.value})}
-            className="w-full p-5 bg-gray-50 border-2 border-gray-100 rounded-2xl font-black text-gray-700 focus:border-indigo-500 focus:bg-white transition-all outline-none appearance-none"
-          >
-            {LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-          </select>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="space-y-3">
-            <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Current Class</label>
+      {/* Main Single Card - Designed to fit nicely, scrollable if height is extra small to prevent clipping */}
+      <div className="w-full bg-white border border-gray-200/80 rounded-3xl shadow-xl p-4 md:p-6 flex flex-col space-y-3 md:space-y-4 shrink-0 max-h-[85vh] overflow-y-auto custom-scrollbar relative">
+        
+        {/* Core Parameters Row (3 columns grid for dense single-page layout) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
+          
+          {/* Language Selector */}
+          <div className="space-y-1">
+            <label htmlFor="language" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-indigo-500" />
+              <span>Study Language</span>
+            </label>
             <select 
+              id="language"
+              value={prefs.language}
+              onChange={(e) => setPrefs({...prefs, language: e.target.value})}
+              className="w-full px-3 py-1.5 md:py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold text-xs text-gray-700 focus:bg-white focus:border-indigo-500 transition-all outline-none"
+            >
+              {LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+            </select>
+          </div>
+
+          {/* Current Class Selector */}
+          <div className="space-y-1">
+            <label htmlFor="className" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
+              <span>Current Class</span>
+            </label>
+            <select 
+              id="className"
               value={prefs.className}
               onChange={(e) => setPrefs({...prefs, className: e.target.value})}
-              className="w-full p-5 bg-gray-50 border-2 border-gray-100 rounded-2xl font-black text-gray-700 focus:border-indigo-500 focus:bg-white transition-all outline-none appearance-none"
+              className="w-full px-3 py-1.5 md:py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold text-xs text-gray-700 focus:bg-white focus:border-indigo-500 transition-all outline-none"
             >
               {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
 
-          <div className="space-y-3">
-            <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Target Examination</label>
+          {/* Target Examination Selector */}
+          <div className="space-y-1">
+            <label htmlFor="examType" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+              <Search className="w-3.5 h-3.5 text-indigo-500" />
+              <span>Target Examination</span>
+            </label>
             <select 
+              id="examType"
               value={prefs.examType}
-              onChange={(e) => setPrefs({...prefs, examType: e.target.value})}
-              className="w-full p-5 bg-gray-50 border-2 border-gray-100 rounded-2xl font-black text-gray-700 focus:border-indigo-500 focus:bg-white transition-all outline-none appearance-none"
+              onChange={(e) => {
+                setPrefs({...prefs, examType: e.target.value});
+                if (e.target.value !== 'Other / Custom Exam (Type Prompt Below)') {
+                  setCustomExam('');
+                }
+              }}
+              className={`w-full px-3 py-1.5 md:py-2 border rounded-xl font-bold text-xs transition-all outline-none ${
+                isCustomModeActive && prefs.examType === 'Other / Custom Exam (Type Prompt Below)'
+                  ? 'bg-amber-50/50 border-amber-300 text-amber-900 font-extrabold' 
+                  : 'bg-gray-50 border-gray-200 text-gray-700 focus:bg-white focus:border-indigo-500'
+              }`}
             >
               {Object.values(ExamCategory).map(cat => {
                 const catExams = filteredExams.filter(e => e.category === cat);
                 if (catExams.length === 0) return null;
                 return (
-                  <optgroup key={cat} label={cat}>
+                  <optgroup key={cat} label={cat} className="font-extrabold text-[#374151]">
                     {catExams.map(exam => (
-                      <option key={exam.id} value={exam.name}>{exam.name}</option>
+                      <option key={exam.id} value={exam.name} className="font-medium bg-white text-gray-700">{exam.name}</option>
                     ))}
                   </optgroup>
                 );
@@ -199,84 +259,130 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
           </div>
         </div>
 
-        {showStateSelection && (
-          <div className="space-y-3 animate-in fade-in slide-in-from-top-4 duration-500">
-            <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Select State</label>
-            <select 
-              value={prefs.state}
-              onChange={(e) => setPrefs({...prefs, state: e.target.value})}
-              className="w-full p-5 bg-gray-50 border-2 border-gray-100 rounded-2xl font-black text-gray-700 focus:border-indigo-500 focus:bg-white transition-all outline-none appearance-none"
-            >
-              {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
-            </select>
-          </div>
-        )}
+        {/* Dynamic State Selection OR Subject Selection Denser Droponly row */}
+        {(showStateSelection || (showSubject && !isCustomModeActive)) && (
+          <div className="border border-indigo-100/50 bg-indigo-50/20 p-2.5 rounded-2xl flex items-center gap-4 shrink-0 animate-in slide-in-from-top-1">
+            <Command className="w-4 h-4 text-indigo-500" />
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {showStateSelection && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[9px] font-black text-indigo-600 uppercase tracking-widest shrink-0">State Focus:</span>
+                  <select 
+                    id="state"
+                    value={prefs.state}
+                    onChange={(e) => setPrefs({...prefs, state: e.target.value})}
+                    className="flex-1 py-1 px-2.5 bg-white border border-gray-200 rounded-lg font-bold text-xs outline-none"
+                  >
+                    {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
+                  </select>
+                </div>
+              )}
 
-        {showSubject && (
-          <div className="space-y-4 animate-in fade-in slide-in-from-top-4 duration-500">
-            <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Focus Subject</label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {selectedExam.subjects.map(sub => (
-                <button
-                  key={sub}
-                  onClick={() => setPrefs({...prefs, subject: sub})}
-                  className={`py-4 px-2 rounded-2xl font-black text-xs border-2 transition-all flex flex-col items-center justify-center gap-2 ${
-                    prefs.subject === sub 
-                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg shadow-indigo-100' 
-                      : 'bg-white border-gray-100 text-gray-600 hover:border-indigo-200 hover:bg-indigo-50'
-                  }`}
-                >
-                  <span className="uppercase tracking-widest">{sub}</span>
-                </button>
-              ))}
-              {selectedExam.subjects.length > 1 && (
-                <button
-                  onClick={() => {
-                    const combinedValue = `Combined (${selectedExam.subjects.join(', ')})`;
-                    setPrefs({...prefs, subject: combinedValue});
-                  }}
-                  className={`py-4 px-2 rounded-2xl font-black text-xs border-2 transition-all flex flex-col items-center justify-center gap-1 ${
-                    prefs.subject?.startsWith('Combined')
-                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg shadow-indigo-100' 
-                      : 'bg-white border-gray-100 text-gray-600 hover:border-indigo-200 hover:bg-indigo-50'
-                  }`}
-                >
-                  <span className="uppercase tracking-widest text-[10px]">Combined</span>
-                  <span className={`text-[8px] font-bold ${prefs.subject?.startsWith('Combined') ? 'text-indigo-200' : 'text-gray-400'}`}>
-                    ({selectedExam.subjects.join(', ')})
-                  </span>
-                </button>
+              {showSubject && !isCustomModeActive && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[9px] font-black text-indigo-600 uppercase tracking-widest shrink-0">Subject Focus:</span>
+                  <select 
+                    id="subject"
+                    value={prefs.subject}
+                    onChange={(e) => setPrefs({...prefs, subject: e.target.value})}
+                    className="flex-1 py-1 px-2.5 bg-white border border-gray-200 rounded-lg font-bold text-xs outline-none"
+                  >
+                    {selectedExam.subjects && selectedExam.subjects.map(sub => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
+                    {selectedExam.subjects && selectedExam.subjects.length > 1 && (
+                      <option value={`Combined (${selectedExam.subjects.join(', ')})`}>Combined Syllabus Paper</option>
+                    )}
+                  </select>
+                </div>
               )}
             </div>
           </div>
         )}
 
-        <button 
-          onClick={() => onComplete(prefs)}
-          className="w-full bg-indigo-600 text-white py-6 rounded-[2rem] font-black text-xl shadow-2xl hover:bg-indigo-700 transform hover:-translate-y-1 active:scale-95 transition-all mt-6"
-        >
-          Research My Syllabus
-        </button>
+        {/* Row 2: Prompt / Global custom exam input box */}
+        <div className="space-y-1 block shrink-0">
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-gray-400">
+            <span>Any Not-in-List Exam? Write Prompts to research directly</span>
+            {customExam && (
+              <button 
+                onClick={() => {
+                  setCustomExam('');
+                  if (prefs.examType === 'Other / Custom Exam (Type Prompt Below)') {
+                    setPrefs(p => ({ ...p, examType: filteredExams[0].name }));
+                  }
+                }} 
+                className="text-indigo-600 hover:underline text-[9px] font-black"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="relative">
+            <textarea 
+              id="customExam"
+              value={customExam}
+              onChange={(e) => {
+                setCustomExam(e.target.value);
+                if (e.target.value.trim().length > 0) {
+                  setPrefs(p => ({ ...p, examType: 'Other / Custom Exam (Type Prompt Below)' }));
+                }
+              }}
+              placeholder="e.g. Cambridge IGCSE Biology Exam 2026, Tokyo Prep Chemistry, Australian NSW Higher School Certificate Math..."
+              className="w-full h-11 md:h-14 p-2 bg-slate-50 border border-gray-200 focus:bg-white focus:border-indigo-500 hover:border-indigo-300 rounded-xl md:rounded-2xl text-xs font-bold leading-relaxed outline-none resize-none transition-all placeholder:text-gray-400"
+            />
+          </div>
+        </div>
 
-        {onChangeAI && (
+        {/* Global Preset Sandboxes - Inline and high-density */}
+        <div className="flex items-center gap-2 shrink-0 overflow-hidden py-0.5">
+          <span className="text-[8px] font-black text-gray-400 uppercase tracking-widest shrink-0">Try Sandbox Prompts:</span>
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar scroll-smooth">
+            {SUGGESTIONS.map(s => (
+              <button
+                key={s.label}
+                onClick={() => handleSuggestClick(s.text)}
+                type="button"
+                className="px-2 py-0.5 whitespace-nowrap text-[8px] font-black uppercase text-indigo-600 hover:text-white bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-600 hover:border-indigo-600 transition-all cursor-pointer"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Single Actions Row & AI Settings */}
+        <div className="flex gap-2 shrink-0 pt-1.5 md:pt-2 border-t border-gray-100">
           <button 
-            onClick={onChangeAI}
-            className="w-full mt-4 py-3 text-xs font-black text-gray-400 uppercase tracking-widest hover:text-indigo-600 transition-colors flex items-center justify-center gap-2"
+            type="button"
+            onClick={handleSubmit}
+            className="flex-1 bg-indigo-600 text-white py-2.5 md:py-3 px-4 rounded-xl font-black text-xs uppercase tracking-widest shadow-lg shadow-indigo-100 hover:shadow-xl hover:bg-indigo-700 active:scale-98 transform hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
           >
-            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-            Change AI Core (Model/API Key)
+            <Zap className="w-4 h-4 fill-white" />
+            <span>Research & Create Exam Paper</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
-        )}
+          
+          {onChangeAI && (
+            <button 
+              type="button"
+              onClick={onChangeAI}
+              className="px-3 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-400 hover:text-indigo-600 rounded-xl transition-all"
+              title="AI model & Token settings"
+            >
+              <Settings className="w-4.5 h-4.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="mt-12 flex flex-col items-center space-y-3">
-        <div className="flex items-center space-x-3 px-6 py-2 bg-white rounded-full shadow-sm border border-gray-100">
-          <div className="w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse"></div>
-          <span className="text-[11px] font-black text-gray-500 uppercase tracking-widest">Real-time Web Grounding: Active</span>
+      {/* Dynamic Grounding Indicator */}
+      <div className="mt-2 text-center flex flex-col items-center space-y-0.5 shrink-0 select-none">
+        <div className="inline-flex items-center space-x-1.5 px-2 py-0.5 bg-green-50 border border-green-100 rounded-full">
+          <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-bounce"></div>
+          <span className="text-[8px] font-black text-green-700 uppercase tracking-widest">Global Search Grounding: Active</span>
         </div>
-        <p className="text-[11px] text-gray-400 font-bold uppercase tracking-tighter text-center max-w-xs leading-tight">
-          Syllabus data is fetched dynamically to ensure 100% current year accuracy.
-        </p>
+        <p className="text-[8px] text-gray-400 font-black uppercase tracking-widest">Sourced dynamically from current year state boards, universities & official records</p>
       </div>
     </div>
   );

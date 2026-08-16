@@ -1,5 +1,4 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen from './components/SetupScreen';
@@ -9,10 +8,29 @@ import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
 import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
+import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
+import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
 import { fetchDynamicSyllabus, formatError } from './services/aiService';
-import { auth, signIn, saveScore, signOutUser } from './firebase';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { 
+  loadTopicProgressFromStorage, 
+  saveTopicProgressToStorage, 
+  recordQuizAttempt,
+  safeGetItem,
+  safeSetItem
+} from './services/storageService';
+import { 
+  auth,
+  signInWithGoogle, 
+  signOutUser, 
+  syncUserProfile, 
+  saveExamPaperToHistory, 
+  loadUserExamHistory, 
+  deleteExamPaper,
+  UserProfile, 
+  StoredExamPaper 
+} from './firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 
 enum View {
   MODEL_SELECT,
@@ -22,7 +40,8 @@ enum View {
   QUIZ,
   RESULT,
   REVIEW,
-  INTERVIEW
+  INTERVIEW,
+  HISTORY
 }
 
 // Add global type for window.aistudio
@@ -36,9 +55,13 @@ declare global {
 }
 
 const App: React.FC = () => {
-  const [currentView, setCurrentView] = useState<View>(View.MODEL_SELECT);
-  const [aiConfig, setAiConfig] = useState<AIConfig | null>(null);
+  const [currentView, setCurrentView] = useState<View>(View.SETUP);
+  const [aiConfig, setAiConfig] = useState<AIConfig | null>({
+    provider: 'google',
+    model: 'gemini-3-flash-preview'
+  });
   const [apiKeys, setApiKeys] = useState<AIKeyEntry[]>([]);
+  const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [syllabus, setSyllabus] = useState<SyllabusData | null>(null);
   const [selectedTopic, setSelectedTopic] = useState<Topic | undefined>();
@@ -46,29 +69,83 @@ const App: React.FC = () => {
   const [lastResult, setLastResult] = useState<{ score: number; total: number } | null>(null);
   const [reviewData, setReviewData] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [user, setUser] = useState<User | null>(null);
+  const [topicProgress, setTopicProgress] = useState<TopicProgress[]>([]);
+  const [isStorageLoading, setIsStorageLoading] = useState(true);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
 
+  // Firebase Auth & Cloud Exam History State
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [examHistory, setExamHistory] = useState<StoredExamPaper[]>([]);
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+
+  // Auto-listen to Firebase Auth State changes & sync user profile
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      setUser(u);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        try {
+          const profile = await syncUserProfile(user);
+          setCurrentUser(profile);
+          
+          // Inject auto-assigned API key into key rotation entries
+          if (profile.apiKey) {
+            setApiKeys(prev => {
+              const filtered = prev.filter(k => k.provider !== 'google');
+              return [...filtered, { provider: 'google', key: profile.apiKey, isValid: true }];
+            });
+          }
+
+          // Fetch user's attempted exam papers from Firestore
+          loadExamHistory(user.uid);
+        } catch (e) {
+          console.error("Error syncing profile on auth change:", e);
+        }
+      } else {
+        setCurrentUser(null);
+        setExamHistory([]);
+      }
     });
+
     return () => unsubscribe();
   }, []);
 
-  const handleSignIn = async () => {
+  const loadExamHistory = async (uid: string) => {
+    setIsHistoryLoading(true);
     try {
-      await signIn();
-    } catch (err) {
-      console.error("Sign in failed:", err);
+      const history = await loadUserExamHistory(uid);
+      setExamHistory(history);
+    } catch (e) {
+      console.error("Error loading exam history:", e);
+    } finally {
+      setIsHistoryLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    try {
+      const profile = await signInWithGoogle();
+      if (profile) {
+        setCurrentUser(profile);
+        if (profile.apiKey) {
+          setApiKeys(prev => {
+            const filtered = prev.filter(k => k.provider !== 'google');
+            return [...filtered, { provider: 'google', key: profile.apiKey, isValid: true }];
+          });
+        }
+        await loadExamHistory(profile.uid);
+      }
+    } catch (err: any) {
+      console.error("Google Sign-In Error:", err);
+      throw err;
     }
   };
 
   const handleSignOut = async () => {
     try {
       await signOutUser();
-      handleGoHome();
+      setCurrentUser(null);
+      setExamHistory([]);
     } catch (err) {
-      console.error("Sign out failed:", err);
+      console.error("Sign-Out Error:", err);
     }
   };
 
@@ -92,6 +169,10 @@ const App: React.FC = () => {
   const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[]) => {
     setAiConfig(config);
     setApiKeys(allKeys);
+    const savedIgnore = safeGetItem('edu_quest_ignore_system_keys');
+    if (savedIgnore) {
+      setIgnoreSystemKeys(savedIgnore === 'true');
+    }
     setCurrentView(View.SETUP);
   };
 
@@ -100,7 +181,8 @@ const App: React.FC = () => {
     const finalPrefs: UserPreferences = { 
       ...userPrefs, 
       aiConfig: aiConfig || undefined,
-      apiKeys: apiKeys.length > 0 ? apiKeys : undefined
+      apiKeys: apiKeys.length > 0 ? apiKeys : undefined,
+      ignoreSystemKeys
     };
     setPrefs(finalPrefs);
     
@@ -150,65 +232,64 @@ const App: React.FC = () => {
     setCurrentView(View.QUIZ);
   };
 
-  const [topicProgress, setTopicProgress] = useState<TopicProgress[]>([]);
-
+  // Safe topic progress and config hydration
   useEffect(() => {
-    const saved = localStorage.getItem('topic_progress');
-    if (saved) {
-      setTopicProgress(JSON.parse(saved));
-    } else {
-      // Migration from old masteredTopics if exists
-      const oldMastered = localStorage.getItem('mastered_topics');
-      if (oldMastered) {
-        const ids: string[] = JSON.parse(oldMastered);
-        const migrated: TopicProgress[] = ids.map(id => ({
-          topicId: id,
-          lastPracticed: Date.now(),
-          masteryLevel: 100,
-          attempts: 1
-        }));
-        setTopicProgress(migrated);
-        localStorage.setItem('topic_progress', JSON.stringify(migrated));
+    setIsStorageLoading(true);
+    try {
+      const { progress, error: storageErr } = loadTopicProgressFromStorage();
+      setTopicProgress(progress);
+      if (storageErr) {
+        setStorageNotice(storageErr);
       }
-    }
 
-    const savedConfig = localStorage.getItem('edu_quest_ai_config');
-    const savedKeys = localStorage.getItem('edu_quest_all_keys');
-
-    if (savedConfig) {
-      try {
-        const config: AIConfig = JSON.parse(savedConfig);
-        
-        // Validate model ID - if it's the old invalid one, reset to a valid default
-        if (config.model === 'gemini-2.5-flash-latest') {
-          config.model = 'gemini-3-flash-preview';
-          localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
-        }
-        
-        setAiConfig(config);
-        
-        if (savedKeys) {
-          const keysObj = JSON.parse(savedKeys);
-          const entries: AIKeyEntry[] = Object.entries(keysObj).map(([provider, key]) => ({
-            provider: provider as any,
-            key: key as string,
-            status: 'active' as const,
-            usageCount: 0
-          })).filter(e => e.key);
-          setApiKeys(entries);
-        }
-
-        setCurrentView(View.SETUP);
-      } catch (e) {
-        console.error("Failed to load saved AI config", e);
+      const savedIgnore = safeGetItem('edu_quest_ignore_system_keys');
+      if (savedIgnore) {
+        setIgnoreSystemKeys(savedIgnore === 'true');
       }
+
+      const savedConfig = safeGetItem('edu_quest_ai_config');
+      const savedKeys = safeGetItem('edu_quest_all_keys');
+
+      if (savedConfig) {
+        try {
+          const config: AIConfig = JSON.parse(savedConfig);
+          
+          if (config.model === 'gemini-2.5-flash-latest') {
+            config.model = 'gemini-3-flash-preview';
+            safeSetItem('edu_quest_ai_config', JSON.stringify(config));
+          }
+          
+          setAiConfig(config);
+          
+          if (savedKeys) {
+            const keysObj = JSON.parse(savedKeys);
+            const entries: AIKeyEntry[] = Object.entries(keysObj).map(([provider, key]) => ({
+              provider: provider as any,
+              key: key as string,
+              isValid: true
+            }));
+            setApiKeys(entries);
+          }
+        } catch (e) {
+          console.error("Failed to parse saved AI config", e);
+        }
+      }
+    } finally {
+      setIsStorageLoading(false);
     }
   }, []);
 
-  const handleQuizComplete = (score: number, questions: Question[], userAnswers: (number | null)[], totalOverride?: number) => {
+  const handleQuizComplete = async (
+    score: number, 
+    questions: Question[], 
+    userAnswers: (number | null)[], 
+    totalOverride?: number,
+    timeSpentSeconds?: number
+  ) => {
     const total = totalOverride || questions.length;
-    const percentage = (score / total) * 100;
+    const percentage = Math.round((score / total) * 100);
     
+    // Update and persist topic mastery
     if (selectedTopic) {
       const existing = topicProgress.find(p => p.topicId === selectedTopic.id);
       const newProgress: TopicProgress = {
@@ -219,15 +300,60 @@ const App: React.FC = () => {
       };
       const updated = [...topicProgress.filter(p => p.topicId !== selectedTopic.id), newProgress];
       setTopicProgress(updated);
-      localStorage.setItem('topic_progress', JSON.stringify(updated));
+      saveTopicProgressToStorage(updated);
     }
 
-    if (user && prefs) {
-      saveScore(user.uid, prefs.examType, score, total);
+    // Determine section / subject
+    const subjectName = selectedTopic?.section || (questions[0]?.section) || prefs?.subject || 'General';
+
+    // Record multi-attempt history and derive performance trend
+    const { attemptNumber, previousBestPercentage, previousAttemptPercentage } = recordQuizAttempt({
+      score,
+      total,
+      topicId: selectedTopic?.id,
+      topicName: selectedTopic?.name || (isMockTest ? `${prefs?.examType} Mock Test` : undefined),
+      section: subjectName,
+      subject: subjectName,
+      examType: prefs?.examType,
+      timeSpentSeconds
+    });
+
+    // Save full attempted exam paper into Firestore if user is authenticated
+    if (currentUser) {
+      await saveExamPaperToHistory({
+        userId: currentUser.uid,
+        examType: prefs?.examType || 'General Exam',
+        topicId: selectedTopic?.id,
+        topicName: selectedTopic?.name || (isMockTest ? `${prefs?.examType} Full Mock Test` : 'Practice Quiz'),
+        section: subjectName,
+        subject: subjectName,
+        score,
+        total,
+        accuracy: percentage,
+        timeSpentSeconds,
+        questions,
+        userAnswers
+      });
+      // Refresh local list
+      loadExamHistory(currentUser.uid);
     }
 
     setLastResult({ score, total });
-    setReviewData({ questions, userAnswers, score, total });
+    setReviewData({ 
+      questions, 
+      userAnswers, 
+      score, 
+      total,
+      timeSpentSeconds,
+      topicId: selectedTopic?.id,
+      topicName: selectedTopic?.name || (isMockTest ? `${prefs?.examType} Full Mock Test` : undefined),
+      section: subjectName,
+      subject: subjectName,
+      examType: prefs?.examType,
+      attemptNumber,
+      previousBestPercentage,
+      previousAttemptPercentage
+    });
     setCurrentView(View.RESULT);
   };
 
@@ -237,85 +363,99 @@ const App: React.FC = () => {
     setIsMockTest(false);
   };
 
+  const handleReviewStoredExam = (paper: StoredExamPaper) => {
+    setReviewData({
+      questions: paper.questions,
+      userAnswers: paper.userAnswers,
+      score: paper.score,
+      total: paper.total,
+      timeSpentSeconds: paper.timeSpentSeconds,
+      topicId: paper.topicId,
+      topicName: paper.topicName,
+      section: paper.section,
+      subject: paper.subject,
+      examType: paper.examType,
+      attemptNumber: 1
+    });
+    setCurrentView(View.REVIEW);
+  };
+
+  const handleDeleteStoredExam = async (paperId: string) => {
+    const success = await deleteExamPaper(paperId);
+    if (success && currentUser) {
+      loadExamHistory(currentUser.uid);
+    }
+  };
+
   return (
     <Layout 
-      onGoHome={handleGoHome} 
-      onReviewPaper={() => setCurrentView(View.REVIEW)} 
+      onGoHome={handleGoHome}
+      onReviewPaper={() => setCurrentView(View.REVIEW)}
+      onOpenHistory={() => setCurrentView(View.HISTORY)}
       hasReviewData={!!reviewData}
-      title={syllabus?.title || (prefs?.subject ? `${prefs.examType}: ${prefs.subject}` : prefs?.examType)}
-      user={user}
-      onSignIn={handleSignIn}
+      title={syllabus?.title}
+      disableScroll={currentView === View.QUIZ}
+      user={currentUser}
+      onSignIn={handleGoogleSignIn}
       onSignOut={handleSignOut}
     >
       <ErrorBoundary>
-        {error && (currentView === View.MODEL_SELECT || currentView === View.SETUP) && (
-          <div className="max-w-xl mx-auto mb-6 bg-white border-2 border-red-500 p-6 rounded-3xl shadow-2xl shadow-red-500/10 flex items-start gap-4 animate-in slide-in-from-top-4 duration-500">
-            <div className="w-12 h-12 rounded-2xl bg-red-500 flex items-center justify-center shrink-0 shadow-lg shadow-red-500/20">
-              <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-            </div>
-            <div className="flex-1 space-y-1">
-              <h3 className="text-lg font-black text-gray-900 tracking-tight">System Error</h3>
-              <p className="text-red-600 text-sm font-bold leading-relaxed">{error}</p>
-            </div>
-            <button 
-              onClick={() => setError(null)}
-              className="p-2 hover:bg-red-50 rounded-xl transition-colors text-red-400 hover:text-red-600"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
+        {storageNotice && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs px-4 py-2 rounded-xl mb-4 flex items-center justify-between">
+            <span>{storageNotice}</span>
+            <button onClick={() => setStorageNotice(null)} className="text-amber-500 font-bold ml-2">✕</button>
           </div>
         )}
 
         {currentView === View.MODEL_SELECT && (
-          <ModelSelector onSelect={handleModelSelect} />
+          <ModelSelector 
+            onSelect={handleModelSelect} 
+          />
         )}
 
         {currentView === View.SETUP && (
           <SetupScreen 
             onComplete={handleSetupComplete} 
-            onChangeAI={() => setCurrentView(View.MODEL_SELECT)}
+            initialValues={prefs || undefined} 
+            onChangeModel={() => setCurrentView(View.MODEL_SELECT)}
+            selectedModelName={aiConfig?.model}
           />
         )}
 
         {currentView === View.LOADING && (
-          <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-10 animate-in fade-in duration-500">
+          <div className="flex flex-col items-center justify-center p-12 space-y-6 text-center max-w-lg mx-auto min-h-[60vh]">
             <div className="relative">
-               <div className="w-24 h-24 border-8 border-indigo-50 border-t-indigo-600 rounded-full animate-spin"></div>
-               <div className="absolute inset-0 flex items-center justify-center">
-                  <svg className="w-8 h-8 text-indigo-600 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-               </div>
-            </div>
-            <div className="text-center space-y-4 max-w-md">
-              <h2 className="text-4xl font-black text-gray-900 tracking-tight">AI Research in Progress</h2>
-              <p className="text-gray-500 font-medium leading-relaxed">
-                We are using Google Search to research the official <span className="text-indigo-600 font-bold">{prefs?.examType}</span> {prefs?.className} curriculum for {new Date().getFullYear() - 1}-{new Date().getFullYear().toString().slice(-2)}.
-              </p>
-              <div className="flex justify-center gap-1.5 pt-2">
-                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce"></div>
+              <div className="w-24 h-24 border-8 border-indigo-100 border-t-indigo-600 rounded-full animate-spin"></div>
+              <div className="absolute inset-0 flex items-center justify-center font-black text-xs text-indigo-600">
+                AI
               </div>
-              <button 
-                onClick={() => setCurrentView(View.SETUP)}
-                className="mt-4 text-xs font-bold text-gray-400 hover:text-indigo-600 underline"
-              >
-                Cancel Research
-              </button>
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-2xl font-black text-gray-900 tracking-tight">Researching Official Syllabus</h2>
+              <p className="text-gray-500 text-sm font-medium leading-relaxed">
+                Grounding curriculum with real-time academic guidelines and high-yield topics...
+              </p>
             </div>
           </div>
         )}
 
         {currentView === View.DASHBOARD && syllabus && prefs && (
-          <Dashboard 
-            syllabus={syllabus}
-            topicProgress={topicProgress}
-            prefs={prefs}
-            onStartPractice={handleStartPractice} 
-            onStartMock={handleStartMock} 
-            onStartInterview={() => setCurrentView(View.INTERVIEW)}
-          />
+          isStorageLoading ? (
+            <div className="space-y-8 p-6 max-w-5xl mx-auto">
+              <LoadingSkeleton type="metrics" />
+              <LoadingSkeleton type="topic" count={3} />
+            </div>
+          ) : (
+            <Dashboard 
+              syllabus={syllabus}
+              topicProgress={topicProgress}
+              prefs={prefs}
+              onStartPractice={handleStartPractice} 
+              onStartMock={handleStartMock} 
+              onStartInterview={() => setCurrentView(View.INTERVIEW)}
+              onOpenHistory={() => setCurrentView(View.HISTORY)}
+            />
+          )
         )}
 
         {currentView === View.INTERVIEW && prefs && (
@@ -342,6 +482,8 @@ const App: React.FC = () => {
             total={lastResult.total} 
             syllabus={syllabus}
             examType={prefs?.examType}
+            topicName={reviewData?.topicName || selectedTopic?.name}
+            subject={reviewData?.subject || selectedTopic?.section}
             onRestart={() => setCurrentView(View.QUIZ)}
             onGoHome={handleGoHome}
             onReview={() => setCurrentView(View.REVIEW)}
@@ -354,7 +496,22 @@ const App: React.FC = () => {
             userAnswers={reviewData.userAnswers}
             score={reviewData.score}
             total={reviewData.total}
-            onBack={() => setCurrentView(View.RESULT)}
+            timeSpentSeconds={reviewData.timeSpentSeconds}
+            topicName={reviewData.topicName}
+            examType={reviewData.examType}
+            attemptNumber={reviewData.attemptNumber}
+            previousBestPercentage={reviewData.previousBestPercentage}
+            previousAttemptPercentage={reviewData.previousAttemptPercentage}
+            onBack={() => setCurrentView(syllabus ? View.DASHBOARD : View.RESULT)}
+          />
+        )}
+
+        {currentView === View.HISTORY && (
+          <ExamHistoryAnalytics 
+            user={currentUser}
+            history={examHistory}
+            onReviewExam={handleReviewStoredExam}
+            onDeleteExam={handleDeleteStoredExam}
           />
         )}
       </ErrorBoundary>

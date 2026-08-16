@@ -9,10 +9,7 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
-        hmr: {
-          protocol: 'wss',
-          clientPort: 443,
-        },
+        hmr: false,
       },
       plugins: [react(), tailwindcss()],
       define: {
