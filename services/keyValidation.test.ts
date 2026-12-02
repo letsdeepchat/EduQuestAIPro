@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { validateKey, classifyError, formatError } from './aiService';
+import { validateKey, classifyError, formatError, rankGeminiModels, providerErrorMessage } from './aiService';
 
 const jsonResponse = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -7,14 +7,52 @@ const jsonResponse = (status: number, body: unknown) =>
 describe('validateKey (status-based)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('checks Gemini keys on the free models-list endpoint, not a paid model', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { models: [] }));
+  const geminiList = {
+    models: [
+      { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.5-pro-preview', displayName: 'Gemini 3.5 Pro Preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.5-flash', displayName: 'Gemini 3.5 Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/text-embedding-004', displayName: 'Embedding', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-3.5-flash-image', displayName: 'Image', supportedGenerationMethods: ['generateContent'] },
+    ],
+  };
+
+  it('lists the live Gemini models, then test-calls the newest one', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init: any) =>
+      init.method === 'GET' ? jsonResponse(200, geminiList) : jsonResponse(200, { candidates: [] }));
     vi.stubGlobal('fetch', fetchMock);
     const res = await validateKey('google', '  AIzaTestKey \n');
-    expect(res).toEqual({ valid: true });
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models/);
-    expect(init.headers['x-goog-api-key']).toBe('AIzaTestKey'); // trimmed
+    expect(res.valid).toBe(true);
+    expect(res.models!.map(m => m.id)).toEqual(['gemini-3.5-pro-preview', 'gemini-3.5-flash', 'gemini-2.5-flash']);
+    expect(res.probedModel).toBe('gemini-3.5-pro-preview');
+    const [listUrl, listInit] = fetchMock.mock.calls[0];
+    expect(listUrl).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\?/);
+    expect(listInit.headers['x-goog-api-key']).toBe('AIzaTestKey'); // trimmed
+    expect(fetchMock.mock.calls[1][0]).toMatch(/models\/gemini-3\.5-pro-preview:generateContent$/);
+  });
+
+  it('falls back to the newest Flash model and says why when the newest model refuses the key', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init: any) => {
+      if (init.method === 'GET') return jsonResponse(200, geminiList);
+      if (url.includes('pro-preview')) return jsonResponse(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED',
+        message: 'Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.5-pro' } });
+      return jsonResponse(200, { candidates: [] });
+    }));
+    const res = await validateKey('google', 'AIza');
+    expect(res.valid).toBe(true);
+    expect(res.probedModel).toBe('gemini-3.5-flash');
+    expect(res.note).toMatch(/gemini-3\.5-pro-preview refused it: Quota exceeded \(HTTP 429\)\. Provider says: "Quota exceeded for metric/);
+    expect(res.note).toMatch(/free tier/);
+  });
+
+  it('reports the exact reply when the chosen model fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init: any) =>
+      init.method === 'GET' ? jsonResponse(200, geminiList)
+        : jsonResponse(429, { error: { code: 429, message: 'Your project has exceeded its monthly spending cap.' } })));
+    const res = await validateKey('google', 'AIza', 'gemini-2.5-flash');
+    expect(res.valid).toBe(false);
+    expect(res.kind).toBe('quota');
+    expect(res.error).toBe('Key accepted, but gemini-2.5-flash answered: Quota exceeded (HTTP 429). Provider says: "Your project has exceeded its monthly spending cap."');
   });
 
   it('reports an invalid Gemini key (400 API_KEY_INVALID) as invalid, not quota', async () => {
@@ -52,6 +90,30 @@ describe('validateKey (status-based)', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect((await validateKey('google', '   ')).valid).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('rankGeminiModels', () => {
+  it('keeps chat models only, newest version first, Pro before Flash before Lite, unknown ids last', () => {
+    const ranked = rankGeminiModels([
+      { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.1-flash-lite-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.1-pro-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/some-codename', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.5-flash-preview-tts', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+    ]).map(m => m.id);
+    expect(ranked).toEqual(['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'some-codename']);
+  });
+});
+
+describe('providerErrorMessage', () => {
+  it('pulls the provider text out of each SDK error shape', () => {
+    expect(providerErrorMessage(new Error('{"error":{"code":429,"message":"Resource has been exhausted"}}'))).toBe('Resource has been exhausted');
+    expect(providerErrorMessage(Object.assign(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}'), { status: 400 })))
+      .toBe('Your credit balance is too low');
+    expect(providerErrorMessage({ status: 429, message: '429 You exceeded your current quota', error: { message: 'You exceeded your current quota' } }))
+      .toBe('You exceeded your current quota');
   });
 });
 

@@ -132,10 +132,13 @@ describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => 
     }).catch(e => e);
     expect(err).toBeInstanceOf(AIFailoverError);
     expect(err.allQuota).toBe(true);
-    expect(err.message).toMatch(/^Token limit reached/);
-    expect(err.message).toMatch(/Google Gemini: free quota used up \(HTTP 429\)/);
+    expect(err.message).toMatch(/^Every AI key you added hit a quota, rate or credit limit\./);
+    // The provider's own words, per model tried, instead of a guessed label.
+    // Models that got the same reply share one line.
+    expect(err.message).toMatch(/Google Gemini \(primary-model, gemini-3-flash-preview, [^)]*\): HTTP 429\. "RESOURCE_EXHAUSTED"/);
+    expect(err.message.match(/Google Gemini/g)).toHaveLength(1);
     expect(err.message).toMatch(/Anthropic Claude: no key added/);
-    expect(err.message).toMatch(/Add or top up a backup key/);
+    expect(err.message).not.toMatch(/free quota/);
     expect(formatError(err)).toBe(err.message);
   });
 

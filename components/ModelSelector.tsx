@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
-import { resetKeyStates, validateKey } from '../services/aiService';
+import { resetKeyStates, validateKey, getCachedGeminiModels, listGeminiModels, type GeminiModelInfo, type KeyCheckResult } from '../services/aiService';
 import FreeKeyGuide from './FreeKeyGuide';
 import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Eye, EyeOff, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
@@ -121,7 +121,29 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [hasSavedConfig, setHasSavedConfig] = useState(false);
   const [testingKeys, setTestingKeys] = useState<Partial<Record<AIProvider, boolean>>>({});
-  const [testResults, setTestResults] = useState<Record<string, { valid: boolean; error?: string }>>({});
+  const [testResults, setTestResults] = useState<Record<string, KeyCheckResult>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Gemini models this key can use, fetched live from Google (newest first).
+  const [liveGemini, setLiveGemini] = useState<GeminiModelInfo[]>(() => getCachedGeminiModels());
+  // Until the student picks a model themselves, Gemini follows the newest one that works.
+  const [modelTouched, setModelTouched] = useState<boolean>(() => {
+    try { return localStorage.getItem('edu_quest_model_user_chosen') === 'true'; } catch { return false; }
+  });
+
+  const modelsFor = (id: AIProvider) => {
+    if (id === 'google' && liveGemini.length) {
+      return liveGemini.map(m => ({ id: m.id, name: m.displayName === m.id ? m.id : `${m.displayName} (${m.id})`, desc: m.description || '' }));
+    }
+    return PROVIDERS.find(p => p.id === id)?.models || [];
+  };
+
+  const applyGeminiResult = (result: KeyCheckResult) => {
+    if (result.models?.length) setLiveGemini(result.models);
+    if (selectedProvider === 'google' && !modelTouched) {
+      const next = result.probedModel || result.models?.[0]?.id;
+      if (next) setSelectedModelId(next);
+    }
+  };
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
 
   useEffect(() => {
@@ -158,13 +180,21 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
     setKeys(initialKeys);
 
+    if (initialKeys.google) {
+      listGeminiModels(initialKeys.google).then(({ models }) => {
+        if (!models?.length) return;
+        setLiveGemini(models);
+      });
+    }
+
     if (savedConfig) {
       try {
         const config: AIConfig = JSON.parse(savedConfig);
         const provider = PROVIDERS.find(p => p.id === config.provider);
         if (provider) {
           setSelectedProvider(provider.id);
-          setSelectedModelId(provider.models.some(m => m.id === config.model) ? config.model : provider.models[0].id);
+          const known = provider.id === 'google' ? [...getCachedGeminiModels().map(m => m.id), ...provider.models.map(m => m.id)] : provider.models.map(m => m.id);
+          setSelectedModelId(known.includes(config.model) ? config.model : (provider.id === 'google' && getCachedGeminiModels()[0]?.id) || provider.models[0].id);
           setHasSavedConfig(true);
         }
       } catch (e) {
@@ -196,8 +226,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
     setTestingKeys(prev => ({ ...prev, [provider]: true }));
     try {
-      const result = await validateKey(provider, key);
+      const model = provider === 'google' && selectedProvider === 'google' && modelTouched ? selectedModelId : undefined;
+      const result = await validateKey(provider, key, model);
       setTestResults(prev => ({ ...prev, [provider]: result }));
+      if (provider === 'google') applyGeminiResult(result);
     } finally {
       setTestingKeys(prev => ({ ...prev, [provider]: false }));
     }
@@ -221,16 +253,22 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     }
 
     setIsValidating(true);
-    const checks = await Promise.all(entered.map(async p => [p.id, await validateKey(p.id, trimmedKeys[p.id])] as const));
+    const geminiModel = selectedProvider === 'google' && modelTouched ? selectedModelId : undefined;
+    const checks = await Promise.all(entered.map(async p =>
+      [p.id, await validateKey(p.id, trimmedKeys[p.id], p.id === 'google' ? geminiModel : undefined)] as const));
     setTestResults(prev => ({ ...prev, ...Object.fromEntries(checks) }));
+    const geminiCheck = checks.find(([id]) => id === 'google')?.[1];
+    if (geminiCheck) applyGeminiResult(geminiCheck);
 
-    // Only a key the provider definitely refused (bad or restricted key) is
-    // left out. Network hiccups or a busy quota don't block saving.
+    // A key the provider refused is left out. Keys that hit a quota are kept
+    // (they may recover), but at least one key has to work right now, unless
+    // the check couldn't reach the provider at all (offline).
     const rejected = new Set(checks.filter(([, r]) => !r.valid && r.kind === 'auth').map(([id]) => id));
     const usable = [...entered.filter(p => !rejected.has(p.id)), ...systemOnly];
-    if (usable.length === 0) {
+    const anyWorks = systemOnly.length > 0 || checks.some(([, r]) => r.valid || r.kind === 'network');
+    if (usable.length === 0 || !anyWorks) {
       setIsValidating(false);
-      setSubmitError('None of the keys you entered were accepted. Check the message under each key, fix it, and try again.');
+      setSubmitError('None of your keys can be used right now. The reason from each provider is shown under its key.');
       return;
     }
 
@@ -241,9 +279,13 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
       usageCount: 0
     }));
 
+    // Without a model picked by hand, Gemini uses the model that just answered.
+    const model = selectedProvider === 'google' && !modelTouched && geminiCheck?.valid && geminiCheck.probedModel
+      ? geminiCheck.probedModel
+      : selectedModelId;
     const config: AIConfig = {
       provider: selectedProvider,
-      model: selectedModelId,
+      model,
       apiKey: trimmedKeys[selectedProvider] || getEnvKey(selectedProvider) || undefined,
       baseURL: PROVIDERS.find(p => p.id === selectedProvider)?.baseURL
     };
@@ -295,7 +337,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     key={p.id}
                     onClick={() => {
                       setSelectedProvider(p.id);
-                      setSelectedModelId(p.models[0].id);
+                      setSelectedModelId(modelsFor(p.id)[0]?.id || p.models[0].id);
                     }}
                     aria-label={`Select ${p.name} as primary provider`}
                     className={cn(
@@ -356,12 +398,19 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               <div className="relative">
                 <select
                   value={selectedModelId}
-                  onChange={(e) => setSelectedModelId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedModelId(e.target.value);
+                    setModelTouched(true);
+                    try { localStorage.setItem('edu_quest_model_user_chosen', 'true'); } catch { /* ignore */ }
+                  }}
                   className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold appearance-none focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                 >
-                  {currentProvider?.models.map(m => (
+                  {!modelsFor(selectedProvider).some(m => m.id === selectedModelId) && (
+                    <option value={selectedModelId} className="bg-[#1a1a1a] text-white">{selectedModelId}</option>
+                  )}
+                  {modelsFor(selectedProvider).map((m, i) => (
                     <option key={m.id} value={m.id} className="bg-[#1a1a1a] text-white">
-                      {m.name}
+                      {m.name}{selectedProvider === 'google' && liveGemini.length && i === 0 ? ' · newest' : ''}
                     </option>
                   ))}
                 </select>
@@ -369,6 +418,13 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   <ChevronRight className="w-4 h-4 rotate-90" />
                 </div>
               </div>
+              {selectedProvider === 'google' && (
+                <p className="text-[11px] text-gray-500 leading-snug">
+                  {liveGemini.length
+                    ? `${liveGemini.length} models your key can use, loaded live from Google, newest first.${modelTouched ? '' : ' The newest model that answers your key is used.'}`
+                    : 'Add and test a Gemini key to load the live list of models your key can use.'}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -478,22 +534,42 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                       </button>
                     </div>
 
-                    {/* Row 3: reserved status line, so results never shift the layout */}
-                    <p
-                      aria-live="polite"
-                      className={cn(
-                        "min-h-8 text-[11px] leading-4 font-semibold px-1 line-clamp-2",
-                        !result && "text-gray-500",
-                        result?.valid && "text-green-400",
-                        result && !result.valid && "text-red-400"
-                      )}
-                    >
-                      {testingKeys[p.id]
+                    {/* Row 3: reserved two-line status, so results don't shift the layout.
+                        Long provider replies open on demand. */}
+                    {(() => {
+                      const text = testingKeys[p.id]
                         ? 'Checking key…'
                         : result
-                          ? (result.valid ? 'Key works.' : result.error)
-                          : hasEnv && !keys[p.id] ? 'System key available.' : hasKey ? 'Tap Test to check this key.' : 'No key added.'}
-                    </p>
+                          ? (result.valid ? (result.note || 'Key works.') : (result.error || 'Key check failed.'))
+                          : hasEnv && !keys[p.id] ? 'System key available.' : hasKey ? 'Tap Test to check this key.' : 'No key added.';
+                      const long = text.length > 90;
+                      const open = !!expanded[p.id];
+                      return (
+                        <div className="min-h-8 px-1">
+                          <p
+                            aria-live="polite"
+                            className={cn(
+                              "text-[11px] leading-4 font-semibold break-words",
+                              !open && "line-clamp-2",
+                              !result && "text-gray-500",
+                              result?.valid && "text-green-400",
+                              result && !result.valid && "text-red-400"
+                            )}
+                          >
+                            {text}
+                          </p>
+                          {long && !testingKeys[p.id] && (
+                            <button
+                              type="button"
+                              onClick={() => setExpanded(prev => ({ ...prev, [p.id]: !open }))}
+                              className="mt-0.5 text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-white"
+                            >
+                              {open ? 'Less' : 'Full reply'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

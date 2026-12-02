@@ -64,8 +64,9 @@ describe('ModelSelector', () => {
     fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
     await waitFor(() => expect(onSelect).toHaveBeenCalled());
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    // Gemini: one models.list call; empty list here, so no model to test-call.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/generativelanguage\.googleapis\.com/);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/generativelanguage\.googleapis\.com\/v1beta\/models\?/);
     const [config, keys] = onSelect.mock.calls[0];
     expect(config.provider).toBe('google');
     expect(keys).toEqual([expect.objectContaining({ provider: 'google', key: 'AIzaFreeKey' })]);
@@ -93,7 +94,7 @@ describe('ModelSelector', () => {
     render(<ModelSelector onSelect={onSelect} />);
     fireEvent.change(screen.getAllByPlaceholderText(/Paste your/i)[0], { target: { value: 'AIzaBad' } });
     fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
-    expect(await screen.findByText(/None of the keys you entered were accepted/i)).toBeInTheDocument();
+    expect(await screen.findByText(/None of your keys can be used right now/i)).toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
   });
 

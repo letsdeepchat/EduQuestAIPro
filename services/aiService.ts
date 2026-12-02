@@ -114,7 +114,19 @@ const getEnvValue = (key: string): string | undefined => {
 
 export type AIErrorKind = 'quota' | 'auth' | 'network' | 'unavailable' | 'other';
 
-export interface KeyCheckResult { valid: boolean; error?: string; kind?: AIErrorKind }
+export interface GeminiModelInfo { id: string; displayName: string; description?: string }
+
+export interface KeyCheckResult {
+  valid: boolean;
+  error?: string;
+  kind?: AIErrorKind;
+  /** Note shown on success, e.g. which model answered. */
+  note?: string;
+  /** Gemini only: models this key can call, newest first. */
+  models?: GeminiModelInfo[];
+  /** Gemini only: the model that was test-called. */
+  probedModel?: string;
+}
 
 /** Best-effort HTTP status from SDK errors, fetch results or JSON error bodies. */
 export const getErrorStatus = (err: any): number | undefined => {
@@ -166,9 +178,35 @@ export const classifyError = (err: any): AIErrorKind => {
 
 const providerMessageFrom = (body: any): string => {
   if (!body) return '';
-  if (typeof body === 'string') return body.slice(0, 200);
-  return String(body.error?.message || body.message || '').slice(0, 200);
+  if (typeof body === 'string') return body.slice(0, 300);
+  return String(body.error?.message || body.message || '').slice(0, 300);
 };
+
+/**
+ * The provider's own error text from any SDK or fetch error: Gemini puts a
+ * JSON body in `message`, Anthropic/OpenAI SDKs keep the body in `error`.
+ */
+export const providerErrorMessage = (err: any): string => {
+  if (!err) return '';
+  if (typeof err === 'string') return err.slice(0, 300);
+  const nested = err.error?.error?.message || err.error?.message;
+  if (typeof nested === 'string' && nested) return nested.slice(0, 300);
+  const msg = String(err.message || '');
+  const jsonStart = msg.indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(msg.slice(jsonStart));
+      const inner = parsed?.error?.message || parsed?.message;
+      if (typeof inner === 'string' && inner) return inner.slice(0, 300);
+    } catch { /* not JSON */ }
+  }
+  return msg.replace(/^\s*\d{3}\s+/, '').slice(0, 300);
+};
+
+/** Google says so explicitly when a key's project has no billing. */
+export const isGeminiFreeTierMessage = (text: string) => /free[_ ]tier/i.test(text);
+
+const GEMINI_FREE_TIER_HINT = 'Google reports this key as free tier (no billing on its Google Cloud project), so paid-only models are refused. Enable billing for that project, or pick a Flash model.';
 
 /** Human message for a key check, keyed on the real HTTP status. */
 export const describeKeyCheckFailure = (status: number | undefined, body?: any, cause?: any): string => {
@@ -178,14 +216,19 @@ export const describeKeyCheckFailure = (status: number | undefined, body?: any, 
     return 'Network error: could not reach the provider. Check your internet connection and try again.';
   }
   const kind = classifyError({ status, message: detail });
+  const said = detail ? ` Provider says: "${detail}"` : '';
   if (kind === 'auth' || status === 400) {
-    if (status === 403) return `Key not allowed (HTTP 403). The key may be restricted or the API not enabled for its project.${detail ? ` ${detail}` : ''}`;
-    if (kind === 'auth') return `Invalid API key (HTTP ${status}). Check that you copied the whole key.`;
-    return `Request rejected (HTTP 400).${detail ? ` ${detail}` : ''}`;
+    if (status === 403) return `Key not allowed (HTTP 403). The key may be restricted or the API not enabled for its project.${said}`;
+    if (kind === 'auth') return `Invalid API key (HTTP ${status}). Check that you copied the whole key.${said}`;
+    if (kind === 'quota') return `No credit left (HTTP ${status}).${said}`;
+    return `Request rejected (HTTP 400).${said}`;
   }
-  if (kind === 'quota') return `Quota exceeded (HTTP ${status}). This key hit its rate or usage limit. Wait a minute or add a backup key.`;
-  if (kind === 'unavailable') return `Provider temporarily unavailable (HTTP ${status}). Try again shortly.`;
-  return `Unexpected response (HTTP ${status}).${detail ? ` ${detail}` : ''}`;
+  if (kind === 'quota') {
+    return `Quota exceeded (HTTP ${status}).${said}${isGeminiFreeTierMessage(detail) ? ` ${GEMINI_FREE_TIER_HINT}` : ''}`;
+  }
+  if (kind === 'unavailable') return `Provider temporarily unavailable (HTTP ${status}). Try again shortly.${said}`;
+  if (status === 404) return `Model not found for this key (HTTP 404).${said}`;
+  return `Unexpected response (HTTP ${status}).${said}`;
 };
 
 const KEY_CHECK_TIMEOUT_MS = 15000;
@@ -211,6 +254,165 @@ const checkKeyViaModelsList = async (url: string, headers: Record<string, string
   }
 };
 
+// --- Live Gemini model list ------------------------------------------------
+
+const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
+const GEMINI_MODELS_CACHE = 'edu_quest_gemini_models';
+// Embeddings, image/video/audio/speech and other non-chat models.
+const GEMINI_NON_CHAT_RE = /embed|aqa|imagen|veo|tts|image|audio|live|robotics|computer-use|learnlm|gemma|lyria|native/i;
+
+const geminiVersion = (id: string): number => {
+  const m = id.match(/gemini-(\d+(?:\.\d+)?)/i);
+  return m ? parseFloat(m[1]) : NaN;
+};
+const geminiTier = (id: string): number => (/lite/i.test(id) ? 1 : /flash/i.test(id) ? 2 : /pro|ultra/i.test(id) ? 3 : 0);
+
+/**
+ * Chat-capable models from a models.list response, newest first: higher
+ * version, then Pro over Flash over Flash-Lite, explicit ids over "-latest"
+ * aliases, stable over preview. Models whose id has no version (aliases,
+ * code names) stay in the list so they can still be picked.
+ */
+export const rankGeminiModels = (models: any[]): GeminiModelInfo[] => {
+  const chat: GeminiModelInfo[] = (models || [])
+    .filter(m => typeof m?.name === 'string' && (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => ({ id: m.name.replace(/^models\//, ''), displayName: m.displayName || m.name.replace(/^models\//, ''), description: m.description }))
+    .filter(m => !GEMINI_NON_CHAT_RE.test(m.id));
+  const versions = chat.map(m => geminiVersion(m.id)).filter(Number.isFinite);
+  const maxVersion = versions.length ? Math.max(...versions) : 0;
+  const score = (id: string) => {
+    const v = geminiVersion(id);
+    if (Number.isFinite(v)) return v;
+    return /-latest$/i.test(id) ? maxVersion : -1;
+  };
+  const alias = (id: string) => (/-latest$/i.test(id) ? 1 : 0);
+  const preview = (id: string) => (/preview|exp/i.test(id) ? 1 : 0);
+  return chat.sort((a, b) =>
+    score(b.id) - score(a.id) ||
+    geminiTier(b.id) - geminiTier(a.id) ||
+    alias(a.id) - alias(b.id) ||
+    preview(a.id) - preview(b.id) ||
+    a.id.localeCompare(b.id));
+};
+
+export const getCachedGeminiModels = (): GeminiModelInfo[] => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(GEMINI_MODELS_CACHE) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed?.models) ? parsed.models : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveGeminiModelCache = (models: GeminiModelInfo[]) => {
+  try {
+    localStorage.setItem(GEMINI_MODELS_CACHE, JSON.stringify({ at: Date.now(), models }));
+  } catch { /* storage unavailable */ }
+};
+
+/** Gemini models to try after the chosen one: newest Flash models this key can use. */
+export const geminiFallbackModels = (): string[] => {
+  const live = getCachedGeminiModels().filter(m => geminiTier(m.id) === 2 || geminiTier(m.id) === 1).map(m => m.id);
+  return live.length ? live.slice(0, 3) : GEMINI_FREE_MODELS;
+};
+
+const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), KEY_CHECK_TIMEOUT_MS) : undefined;
+  try {
+    return await fetch(url, { ...init, signal: controller?.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+const readJson = async (res: Response) => {
+  try { return await res.json(); } catch { return undefined; }
+};
+
+/**
+ * Checks a Gemini key the way the app will use it: list the models the key
+ * can see (no tokens), then send one tiny prompt to the chosen model (or the
+ * newest one), so a model the key can't use is caught here, with Google's
+ * exact reason, instead of in the middle of a test.
+ */
+/** Lists the chat models a Gemini key can use (no tokens spent) and caches them. */
+export const listGeminiModels = async (key: string): Promise<{ models?: GeminiModelInfo[]; result?: KeyCheckResult }> => {
+  try {
+    const res = await fetchWithTimeout(`${GEMINI_API}/models?pageSize=1000`, { method: 'GET', headers: { 'x-goog-api-key': key.trim() } });
+    const body = await readJson(res);
+    if (!res.ok) {
+      console.warn('[key check] Gemini models.list', res.status, body);
+      return { result: { valid: false, error: describeKeyCheckFailure(res.status, body), kind: classifyError({ status: res.status, message: providerMessageFrom(body) }) } };
+    }
+    const models = rankGeminiModels(body?.models || []);
+    if (models.length) saveGeminiModelCache(models);
+    return { models };
+  } catch (err: any) {
+    return { result: { valid: false, error: describeKeyCheckFailure(undefined, undefined, err), kind: 'network' } };
+  }
+};
+
+const probeGeminiModel = async (key: string, model: string): Promise<{ ok: boolean; status?: number; body?: any; err?: any }> => {
+  try {
+    const res = await fetchWithTimeout(`${GEMINI_API}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }], generationConfig: { maxOutputTokens: 64 } }),
+    });
+    if (res.ok) return { ok: true, status: res.status };
+    const body = await readJson(res);
+    console.warn(`[key check] Gemini ${model} generateContent`, res.status, body);
+    return { ok: false, status: res.status, body };
+  } catch (err) {
+    return { ok: false, err };
+  }
+};
+
+/**
+ * Checks a Gemini key the way the app will use it: list the models the key
+ * can see (no tokens), then send one tiny prompt to the chosen model, so a
+ * model the key can't use is caught here, with Google's exact reason, rather
+ * than in the middle of a test. Without a chosen model the newest is tried,
+ * and if the key can't use it, the newest Flash model.
+ */
+const checkGeminiKey = async (key: string, model?: string): Promise<KeyCheckResult> => {
+  const listed = await listGeminiModels(key);
+  if (listed.result) return listed.result;
+  const models = listed.models || [];
+
+  const candidates = model
+    ? [model]
+    : [models[0]?.id, models.find(m => m.id !== models[0]?.id && geminiTier(m.id) === 2)?.id].filter((m): m is string => !!m);
+  if (candidates.length === 0) return { valid: true, models, note: 'Key works.' };
+
+  let firstFailure: { model: string; status?: number; body?: any; err?: any } | undefined;
+  for (const candidate of candidates) {
+    const probe = await probeGeminiModel(key, candidate);
+    if (probe.ok) {
+      const note = firstFailure
+        ? `Key works with ${candidate}. ${firstFailure.model} refused it: ${describeKeyCheckFailure(firstFailure.status, firstFailure.body, firstFailure.err)}`
+        : `Key works with ${candidate}.`;
+      return { valid: true, models, probedModel: candidate, note };
+    }
+    firstFailure = firstFailure || { model: candidate, ...probe };
+    const kind = classifyError({ status: probe.status, message: providerMessageFrom(probe.body) });
+    if (probe.status === undefined || kind === 'auth') break; // another model won't help
+  }
+  const f = firstFailure!;
+  const network = f.status === undefined;
+  return {
+    valid: false,
+    models,
+    probedModel: f.model,
+    kind: network ? 'network' : classifyError({ status: f.status, message: providerMessageFrom(f.body) }),
+    error: network
+      ? describeKeyCheckFailure(undefined, undefined, f.err)
+      : `Key accepted, but ${f.model} answered: ${describeKeyCheckFailure(f.status, f.body)}`,
+  };
+};
+
 /**
  * Validates an API key with a lightweight request that spends no tokens.
  * Gemini, Claude and OpenAI use their "list models" endpoints, so a valid key
@@ -222,10 +424,7 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
   if (!key) return { valid: false, error: 'Enter an API key first.', kind: 'other' };
 
   if (provider === 'google') {
-    return checkKeyViaModelsList(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
-      { 'x-goog-api-key': key }
-    );
+    return checkGeminiKey(key, model);
   }
   if (provider === 'anthropic') {
     return checkKeyViaModelsList('https://api.anthropic.com/v1/models?limit=1', {
@@ -399,7 +598,7 @@ export const PROVIDER_LABELS: Record<AIProvider, string> = {
  * prompt (parsed by extractJSON).
  */
 const groundedConfig = <T extends { tools?: unknown; responseMimeType?: string; responseSchema?: unknown }>(model: string, cfg: T) => {
-  if (/^gemini-3/.test(model)) return { ...cfg, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } };
+  if (geminiVersion(model) >= 3) return { ...cfg, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } };
   const { responseMimeType: _m, responseSchema: _s, ...rest } = cfg;
   return rest;
 };
@@ -424,7 +623,7 @@ export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
   const providers = Array.from(new Set<AIProvider>([...(primary ? [primary.provider] : []), ...FAILOVER_ORDER]));
   for (const provider of providers) {
     add(provider === primary?.provider ? primary : { provider, model: DEFAULT_MODELS[provider] });
-    if (provider === 'google') GEMINI_FREE_MODELS.forEach(model => add({ provider, model }));
+    if (provider === 'google') geminiFallbackModels().forEach(model => add({ provider, model }));
   }
   return chain.filter(c => !!getBestKey(c.provider, prefs, c.model));
 };
@@ -444,15 +643,10 @@ export class AIFailoverError extends Error {
 }
 
 const describeAttempt = (a: FailoverAttempt): string => {
-  const http = a.status ? ` (HTTP ${a.status})` : '';
-  switch (a.kind) {
-    case 'quota':
-      return a.provider === 'google' ? `free quota used up${http}` : `out of credit or rate-limited${http}`;
-    case 'auth': return `key rejected${http}`;
-    case 'network': return 'could not connect';
-    case 'unavailable': return `service unavailable${http}`;
-    default: return a.status === 404 ? `model not available${http}` : `${a.message.slice(0, 120)}${http}`;
-  }
+  const where = a.provider === 'google' ? `${PROVIDER_LABELS[a.provider]} (${a.model})` : PROVIDER_LABELS[a.provider];
+  if (a.kind === 'network') return `${where}: could not connect.`;
+  const http = a.status ? `HTTP ${a.status}` : 'error';
+  return `${where}: ${http}. ${a.message ? `"${a.message}"` : ''}`.trim();
 };
 
 const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[]): AIFailoverError => {
@@ -464,16 +658,25 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
     const tried = attempts.filter(a => a.provider === provider);
     const hasKey = (prefs.apiKeys || []).some(k => k.provider === provider && k.key) || !!getBestKey(provider, { ...prefs, apiKeys: [] });
     if (tried.length) {
-      // Prefer the most telling failure: quota beats "model not available".
-      const best = tried.find(a => a.kind === 'quota') || tried.find(a => a.kind !== 'other') || tried[tried.length - 1];
-      lines.push(`${label}: ${describeAttempt(best)}.`);
+      // One line per distinct reply; models that got the same reply share it.
+      const groups = new Map<string, FailoverAttempt[]>();
+      for (const a of tried) {
+        const k = `${a.kind}|${a.status}|${a.message}`;
+        groups.set(k, [...(groups.get(k) || []), a]);
+      }
+      for (const group of groups.values()) {
+        lines.push(describeAttempt({ ...group[0], model: group.map(a => a.model).join(', ') }));
+      }
     } else if (!hasKey) {
       lines.push(`${label}: no key added.`);
     } else {
       const keys = (prefs.apiKeys || []).filter(k => k.provider === provider && k.key).map(k => k.key);
       const invalid = keys.length > 0 && keys.every(k => getKeyState(k).isInvalid);
-      lines.push(`${label}: ${invalid ? 'key rejected earlier' : 'quota used up, cooling down'}.`);
+      lines.push(`${label}: ${invalid ? 'key was rejected earlier in this session' : 'paused after a quota or rate-limit reply a moment ago'}.`);
     }
+  }
+  if (attempts.some(a => a.provider === 'google' && isGeminiFreeTierMessage(a.message))) {
+    lines.push(GEMINI_FREE_TIER_HINT);
   }
   const kinds = attempts.map(a => a.kind);
   const allQuota = kinds.length === 0 || (kinds.includes('quota') && kinds.every(k => k === 'quota' || k === 'auth' || k === 'other'));
@@ -481,13 +684,11 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
   const headline = allNetwork
     ? 'No connection: could not reach any AI service. Check your internet and try again.'
     : allQuota
-      ? 'Token limit reached: your AI keys have no quota or credit left right now.'
+      ? 'Every AI key you added hit a quota, rate or credit limit.'
       : 'None of your AI keys could complete this request.';
   const action = allNetwork
     ? ''
-    : allQuota
-      ? 'Add or top up a backup key (Claude or OpenAI) in AI Core settings, or wait a few minutes for the free Gemini quota to refresh and try again.'
-      : 'Check your keys in AI Core settings and try again.';
+    : 'Above is each provider\'s own reply. Check that key\'s plan or billing with the provider, wait a minute if it is a rate limit, or add another key in AI Core settings.';
   return new AIFailoverError([headline, ...lines, action].filter(Boolean).join('\n'), attempts, allQuota && !allNetwork);
 };
 
@@ -511,7 +712,8 @@ export async function withProviderFailover<T>(
     } catch (err: any) {
       const kind = classifyError(err);
       const status = getErrorStatus(err);
-      attempts.push({ provider: config.provider, model: config.model, kind, status, message: String(err?.message || err) });
+      attempts.push({ provider: config.provider, model: config.model, kind, status, message: providerErrorMessage(err) });
+      console.warn(`[AI failover] ${PROVIDER_LABELS[config.provider]} ${config.model} failed`, status, err);
       const label = PROVIDER_LABELS[config.provider];
       if (kind === 'quota' || status === 404) {
         console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
@@ -546,7 +748,7 @@ async function claudeText(
   messages: ClaudeMessage[],
   options: { system?: string; effort?: 'low' | 'medium' | 'high' } = {}
 ): Promise<string> {
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
   const params: any = {
     model,
     max_tokens: 16000,
@@ -616,7 +818,7 @@ export async function chatComplete(prefs: UserPreferences, system: string, histo
         });
         return (response.choices?.[0]?.message?.content as string) || '';
       }
-      const client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+      const client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       const response = await client.chat.completions.create({
         model: config.model,
         messages: [
@@ -688,31 +890,28 @@ export const extractJSON = (text: string, defaultValue?: any): any => {
 export const formatError = (error: any): string => {
   if (!error) return "An unknown error occurred.";
 
-  let errorMsg = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
-  if (error instanceof AIFailoverError || error?.name === 'AIFailoverError' || errorMsg === NO_KEYS_MESSAGE) return errorMsg;
+  const raw = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
+  if (error instanceof AIFailoverError || error?.name === 'AIFailoverError' || raw === NO_KEYS_MESSAGE) return raw;
 
-  // Prefer the provider's own message over a raw JSON blob.
-  try {
-    const parsed = JSON.parse(errorMsg);
-    if (parsed?.error?.message) errorMsg = parsed.error.message;
-  } catch { /* not JSON */ }
-
+  // Always show the provider's own words rather than a guess.
+  const said = providerErrorMessage(error) || raw;
   const status = getErrorStatus(error);
+  const http = status ? ` (HTTP ${status})` : '';
   switch (classifyError(error)) {
     case 'quota':
-      return `Quota Exceeded${status ? ` (HTTP ${status})` : ''}: this API key hit its rate or usage limit. Wait a minute and try again, or add a backup key in AI Core settings.`;
+      return `Quota Exceeded${http}. Provider says: "${said}"${isGeminiFreeTierMessage(said) ? ` ${GEMINI_FREE_TIER_HINT}` : ''}`;
     case 'auth':
-      return `Authentication Error${status ? ` (HTTP ${status})` : ''}: your API key is invalid, restricted or expired. (Details: ${errorMsg}). Please check your AI Core settings.`;
+      return `Authentication Error${http}: your API key is invalid, restricted or expired. Provider says: "${said}". Please check your AI Core settings.`;
     case 'network':
       return "Network Error: Could not connect to the AI service. Please check your internet connection.";
     case 'unavailable':
-      return `The AI service is temporarily unavailable (HTTP ${status}). Please try again shortly.`;
+      return `The AI service is temporarily unavailable${http}. Provider says: "${said}". Please try again shortly.`;
   }
 
-  if (status === 404 || /entity was not found|not found/i.test(errorMsg)) {
-    return `Resource Not Found: the selected AI model is not available for this key. Pick another model in AI Core settings. (Details: ${errorMsg})`;
+  if (status === 404 || /entity was not found|not found/i.test(said)) {
+    return `Resource Not Found: the selected AI model is not available for this key. Pick another model in AI Core settings. (Details: ${said})`;
   }
-  return errorMsg;
+  return status ? `${said}${http}` : said;
 };
 
 async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<SyllabusData> {
@@ -921,7 +1120,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
       const finalPrompt = prompt + "\n" + jsonSchemaPrompt + "\nReturn ONLY JSON.";
 
       if (config.provider === 'openai') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'anthropic') {
         const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }]);
         const data = extractJSON(text || '{}');
@@ -932,7 +1131,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
         }
         return { ...data, sources: [] };
       } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'mistral') {
         const mistral = new Mistral({ apiKey });
         const response = await mistral.chat.complete({
@@ -952,7 +1151,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
         }
         return { ...data, sources: [] };
       } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       }
 
       if (client) {
@@ -1096,13 +1295,13 @@ async function generateQuestionsOnce(
       );
 
       if (config.provider === 'openai') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'anthropic') {
         const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]);
         const result = extractJSON(text || '{}');
         return Array.isArray(result) ? result : (result.questions || []);
       } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'mistral') {
         const mistral = new Mistral({ apiKey });
         const response = await mistral.chat.complete({
@@ -1113,7 +1312,7 @@ async function generateQuestionsOnce(
         const result = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
         return Array.isArray(result) ? result : (result.questions || []);
       } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       }
 
       if (client) {
