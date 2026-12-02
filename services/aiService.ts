@@ -20,10 +20,12 @@ export const getLastAIUsage = () => lastAIUsage;
 
 interface KeyState {
   usageCount: number;
-  isExhausted: boolean;
   isInvalid: boolean;
+  /** Epoch ms until which the key is out of quota, per model ('*' = every model). */
+  exhaustedUntil: Record<string, number>;
 }
 
+const ANY_MODEL = '*';
 const keyStates = new Map<string, KeyState>();
 
 export const resetKeyStates = () => {
@@ -32,21 +34,48 @@ export const resetKeyStates = () => {
 
 const getKeyState = (key: string): KeyState => {
   if (!keyStates.has(key)) {
-    keyStates.set(key, { usageCount: 0, isExhausted: false, isInvalid: false });
+    keyStates.set(key, { usageCount: 0, isInvalid: false, exhaustedUntil: {} });
   }
   return keyStates.get(key)!;
 };
 
-const markKeyExhausted = (key: string) => {
+const isKeyExhausted = (key: string, model?: string): boolean => {
+  const until = getKeyState(key).exhaustedUntil;
+  const now = Date.now();
+  return (until[ANY_MODEL] || 0) > now || (!!model && (until[model] || 0) > now);
+};
+
+const markKeyExhausted = (key: string, scope: string, cooldownMs: number) => {
   const state = getKeyState(key);
-  state.isExhausted = true;
-  console.warn(`API Key exhausted: ${key.slice(0, 8)}...`);
+  state.exhaustedUntil[scope] = Date.now() + cooldownMs;
+  console.warn(`API key ${key.slice(0, 6)}... out of quota for ${scope === ANY_MODEL ? 'all models' : scope} (${Number.isFinite(cooldownMs) ? Math.round(cooldownMs / 1000) + 's' : 'this session'})`);
 };
 
 const markKeyInvalid = (key: string) => {
   const state = getKeyState(key);
   state.isInvalid = true;
-  console.error(`API Key invalid: ${key.slice(0, 8)}...`);
+  console.error(`API Key invalid: ${key.slice(0, 6)}...`);
+};
+
+/**
+ * How long a quota error should take a key (or one model on it) out of
+ * rotation. Free-tier 429s are mostly per-minute limits, so a short cool-down
+ * lets the student's free Gemini quota be used again instead of burning paid
+ * backup credit for the rest of the session.
+ */
+export const quotaCooldown = (provider: AIProvider, model: string | undefined, err: any): { scope: string; ms: number } => {
+  const text = String(err?.message || err || '');
+  // Paid providers: an empty balance blocks every model until the student tops up.
+  if (provider !== 'google' && (getErrorStatus(err) === 402 || /credit balance|insufficient_quota|billing|exceeded your current quota/i.test(text))) {
+    return { scope: ANY_MODEL, ms: Infinity };
+  }
+  const scope = model || ANY_MODEL;
+  // Gemini "limit: 0": this model has no free tier at all (e.g. Pro previews).
+  if (/limit:\s*0\b/.test(text)) return { scope, ms: Infinity };
+  if (/per\s*day|perday|daily/i.test(text)) return { scope, ms: 60 * 60 * 1000 };
+  const retry = text.match(/retry(?:Delay)?["'\s:]*(?:in\s*)?"?(\d+(?:\.\d+)?)\s*s/i);
+  if (retry) return { scope, ms: Math.max(5, Math.min(600, Number(retry[1]))) * 1000 };
+  return { scope, ms: 60 * 1000 };
 };
 
 const incrementUsage = (key: string) => {
@@ -84,6 +113,8 @@ const getEnvValue = (key: string): string | undefined => {
 // ---------------------------------------------------------------------------
 
 export type AIErrorKind = 'quota' | 'auth' | 'network' | 'unavailable' | 'other';
+
+export interface KeyCheckResult { valid: boolean; error?: string; kind?: AIErrorKind }
 
 /** Best-effort HTTP status from SDK errors, fetch results or JSON error bodies. */
 export const getErrorStatus = (err: any): number | undefined => {
@@ -160,7 +191,7 @@ export const describeKeyCheckFailure = (status: number | undefined, body?: any, 
 const KEY_CHECK_TIMEOUT_MS = 15000;
 
 /** Calls a provider's free "list models" endpoint; no tokens or credit are spent. */
-const checkKeyViaModelsList = async (url: string, headers: Record<string, string>): Promise<{ valid: boolean; error?: string }> => {
+const checkKeyViaModelsList = async (url: string, headers: Record<string, string>): Promise<KeyCheckResult> => {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
   const timer = controller ? setTimeout(() => controller.abort(), KEY_CHECK_TIMEOUT_MS) : undefined;
   try {
@@ -168,9 +199,13 @@ const checkKeyViaModelsList = async (url: string, headers: Record<string, string
     if (res.ok) return { valid: true };
     let body: any = undefined;
     try { body = await res.json(); } catch { /* non-JSON error body */ }
-    return { valid: false, error: describeKeyCheckFailure(res.status, body) };
+    return {
+      valid: false,
+      error: describeKeyCheckFailure(res.status, body),
+      kind: classifyError({ status: res.status, message: providerMessageFrom(body) }),
+    };
   } catch (err: any) {
-    return { valid: false, error: describeKeyCheckFailure(undefined, undefined, err) };
+    return { valid: false, error: describeKeyCheckFailure(undefined, undefined, err), kind: 'network' };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -182,9 +217,9 @@ const checkKeyViaModelsList = async (url: string, headers: Record<string, string
  * passes even when a particular model has no free-tier quota. "Quota
  * exceeded" is only reported for a real HTTP 429.
  */
-export const validateKey = async (provider: AIProvider, rawKey: string, model?: string): Promise<{ valid: boolean; error?: string }> => {
+export const validateKey = async (provider: AIProvider, rawKey: string, model?: string): Promise<KeyCheckResult> => {
   const key = (rawKey || '').trim();
-  if (!key) return { valid: false, error: 'Enter an API key first.' };
+  if (!key) return { valid: false, error: 'Enter an API key first.', kind: 'other' };
 
   if (provider === 'google') {
     return checkKeyViaModelsList(
@@ -218,7 +253,7 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
     return { valid: false, error: 'Unsupported provider' };
   } catch (err: any) {
     const status = getErrorStatus(err);
-    return { valid: false, error: describeKeyCheckFailure(status, { message: errorText(err) }, err) };
+    return { valid: false, error: describeKeyCheckFailure(status, { message: errorText(err) }, err), kind: classifyError(err) };
   }
 };
 
@@ -227,13 +262,12 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
  * Prioritizes user-provided keys that aren't exhausted/invalid.
  * Falls back to system environment variables.
  */
-export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string | undefined => {
+export const getBestKey = (provider: AIProvider, prefs: UserPreferences, model?: string): string | undefined => {
   const userKeys = prefs.apiKeys?.filter(k => k.provider === provider && k.key) || [];
   
   // 1. Try active user keys
   for (const entry of userKeys) {
-    const state = getKeyState(entry.key);
-    if (!state.isExhausted && !state.isInvalid) {
+    if (!getKeyState(entry.key).isInvalid && !isKeyExhausted(entry.key, model)) {
       return entry.key;
     }
   }
@@ -253,14 +287,18 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string
   };
 
   const envKey = envVars[provider];
-  if (envKey) {
-    const state = getKeyState(envKey);
-    if (!state.isExhausted && !state.isInvalid) {
-      return envKey;
-    }
+  if (envKey && !getKeyState(envKey).isInvalid && !isKeyExhausted(envKey, model)) {
+    return envKey;
   }
 
   return undefined;
+};
+
+/** True when a key is stored for any provider, whatever its quota state. */
+export const hasAnyStoredKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = false): boolean => {
+  if (apiKeys.some(k => k.key && k.key.trim())) return true;
+  if (ignoreSystemKeys) return false;
+  return !!(getEnvValue('GEMINI_API_KEY') || getEnvValue('API_KEY') || getEnvValue('OPENAI_API_KEY') || getEnvValue('ANTHROPIC_API_KEY'));
 };
 
 /**
@@ -284,9 +322,10 @@ async function callAI<T>(
 ): Promise<T> {
   let lastError: any = null;
   const maxRetries = (prefs.apiKeys?.filter(k => k.provider === provider).length || 0) + 1;
+  const model = prefs.aiConfig?.provider === provider ? prefs.aiConfig.model : undefined;
   
   for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const apiKey = getBestKey(provider, prefs);
+    const apiKey = getBestKey(provider, prefs, model);
     if (!apiKey) {
       throw lastError || new Error(`No available API keys for ${provider}`);
     }
@@ -309,7 +348,8 @@ async function callAI<T>(
       const kind = classifyError(err);
 
       if (kind === 'quota') {
-        markKeyExhausted(apiKey);
+        const { scope, ms } = quotaCooldown(provider, model, err);
+        markKeyExhausted(apiKey, scope, ms);
         continue; // Try next key
       }
       if (kind === 'auth') {
@@ -329,14 +369,19 @@ async function callAI<T>(
 
 // --- Cross-provider failover ---------------------------------------------
 //
-// Students can add keys for Google Gemini, Anthropic Claude and OpenAI.
-// Within a provider, callAI() rotates through that provider's keys. When the
-// whole provider fails (every key out of quota/credits, invalid, refused, or
-// any other error), the request is retried on the next provider that has a
-// key, using that provider's default model. Order: the student's primary
-// provider first, then FAILOVER_ORDER.
+// Students can add keys for Google Gemini, Anthropic Claude and OpenAI; only
+// one is required. Requests always start on the student's primary provider.
+// Gemini free-tier quotas are per model, so when the primary Gemini model is
+// out of quota the other free Gemini models are tried before any paid backup.
+// A request moves on to the next provider only when the current one is out of
+// quota/credit, rejects its key, is unreachable or is down. Content problems
+// (bad request, unparsable output) are reported as they are, so they never
+// spend a backup's paid credit.
 
 export const FAILOVER_ORDER: AIProvider[] = ['google', 'anthropic', 'openai'];
+
+/** Gemini models with a free tier, tried in this order after the chosen one. */
+export const GEMINI_FREE_MODELS = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.1-flash-lite-preview'];
 
 export const PROVIDER_LABELS: Record<AIProvider, string> = {
   google: 'Google Gemini',
@@ -368,16 +413,82 @@ export const DEFAULT_MODELS: Record<AIProvider, string> = {
   deepseek: 'deepseek-chat',
 };
 
-const ALL_PROVIDERS_FAILED = 'All configured AI providers failed.';
+export const NO_KEYS_MESSAGE = 'No AI key found. Add a Google Gemini, Claude or OpenAI key in AI Core settings.';
 
 export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
   const primary = prefs.aiConfig;
-  const chain: AIConfig[] = primary ? [primary] : [];
-  for (const provider of FAILOVER_ORDER) {
-    if (chain.some(c => c.provider === provider)) continue;
-    chain.push({ provider, model: DEFAULT_MODELS[provider] });
+  const chain: AIConfig[] = [];
+  const add = (c: AIConfig) => {
+    if (!chain.some(x => x.provider === c.provider && x.model === c.model)) chain.push(c);
+  };
+  const providers = Array.from(new Set<AIProvider>([...(primary ? [primary.provider] : []), ...FAILOVER_ORDER]));
+  for (const provider of providers) {
+    add(provider === primary?.provider ? primary : { provider, model: DEFAULT_MODELS[provider] });
+    if (provider === 'google') GEMINI_FREE_MODELS.forEach(model => add({ provider, model }));
   }
-  return chain.filter(c => !!getBestKey(c.provider, prefs));
+  return chain.filter(c => !!getBestKey(c.provider, prefs, c.model));
+};
+
+interface FailoverAttempt { provider: AIProvider; model: string; kind: AIErrorKind; status?: number; message: string }
+
+/** Thrown when every configured key failed; its message is ready to show. */
+export class AIFailoverError extends Error {
+  attempts: FailoverAttempt[];
+  allQuota: boolean;
+  constructor(message: string, attempts: FailoverAttempt[], allQuota: boolean) {
+    super(message);
+    this.name = 'AIFailoverError';
+    this.attempts = attempts;
+    this.allQuota = allQuota;
+  }
+}
+
+const describeAttempt = (a: FailoverAttempt): string => {
+  const http = a.status ? ` (HTTP ${a.status})` : '';
+  switch (a.kind) {
+    case 'quota':
+      return a.provider === 'google' ? `free quota used up${http}` : `out of credit or rate-limited${http}`;
+    case 'auth': return `key rejected${http}`;
+    case 'network': return 'could not connect';
+    case 'unavailable': return `service unavailable${http}`;
+    default: return a.status === 404 ? `model not available${http}` : `${a.message.slice(0, 120)}${http}`;
+  }
+};
+
+const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[]): AIFailoverError => {
+  const primary = prefs.aiConfig?.provider;
+  const providers = Array.from(new Set<AIProvider>([...(primary ? [primary] : []), ...FAILOVER_ORDER]));
+  const lines: string[] = [];
+  for (const provider of providers) {
+    const label = PROVIDER_LABELS[provider];
+    const tried = attempts.filter(a => a.provider === provider);
+    const hasKey = (prefs.apiKeys || []).some(k => k.provider === provider && k.key) || !!getBestKey(provider, { ...prefs, apiKeys: [] });
+    if (tried.length) {
+      // Prefer the most telling failure: quota beats "model not available".
+      const best = tried.find(a => a.kind === 'quota') || tried.find(a => a.kind !== 'other') || tried[tried.length - 1];
+      lines.push(`${label}: ${describeAttempt(best)}.`);
+    } else if (!hasKey) {
+      lines.push(`${label}: no key added.`);
+    } else {
+      const keys = (prefs.apiKeys || []).filter(k => k.provider === provider && k.key).map(k => k.key);
+      const invalid = keys.length > 0 && keys.every(k => getKeyState(k).isInvalid);
+      lines.push(`${label}: ${invalid ? 'key rejected earlier' : 'quota used up, cooling down'}.`);
+    }
+  }
+  const kinds = attempts.map(a => a.kind);
+  const allQuota = kinds.length === 0 || (kinds.includes('quota') && kinds.every(k => k === 'quota' || k === 'auth' || k === 'other'));
+  const allNetwork = kinds.length > 0 && kinds.every(k => k === 'network');
+  const headline = allNetwork
+    ? 'No connection: could not reach any AI service. Check your internet and try again.'
+    : allQuota
+      ? 'Token limit reached: your AI keys have no quota or credit left right now.'
+      : 'None of your AI keys could complete this request.';
+  const action = allNetwork
+    ? ''
+    : allQuota
+      ? 'Add or top up a backup key (Claude or OpenAI) in AI Core settings, or wait a few minutes for the free Gemini quota to refresh and try again.'
+      : 'Check your keys in AI Core settings and try again.';
+  return new AIFailoverError([headline, ...lines, action].filter(Boolean).join('\n'), attempts, allQuota && !allNetwork);
 };
 
 export async function withProviderFailover<T>(
@@ -386,19 +497,35 @@ export async function withProviderFailover<T>(
 ): Promise<T> {
   const chain = getProviderChain(prefs);
   if (chain.length === 0) {
-    throw new Error('No AI key found. Add a Google Gemini, Claude or OpenAI key in AI Core settings.');
+    if (!hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) throw new Error(NO_KEYS_MESSAGE);
+    throw buildFailoverError(prefs, []);
   }
-  const failures: string[] = [];
+  const attempts: FailoverAttempt[] = [];
+  const skipProvider = new Set<AIProvider>();
   for (const config of chain) {
+    if (skipProvider.has(config.provider)) continue;
+    // An earlier attempt may have used up this key (e.g. no credit left).
+    if (!getBestKey(config.provider, prefs, config.model)) continue;
     try {
       return await operation({ ...prefs, aiConfig: config });
     } catch (err: any) {
+      const kind = classifyError(err);
+      const status = getErrorStatus(err);
+      attempts.push({ provider: config.provider, model: config.model, kind, status, message: String(err?.message || err) });
       const label = PROVIDER_LABELS[config.provider];
-      console.warn(`[AI failover] ${label} failed, trying next provider:`, err);
-      failures.push(`${label}: ${String(err?.message || err).slice(0, 160)}`);
+      if (kind === 'quota' || status === 404) {
+        console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
+        continue; // another model or provider may still have quota
+      }
+      if (kind === 'auth' || kind === 'network' || kind === 'unavailable') {
+        console.warn(`[AI failover] skipping ${label} (${kind}${status ? ' ' + status : ''})`);
+        skipProvider.add(config.provider);
+        continue;
+      }
+      throw err; // a real problem with this request: report it, don't spend backup credit
     }
   }
-  throw new Error(`${ALL_PROVIDERS_FAILED} ${failures.join(' | ')}`);
+  throw buildFailoverError(prefs, attempts);
 }
 
 // --- Claude (Anthropic) -------------------------------------------------------
@@ -562,7 +689,7 @@ export const formatError = (error: any): string => {
   if (!error) return "An unknown error occurred.";
 
   let errorMsg = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
-  if (typeof errorMsg === 'string' && errorMsg.startsWith(ALL_PROVIDERS_FAILED)) return errorMsg;
+  if (error instanceof AIFailoverError || error?.name === 'AIFailoverError' || errorMsg === NO_KEYS_MESSAGE) return errorMsg;
 
   // Prefer the provider's own message over a raw JSON blob.
   try {

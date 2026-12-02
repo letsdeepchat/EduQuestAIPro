@@ -11,7 +11,7 @@ import ModelSelector from './components/ModelSelector';
 import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
-import { fetchDynamicSyllabus, formatError } from './services/aiService';
+import { fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
 import { 
   loadTopicProgressFromStorage, 
   saveTopicProgressToStorage, 
@@ -32,7 +32,6 @@ import {
 } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
-import { hasAnyUsableKey } from './services/aiService';
 
 enum View {
   MODEL_SELECT,
@@ -55,6 +54,27 @@ declare global {
     };
   }
 }
+
+/**
+ * Version 1.0.0 of the Android app saved Gemini 3.1 Pro as the default model,
+ * which has no free tier. Move those saved configs to Gemini 3 Flash once,
+ * before any screen reads them. A later deliberate Pro choice is kept.
+ */
+const migrateSavedAIConfig = () => {
+  try {
+    if (localStorage.getItem('edu_quest_config_rev') === '2') return;
+    const raw = localStorage.getItem('edu_quest_ai_config');
+    if (raw) {
+      const config = JSON.parse(raw);
+      if (config?.provider === 'google' && (config.model === 'gemini-3.1-pro-preview' || config.model === 'gemini-2.5-flash-latest')) {
+        config.model = 'gemini-3-flash-preview';
+        localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
+      }
+    }
+    localStorage.setItem('edu_quest_config_rev', '2');
+  } catch { /* storage unavailable */ }
+};
+migrateSavedAIConfig();
 
 const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<View>(View.SETUP);
@@ -166,6 +186,7 @@ const App: React.FC = () => {
   };
 
   const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[]) => {
+    setError(null);
     setAiConfig(config);
     setApiKeys(allKeys);
     const savedIgnore = safeGetItem('edu_quest_ignore_system_keys');
@@ -191,7 +212,7 @@ const App: React.FC = () => {
       const keyReady = await checkAndSelectKey();
       if (!keyReady) {
         setError("API Key selection is required for Pro models.");
-        setCurrentView(View.MODEL_SELECT);
+        setCurrentView(View.SETUP);
         return;
       }
     }
@@ -215,7 +236,10 @@ const App: React.FC = () => {
       }
       
       setError(errorMessage);
-      setCurrentView(View.MODEL_SELECT);
+      // Only send the student to AI Core when there is no key at all; any other
+      // failure is shown on the dashboard so they can retry or add a backup key.
+      const noKeys = err?.message === NO_KEYS_MESSAGE || !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
+      setCurrentView(noKeys ? View.MODEL_SELECT : View.SETUP);
     }
   };
 
@@ -258,7 +282,7 @@ const App: React.FC = () => {
           .filter(([, key]) => typeof key === 'string' && key)
           .map(([provider, key]) => ({ provider: provider as any, key: key as string, status: 'active' as const, usageCount: 0 }));
       } catch { /* ignore malformed storage */ }
-      if (!hasAnyUsableKey(savedKeyEntries, savedIgnore === 'true')) {
+      if (!hasAnyStoredKey(savedKeyEntries, savedIgnore === 'true')) {
         setCurrentView(View.MODEL_SELECT);
       }
 
@@ -387,7 +411,7 @@ const App: React.FC = () => {
           setCurrentView(View.SETUP);
           return true;
         case View.MODEL_SELECT:
-          if (hasAnyUsableKey(apiKeys, ignoreSystemKeys)) {
+          if (hasAnyStoredKey(apiKeys, ignoreSystemKeys)) {
             setCurrentView(syllabus ? View.DASHBOARD : View.SETUP);
             return true;
           }
@@ -452,7 +476,10 @@ const App: React.FC = () => {
         {currentView === View.SETUP && (
           <SetupScreen 
             onComplete={handleSetupComplete} 
-            onChangeAI={() => setCurrentView(View.MODEL_SELECT)}
+            onChangeAI={() => { setError(null); setCurrentView(View.MODEL_SELECT); }}
+            errorMessage={error}
+            onDismissError={() => setError(null)}
+            initialValues={prefs || undefined}
           />
         )}
 

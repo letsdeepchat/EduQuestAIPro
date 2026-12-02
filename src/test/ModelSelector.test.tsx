@@ -4,9 +4,14 @@ import ModelSelector from '../../components/ModelSelector';
 import React from 'react';
 
 describe('ModelSelector', () => {
+  const okResponse = () => new Response('{"data":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    // Key checks hit each provider's models list; keep tests offline.
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => okResponse()));
   });
 
   it('renders the configuration title', () => {
@@ -50,6 +55,46 @@ describe('ModelSelector', () => {
     
     const savedKeys = JSON.parse(localStorage.getItem('edu_quest_all_keys') || '{}');
     expect(savedKeys.openai).toBe('sk-test-key');
+  });
+
+  it('continues with only a Gemini key and checks only that key', async () => {
+    const onSelect = vi.fn();
+    render(<ModelSelector onSelect={onSelect} />);
+    fireEvent.change(screen.getAllByPlaceholderText(/Paste your/i)[0], { target: { value: 'AIzaFreeKey' } });
+    fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
+    await waitFor(() => expect(onSelect).toHaveBeenCalled());
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/generativelanguage\.googleapis\.com/);
+    const [config, keys] = onSelect.mock.calls[0];
+    expect(config.provider).toBe('google');
+    expect(keys).toEqual([expect.objectContaining({ provider: 'google', key: 'AIzaFreeKey' })]);
+  });
+
+  it('leaves out a rejected backup key but still continues with the working one', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      url.includes('anthropic')
+        ? new Response('{"error":{"type":"authentication_error","message":"invalid x-api-key"}}', { status: 401 })
+        : okResponse()));
+    const onSelect = vi.fn();
+    render(<ModelSelector onSelect={onSelect} />);
+    const inputs = screen.getAllByPlaceholderText(/Paste your/i);
+    fireEvent.change(inputs[0], { target: { value: 'AIzaFreeKey' } });
+    fireEvent.change(inputs[1], { target: { value: 'sk-ant-bad' } });
+    fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
+    await waitFor(() => expect(onSelect).toHaveBeenCalled());
+    expect(onSelect.mock.calls[0][1].map((k: any) => k.provider)).toEqual(['google']);
+  });
+
+  it('stops with a message when every entered key is rejected', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
+      new Response('{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}', { status: 400 })));
+    const onSelect = vi.fn();
+    render(<ModelSelector onSelect={onSelect} />);
+    fireEvent.change(screen.getAllByPlaceholderText(/Paste your/i)[0], { target: { value: 'AIzaBad' } });
+    fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
+    expect(await screen.findByText(/None of the keys you entered were accepted/i)).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('defaults Gemini to a free-tier model, not the paid Pro preview', () => {

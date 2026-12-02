@@ -118,6 +118,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   });
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [isValidating, setIsValidating] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [hasSavedConfig, setHasSavedConfig] = useState(false);
   const [testingKeys, setTestingKeys] = useState<Partial<Record<AIProvider, boolean>>>({});
   const [testResults, setTestResults] = useState<Record<string, { valid: boolean; error?: string }>>({});
@@ -204,25 +205,41 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsValidating(true);
+    setSubmitError(null);
 
-    // Prepare all keys
     const trimmedKeys = Object.fromEntries(
       Object.entries(keys).map(([id, k]) => [id, (k || '').trim()])
     ) as Record<AIProvider, string>;
     setKeys(trimmedKeys);
-    const allKeys: AIKeyEntry[] = PROVIDERS.map(p => ({
+
+    // Backup keys are optional: only the keys the student typed are checked.
+    const entered = PROVIDERS.filter(p => trimmedKeys[p.id]);
+    const systemOnly = ignoreSystemKeys ? [] : PROVIDERS.filter(p => !trimmedKeys[p.id] && getEnvKey(p.id));
+    if (entered.length === 0 && systemOnly.length === 0) {
+      setSubmitError('Add at least one API key. A free Google Gemini key is enough.');
+      return;
+    }
+
+    setIsValidating(true);
+    const checks = await Promise.all(entered.map(async p => [p.id, await validateKey(p.id, trimmedKeys[p.id])] as const));
+    setTestResults(prev => ({ ...prev, ...Object.fromEntries(checks) }));
+
+    // Only a key the provider definitely refused (bad or restricted key) is
+    // left out. Network hiccups or a busy quota don't block saving.
+    const rejected = new Set(checks.filter(([, r]) => !r.valid && r.kind === 'auth').map(([id]) => id));
+    const usable = [...entered.filter(p => !rejected.has(p.id)), ...systemOnly];
+    if (usable.length === 0) {
+      setIsValidating(false);
+      setSubmitError('None of the keys you entered were accepted. Check the message under each key, fix it, and try again.');
+      return;
+    }
+
+    const allKeys: AIKeyEntry[] = usable.map(p => ({
       provider: p.id,
       key: trimmedKeys[p.id] || getEnvKey(p.id) || '',
       status: 'active' as const,
       usageCount: 0
-    })).filter(k => k.key);
-
-    if (allKeys.length === 0) {
-      alert('Please provide at least one API key to continue.');
-      setIsValidating(false);
-      return;
-    }
+    }));
 
     const config: AIConfig = {
       provider: selectedProvider,
@@ -231,19 +248,15 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
       baseURL: PROVIDERS.find(p => p.id === selectedProvider)?.baseURL
     };
 
-    // Reset key states in aiService to allow retrying previously failed keys
+    // Give previously exhausted/invalid keys a fresh start.
     resetKeyStates();
 
-    // Save to localStorage
     localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
     localStorage.setItem('edu_quest_all_keys', JSON.stringify(trimmedKeys));
     localStorage.setItem('edu_quest_ignore_system_keys', ignoreSystemKeys.toString());
 
-    // Simulate validation delay
-    setTimeout(() => {
-      setIsValidating(false);
-      onSelect(config, allKeys);
-    }, 1500);
+    setIsValidating(false);
+    onSelect(config, allKeys);
   };
 
   const currentProvider = PROVIDERS.find(p => p.id === selectedProvider);
@@ -528,10 +541,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                       const keysObj = JSON.parse(savedKeys);
                       const allKeys: AIKeyEntry[] = PROVIDERS.map(p => ({
                         provider: p.id,
-                        key: keysObj[p.id] || getEnvKey(p.id) || '',
+                        key: (typeof keysObj[p.id] === 'string' ? keysObj[p.id].trim() : '') || getEnvKey(p.id) || '',
                         status: 'active' as const,
                         usageCount: 0
                       })).filter(k => k.key);
+                      resetKeyStates();
                       onSelect(config, allKeys);
                     }
                   }}
@@ -540,6 +554,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   <Sparkles className="w-4 h-4 text-amber-400" />
                   Resume Previous Session
                 </button>
+              )}
+
+              {submitError && (
+                <p role="alert" className="text-[12px] leading-snug font-semibold text-red-400 px-1">{submitError}</p>
               )}
             </div>
           </div>

@@ -54,6 +54,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
   const [questionSeconds, setQuestionSeconds] = useState(0);
   const [isTimeBlinking, setIsTimeBlinking] = useState(false);
   
+  const [retryCount, setRetryCount] = useState(0);
   const timerRef = useRef<number | null>(null);
   const questionTimerRef = useRef<number | null>(null);
 
@@ -210,7 +211,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
       }
     }
     loadQuestions();
-  }, [topic, prefs, isMock]);
+  }, [topic, prefs, isMock, retryCount]);
 
   useEffect(() => {
     if (state && !state.isComplete) {
@@ -338,7 +339,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
         </div>
         <div className="space-y-3 max-w-md">
           <h2 className="text-3xl font-black text-gray-900 tracking-tight">Generation Failed</h2>
-          <p className="text-red-600 font-bold leading-relaxed">{error}</p>
+          <p className="text-red-600 font-bold leading-relaxed whitespace-pre-line">{error}</p>
         </div>
         <div className="flex gap-4">
           <button 
@@ -348,7 +349,7 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock, onComplete,
             Go Back
           </button>
           <button 
-            onClick={() => window.location.reload()} 
+            onClick={() => setRetryCount(c => c + 1)} 
             className="px-8 py-3 bg-indigo-600 text-white rounded-2xl font-black uppercase tracking-widest text-xs shadow-lg shadow-indigo-500/25 hover:scale-105 transition-all"
           >
             Retry

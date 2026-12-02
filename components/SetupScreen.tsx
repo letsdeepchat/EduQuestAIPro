@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { UserPreferences, ExamCategory } from '../types';
-import { Globe, BookOpen, Search, Sparkles, Zap, ArrowRight, Settings, Command } from 'lucide-react';
+import { Globe, BookOpen, Search, Sparkles, Zap, AlertTriangle, X, ArrowRight, Settings, Command } from 'lucide-react';
 
 interface SetupScreenProps {
   onComplete: (prefs: UserPreferences) => void;
   onChangeAI?: () => void;
+  /** Last research error, shown on the dashboard instead of leaving it. */
+  errorMessage?: string | null;
+  onDismissError?: () => void;
+  /** Previous choices, restored after a failed research run. */
+  initialValues?: UserPreferences;
 }
+
+const CUSTOM_EXAM_OPTION = 'Other / Custom Exam (Type Prompt Below)';
 
 const LANGUAGES = [
   "English", "Hindi", "Bengali", "Telugu", "Marathi", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia", "Punjabi", "Malayalam", 
@@ -94,16 +101,27 @@ const SUGGESTIONS = [
   { label: '🌍 IB chemistry HL', text: 'IB Diploma Chemistry Higher Level' }
 ];
 
-const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => {
-  const [prefs, setPrefs] = useState<UserPreferences>({
-    language: 'English',
-    className: 'Class 3',
-    examType: 'SOF IMO (Math)',
-    subject: undefined
+const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === name);
+
+const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, initialValues }) => {
+  const [prefs, setPrefs] = useState<UserPreferences>(() => {
+    const base: UserPreferences = { language: 'English', className: 'Class 3', examType: 'SOF IMO (Math)', subject: undefined };
+    if (!initialValues) return base;
+    const listed = isListedExam(initialValues.examType);
+    return {
+      language: initialValues.language || base.language,
+      className: initialValues.className || base.className,
+      examType: listed ? initialValues.examType : CUSTOM_EXAM_OPTION,
+      subject: listed ? initialValues.subject : undefined,
+      state: initialValues.state,
+    };
   });
 
-  const [customExam, setCustomExam] = useState<string>('');
-  const [customSubject, setCustomSubject] = useState<string>('');
+  const [customExam, setCustomExam] = useState<string>(() =>
+    initialValues && initialValues.examType && !isListedExam(initialValues.examType) && initialValues.examType !== 'Custom AI-Researched Examination'
+      ? initialValues.examType : '');
+  const [customSubject, setCustomSubject] = useState<string>(() =>
+    initialValues && !isListedExam(initialValues.examType) ? (initialValues.subject || '') : '');
 
   const getClassLevel = (className: string) => {
     if (className === "Graduation") return 13;
@@ -180,7 +198,7 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
 
         {/* Card header: concise subtitle + compact Live Core pill */}
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[9px] md:text-[10px] text-gray-400 font-black uppercase tracking-[0.15em] leading-snug min-w-0 truncate">
+          <p className="text-[10px] text-gray-400 font-black uppercase tracking-[0.12em] leading-normal min-w-0">
             <span className="sm:hidden">Live syllabus research</span>
             <span className="hidden sm:inline">Real-time search-grounded adaptive syllabus research engine</span>
           </p>
@@ -189,6 +207,39 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
             Live Core
           </span>
         </div>
+
+        {errorMessage && (
+          <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 text-red-700 break-words">
+                {(() => {
+                  const lines = errorMessage.split('\n').filter(Boolean);
+                  if (lines.length < 3) return <p className="text-[12px] leading-snug font-semibold whitespace-pre-line">{errorMessage}</p>;
+                  return (
+                    <>
+                      <p className="text-[12px] leading-snug font-black">{lines[0]}</p>
+                      <ul className="mt-1.5 space-y-0.5 text-[11px] leading-snug font-semibold">
+                        {lines.slice(1, -1).map(l => <li key={l} className="flex gap-1.5"><span aria-hidden>•</span><span>{l}</span></li>)}
+                      </ul>
+                      <p className="mt-1.5 text-[11px] leading-snug font-medium">{lines[lines.length - 1]}</p>
+                    </>
+                  );
+                })()}
+              </div>
+              {onDismissError && (
+                <button type="button" onClick={onDismissError} aria-label="Dismiss error" className="shrink-0 -mt-1 -mr-1 p-1 text-red-400 hover:text-red-600">
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            {onChangeAI && (
+              <button type="button" onClick={onChangeAI} className="ml-6 inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-700 hover:text-red-900">
+                <Settings className="w-3.5 h-3.5" /> Open AI Core settings
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Core Parameters Row (3 columns grid for dense single-page layout) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
@@ -330,8 +381,8 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
                   setPrefs(p => ({ ...p, examType: 'Other / Custom Exam (Type Prompt Below)' }));
                 }
               }}
-              placeholder="e.g. Cambridge IGCSE Biology Exam 2026, Tokyo Prep Chemistry, Australian NSW Higher School Certificate Math..."
-              className="w-full h-11 md:h-14 p-2 bg-slate-50 border border-gray-200 focus:bg-white focus:border-indigo-500 hover:border-indigo-300 rounded-xl md:rounded-2xl text-xs font-bold leading-relaxed outline-none resize-none transition-all placeholder:text-gray-400"
+              placeholder="e.g. Cambridge IGCSE Biology 2026, Tokyo Prep Chemistry, NSW HSC Maths"
+              className="w-full h-16 md:h-14 px-3 py-2 bg-slate-50 border border-gray-200 focus:bg-white focus:border-indigo-500 hover:border-indigo-300 rounded-xl md:rounded-2xl text-xs font-bold leading-relaxed outline-none resize-none transition-all placeholder:text-gray-400"
             />
           </div>
         </div>

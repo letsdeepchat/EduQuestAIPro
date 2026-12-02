@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from 'vitest';
-import { extractJSON, hasAnyUsableKey, resetKeyStates, withProviderFailover, getProviderChain, formatError } from './aiService';
+import { extractJSON, hasAnyUsableKey, hasAnyStoredKey, resetKeyStates, withProviderFailover, getProviderChain, formatError, quotaCooldown, AIFailoverError, NO_KEYS_MESSAGE } from './aiService';
 import type { UserPreferences, AIKeyEntry } from '../types';
 
 describe('aiService utilities', () => {
@@ -63,32 +63,106 @@ describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => 
     apiKeys: keys, ignoreSystemKeys: true,
   });
 
-  it('orders the primary first, then the others that have a key', () => {
+  const httpError = (status: number, message = `HTTP ${status}`) => Object.assign(new Error(message), { status });
+
+  it('orders the primary first, then free Gemini models, then paid backups that have a key', () => {
     resetKeyStates();
     const chain = getProviderChain(prefs([key('google', 'g'), key('openai', 'o'), key('anthropic', 'a')], 'openai'));
-    expect(chain.map(c => c.provider)).toEqual(['openai', 'google', 'anthropic']);
-    expect(chain[0].model).toBe('primary-model');
-    expect(chain[2].model).toBe('claude-opus-5-5');
+    expect(chain.map(c => `${c.provider}:${c.model}`)).toEqual([
+      'openai:primary-model',
+      'google:gemini-3-flash-preview',
+      'google:gemini-2.5-flash',
+      'google:gemini-3.1-flash-lite-preview',
+      'anthropic:claude-opus-5-5',
+    ]);
   });
 
-  it('switches to the next provider when the primary runs out of tokens', async () => {
+  it('works with only a Gemini key: empty backup slots are skipped', async () => {
+    resetKeyStates();
+    const chain = getProviderChain(prefs([key('google', 'g')]));
+    expect(new Set(chain.map(c => c.provider))).toEqual(new Set(['google']));
+    const result = await withProviderFailover(prefs([key('google', 'g')]), async (p) => `ok from ${p.aiConfig!.model}`);
+    expect(result).toBe('ok from primary-model');
+  });
+
+  it('uses every free Gemini model before touching a paid backup', async () => {
     resetKeyStates();
     const seen: string[] = [];
     const result = await withProviderFailover(prefs([key('google', 'g'), key('anthropic', 'a')]), async (p) => {
-      seen.push(p.aiConfig!.provider);
-      if (p.aiConfig!.provider === 'google') throw new Error('429 RESOURCE_EXHAUSTED: quota exceeded');
+      seen.push(`${p.aiConfig!.provider}:${p.aiConfig!.model}`);
+      if (p.aiConfig!.provider === 'google') throw httpError(429, 'RESOURCE_EXHAUSTED: quota exceeded');
       return `ok from ${p.aiConfig!.model}`;
     });
-    expect(seen).toEqual(['google', 'anthropic']);
+    expect(seen).toEqual([
+      'google:primary-model', 'google:gemini-3-flash-preview', 'google:gemini-2.5-flash',
+      'google:gemini-3.1-flash-lite-preview', 'anthropic:claude-opus-5-5',
+    ]);
     expect(result).toBe('ok from claude-opus-5-5');
   });
 
-  it('skips providers without a key and reports every failure', async () => {
+  it('skips a backup whose key is rejected or has no credit, and keeps going', async () => {
     resetKeyStates();
-    const err = await withProviderFailover(prefs([key('openai', 'o')]), async () => {
-      throw new Error('insufficient_quota');
+    const seen: string[] = [];
+    const result = await withProviderFailover(prefs([key('google', 'g'), key('anthropic', 'a'), key('openai', 'o')]), async (p) => {
+      const provider = p.aiConfig!.provider;
+      seen.push(provider);
+      if (provider === 'google') throw httpError(429);
+      if (provider === 'anthropic') throw httpError(401, 'invalid x-api-key');
+      return 'ok from openai';
+    });
+    expect(result).toBe('ok from openai');
+    expect(seen.filter(p => p === 'anthropic')).toHaveLength(1);
+  });
+
+  it('does not fail over on a content problem: the error is reported as is', async () => {
+    resetKeyStates();
+    const seen: string[] = [];
+    const err = await withProviderFailover(prefs([key('google', 'g'), key('anthropic', 'a')]), async (p) => {
+      seen.push(p.aiConfig!.provider);
+      throw httpError(400, 'Invalid value at contents[0]');
     }).catch(e => e);
-    expect(err.message).toMatch(/^All configured AI providers failed\. OpenAI: insufficient_quota/);
+    expect(seen).toEqual(['google']);
+    expect(err.message).toBe('Invalid value at contents[0]');
+  });
+
+  it('says the token limit was reached when every configured key is out of quota', async () => {
+    resetKeyStates();
+    const err = await withProviderFailover(prefs([key('google', 'g')]), async () => {
+      throw httpError(429, 'RESOURCE_EXHAUSTED');
+    }).catch(e => e);
+    expect(err).toBeInstanceOf(AIFailoverError);
+    expect(err.allQuota).toBe(true);
+    expect(err.message).toMatch(/^Token limit reached/);
+    expect(err.message).toMatch(/Google Gemini: free quota used up \(HTTP 429\)/);
+    expect(err.message).toMatch(/Anthropic Claude: no key added/);
+    expect(err.message).toMatch(/Add or top up a backup key/);
     expect(formatError(err)).toBe(err.message);
+  });
+
+  it('asks for a key only when none is stored', async () => {
+    resetKeyStates();
+    const err = await withProviderFailover(prefs([]), async () => 'never').catch(e => e);
+    expect(err.message).toBe(NO_KEYS_MESSAGE);
+    expect(hasAnyStoredKey([], true)).toBe(false);
+    expect(hasAnyStoredKey([key('google', 'g')], true)).toBe(true);
+  });
+});
+
+describe('quotaCooldown', () => {
+  it('benches a Gemini model with no free tier for the session, other models stay usable', () => {
+    const c = quotaCooldown('google', 'gemini-3.1-pro-preview', new Error('Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.1-pro'));
+    expect(c).toEqual({ scope: 'gemini-3.1-pro-preview', ms: Infinity });
+  });
+
+  it('uses the retry delay Gemini sends for per-minute limits', () => {
+    expect(quotaCooldown('google', 'gemini-3-flash-preview', new Error('Please retry in 41.2s.')).ms).toBe(41200);
+  });
+
+  it('defaults to a one-minute cool-down', () => {
+    expect(quotaCooldown('google', 'gemini-3-flash-preview', new Error('RESOURCE_EXHAUSTED')).ms).toBe(60000);
+  });
+
+  it('takes a paid key with no credit out of rotation for every model', () => {
+    expect(quotaCooldown('anthropic', 'claude-opus-5-5', new Error('Your credit balance is too low'))).toEqual({ scope: '*', ms: Infinity });
   });
 });
