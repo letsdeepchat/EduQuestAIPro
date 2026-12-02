@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
 import { resetKeyStates, validateKey } from '../services/aiService';
+import FreeKeyGuide from './FreeKeyGuide';
 import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Key, Eye, EyeOff, CheckCircle2, AlertCircle, Play, Activity } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -83,9 +84,9 @@ const PROVIDERS: {
     envVar: 'GROQ_API_KEY',
     baseURL: 'https://api.groq.com/openai/v1',
     models: [
-      { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', desc: 'Latest versatile model, extremely fast and smart.' },
-      { id: 'llama-3.1-70b-versatile', name: 'Llama 3.1 70B', desc: 'Highly capable for most reasoning tasks.' },
-      { id: 'llama3-70b-8192', name: 'Llama 3 70B', desc: 'Proven performance for complex generation.' }
+      { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', desc: 'Versatile model, extremely fast and smart.' },
+      { id: 'openai/gpt-oss-120b', name: 'GPT-OSS 120B', desc: 'Open-weight reasoning model served by Groq.' },
+      { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant', desc: 'Smallest and fastest, highest free daily limits.' }
     ]
   },
   {
@@ -285,6 +286,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               Maximize your free daily tokens by providing multiple API keys. We'll automatically switch when limits are reached.
             </p>
           </div>
+
+          <FreeKeyGuide />
 
           <div className="bg-white/5 border border-white/10 rounded-[2rem] p-8 space-y-6 backdrop-blur-xl">
             <div className="space-y-4">

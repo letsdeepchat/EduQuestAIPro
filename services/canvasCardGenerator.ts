@@ -1,3 +1,4 @@
+import { getShareUrl, isNativeApp, saveImageDataUrl } from '../lib/native';
 export interface SocialCardData {
   score: number;
   total: number;
@@ -305,6 +306,9 @@ export function generateSocialCardBlob(data: SocialCardData): Promise<Blob | nul
 export async function downloadSocialCard(data: SocialCardData, filename?: string): Promise<void> {
   const dataUrl = generateSocialCardDataUrl(data);
   const safeName = filename || `EduQuestAI_${(data.topicName || 'ScoreCard').replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}.png`;
+
+  // Android app: <a download> is ignored by the WebView, so save + open the share sheet.
+  if (await saveImageDataUrl(dataUrl, safeName)) return;
   
   const link = document.createElement('a');
   link.href = dataUrl;
@@ -318,12 +322,21 @@ export async function downloadSocialCard(data: SocialCardData, filename?: string
  * Attempts native Web Share API with image file attachment
  */
 export async function shareSocialCardNative(data: SocialCardData): Promise<boolean> {
+  if (isNativeApp()) {
+    const text = `🎯 Just scored ${Math.round(data.percentage)}% (${data.score}/${data.total}) on "${data.topicName || data.examType || 'Assessment'}" with @EduQuestAI! ${getShareUrl()}`;
+    try {
+      return await saveImageDataUrl(generateSocialCardDataUrl(data), 'EduQuestAI_ScoreCard.png', text);
+    } catch (err) {
+      console.warn('[CanvasCard] native share failed:', err);
+      return false;
+    }
+  }
   if (typeof navigator === 'undefined' || !navigator.share) {
     return false;
   }
 
   const shareText = `🎯 Just scored ${Math.round(data.percentage)}% (${data.score}/${data.total}) on "${data.topicName || data.examType || 'Assessment'}" with @EduQuestAI! Preparing with AI-powered mock tests & adaptive practice.`;
-  const shareUrl = window.location.href;
+  const shareUrl = getShareUrl();
 
   try {
     const blob = await generateSocialCardBlob(data);

@@ -173,6 +173,17 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences): string
 };
 
 /**
+ * True when at least one provider has a usable key (user-supplied, or a
+ * build-time env key unless the user opted out). The Android build ships with
+ * no env keys, so this is false on first launch.
+ */
+export const hasAnyUsableKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = false): boolean => {
+  const providers: AIProvider[] = ['google', 'openai', 'anthropic', 'meta', 'mistral', 'deepseek'];
+  const prefs = { apiKeys, ignoreSystemKeys } as UserPreferences;
+  return providers.some(p => !!getBestKey(p, prefs));
+};
+
+/**
  * Wrapper for AI calls that handles key rotation on quota/auth errors.
  */
 async function callAI<T>(
@@ -753,9 +764,16 @@ export async function generateQuestions(
   return questionsWithImages;
 }
 
+let imageGenUnavailable = false;
+
 async function generateImageForQuestion(text: string, prefs: UserPreferences): Promise<string | undefined> {
+  // Image generation is optional garnish and is usually NOT included in free
+  // tiers. Call it directly instead of via callAI(): a 429 here must not mark
+  // the student's (often only) Gemini key as exhausted for text generation.
+  const apiKey = getBestKey('google', prefs);
+  if (!apiKey || imageGenUnavailable) return undefined;
   try {
-    return await callAI('google', prefs, async (apiKey) => {
+    return await (async () => {
       const ai = new GoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash-image',
@@ -783,9 +801,14 @@ async function generateImageForQuestion(text: string, prefs: UserPreferences): P
         }
       }
       return undefined;
-    });
-  } catch (error) {
-    console.error("Image generation failed:", error);
+    })();
+  } catch (error: any) {
+    const msg = String(error?.message || error).toLowerCase();
+    if (msg.includes('429') || msg.includes('quota') || msg.includes('403') || msg.includes('permission')) {
+      // Don't retry (and burn latency) for every remaining question this session.
+      imageGenUnavailable = true;
+    }
+    console.warn("Image generation skipped:", error);
     return undefined;
   }
 }

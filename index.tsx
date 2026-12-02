@@ -2,6 +2,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { installNativeBridge, isNativeApp } from './lib/native';
+
+// Android (Capacitor): polyfill browser APIs the System WebView lacks.
+installNativeBridge();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -16,7 +20,7 @@ root.render(
 );
 
 // Unregister Service Workers to bypass stale local cache and guarantee live updates
-if ('serviceWorker' in navigator) {
+if (!isNativeApp() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((registrations) => {
     for (const registration of registrations) {
       registration.unregister().then(() => {

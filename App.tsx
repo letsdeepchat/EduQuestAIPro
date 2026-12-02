@@ -31,6 +31,8 @@ import {
   StoredExamPaper 
 } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
+import { isNativeApp, setBackButtonHandler } from './lib/native';
+import { hasAnyUsableKey } from './services/aiService';
 
 enum View {
   MODEL_SELECT,
@@ -86,13 +88,10 @@ const App: React.FC = () => {
           const profile = await syncUserProfile(user);
           setCurrentUser(profile);
           
-          // Inject auto-assigned API key into key rotation entries
-          if (profile.apiKey) {
-            setApiKeys(prev => {
-              const filtered = prev.filter(k => k.provider !== 'google');
-              return [...filtered, { provider: 'google', key: profile.apiKey, isValid: true }];
-            });
-          }
+          // NOTE: profile.apiKey is an internal EduQuest identifier (EQ-AI-...),
+          // not a Gemini key. It used to be injected into the Google key pool,
+          // which replaced the student's real Gemini key and broke every AI call
+          // after sign-in. It is intentionally NOT added to the AI key pool.
 
           // Fetch user's attempted exam papers from Firestore
           loadExamHistory(user.uid);
@@ -121,16 +120,16 @@ const App: React.FC = () => {
   };
 
   const handleGoogleSignIn = async () => {
+    if (isNativeApp()) {
+      // Firebase popup sign-in is blocked inside the Android WebView. Progress,
+      // attempt history and analytics are stored on-device, so the app is fully
+      // usable without an account.
+      throw new Error('Cloud sign-in is only available on the web version for now. Your progress is saved on this device.');
+    }
     try {
       const profile = await signInWithGoogle();
       if (profile) {
         setCurrentUser(profile);
-        if (profile.apiKey) {
-          setApiKeys(prev => {
-            const filtered = prev.filter(k => k.provider !== 'google');
-            return [...filtered, { provider: 'google', key: profile.apiKey, isValid: true }];
-          });
-        }
         await loadExamHistory(profile.uid);
       }
     } catch (err: any) {
@@ -250,6 +249,19 @@ const App: React.FC = () => {
       const savedConfig = safeGetItem('edu_quest_ai_config');
       const savedKeys = safeGetItem('edu_quest_all_keys');
 
+      // First launch (e.g. fresh Android install, which ships with no keys):
+      // send the student to the AI Core screen with the free-key guide instead
+      // of letting the first syllabus request fail with an auth error.
+      let savedKeyEntries: AIKeyEntry[] = [];
+      try {
+        savedKeyEntries = Object.entries(JSON.parse(savedKeys || '{}'))
+          .filter(([, key]) => typeof key === 'string' && key)
+          .map(([provider, key]) => ({ provider: provider as any, key: key as string, status: 'active' as const, usageCount: 0 }));
+      } catch { /* ignore malformed storage */ }
+      if (!hasAnyUsableKey(savedKeyEntries, savedIgnore === 'true')) {
+        setCurrentView(View.MODEL_SELECT);
+      }
+
       if (savedConfig) {
         try {
           const config: AIConfig = JSON.parse(savedConfig);
@@ -261,14 +273,8 @@ const App: React.FC = () => {
           
           setAiConfig(config);
           
-          if (savedKeys) {
-            const keysObj = JSON.parse(savedKeys);
-            const entries: AIKeyEntry[] = Object.entries(keysObj).map(([provider, key]) => ({
-              provider: provider as any,
-              key: key as string,
-              isValid: true
-            }));
-            setApiKeys(entries);
+          if (savedKeyEntries.length > 0) {
+            setApiKeys(savedKeyEntries);
           }
         } catch (e) {
           console.error("Failed to parse saved AI config", e);
@@ -362,6 +368,36 @@ const App: React.FC = () => {
     setSelectedTopic(undefined);
     setIsMockTest(false);
   };
+
+  // Android hardware back button: step back through the main views instead of
+  // closing the app mid-quiz. Returning false lets the bridge minimise the app.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    setBackButtonHandler(() => {
+      switch (currentView) {
+        case View.QUIZ:
+          return window.confirm('Leave this test? Your answers will be lost.') ? (handleGoHome(), true) : true;
+        case View.RESULT:
+        case View.REVIEW:
+        case View.INTERVIEW:
+        case View.HISTORY:
+          handleGoHome();
+          return true;
+        case View.DASHBOARD:
+          setCurrentView(View.SETUP);
+          return true;
+        case View.MODEL_SELECT:
+          if (hasAnyUsableKey(apiKeys, ignoreSystemKeys)) {
+            setCurrentView(syllabus ? View.DASHBOARD : View.SETUP);
+            return true;
+          }
+          return false;
+        default:
+          return false;
+      }
+    });
+    return () => setBackButtonHandler(null);
+  }, [currentView, syllabus, apiKeys, ignoreSystemKeys]);
 
   const handleReviewStoredExam = (paper: StoredExamPaper) => {
     setReviewData({

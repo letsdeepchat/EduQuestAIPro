@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserProfile } from '../firebase';
 import { AuthProfileModal } from './AuthProfileModal';
+import { isNativeApp } from '../lib/native';
 import { Key, User, LogIn, History } from 'lucide-react';
 
 interface LayoutProps {
@@ -106,7 +107,7 @@ const Layout: React.FC<LayoutProps> = ({
                     </span>
                   </button>
                 </div>
-              ) : (
+              ) : isNativeApp() ? null : (
                 <button
                   onClick={() => setIsAuthModalOpen(true)}
                   className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md shadow-indigo-500/20 active:scale-95"

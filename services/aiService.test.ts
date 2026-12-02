@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from 'vitest';
-import { extractJSON } from './aiService';
+import { extractJSON, hasAnyUsableKey, resetKeyStates } from './aiService';
 
 describe('aiService utilities', () => {
   describe('extractJSON', () => {
@@ -39,5 +39,17 @@ describe('aiService utilities', () => {
       const result = extractJSON(input);
       expect(result).toEqual([1, 2, 3]);
     });
+  });
+});
+
+describe('hasAnyUsableKey (first-launch key gate)', () => {
+  it('is false with no user keys when system keys are ignored', () => {
+    resetKeyStates();
+    expect(hasAnyUsableKey([], true)).toBe(false);
+  });
+
+  it('is true once a student adds a free key', () => {
+    resetKeyStates();
+    expect(hasAnyUsableKey([{ provider: 'meta', key: 'gsk_test', status: 'active', usageCount: 0 }], true)).toBe(true);
   });
 });

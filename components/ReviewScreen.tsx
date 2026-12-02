@@ -1,4 +1,5 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
+import { savePdf } from '../lib/native';
 import { Question, AttemptRecord } from '../types';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -235,7 +236,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
     : null;
 
   // Fallback high-reliability text-based PDF generator
-  const generateTextFallbackPDF = () => {
+  const generateTextFallbackPDF = async () => {
     try {
       const pdf = new jsPDF({
         orientation: 'p',
@@ -313,7 +314,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
         y += 4; // spacing between questions
       });
       
-      pdf.save(`EduQuestAI_Solutions_Report_${Date.now()}.pdf`);
+      await savePdf(pdf, `EduQuestAI_Solutions_Report_${Date.now()}.pdf`);
     } catch (fallbackError) {
       console.error('Text fallback PDF generation failed:', fallbackError);
       alert('Failed to generate PDF. Please use browser print (Ctrl+P / Cmd+P).');
@@ -322,7 +323,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
 
   const handleDownloadPDF = async () => {
     if (!printRef.current) {
-      generateTextFallbackPDF();
+      await generateTextFallbackPDF();
       return;
     }
     setIsGenerating(true);
@@ -371,10 +372,10 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
         heightLeft -= pageHeight;
       }
 
-      pdf.save(`EduQuestAI_Solutions_${Date.now()}.pdf`);
+      await savePdf(pdf, `EduQuestAI_Solutions_${Date.now()}.pdf`);
     } catch (error) {
       console.warn('Screenshot-based PDF failed, falling back to text PDF generator:', error);
-      generateTextFallbackPDF();
+      await generateTextFallbackPDF();
     } finally {
       setIsGenerating(false);
     }

@@ -13,6 +13,9 @@ EduQuestAI Prep is a comprehensive, AI-powered examination preparation platform 
 - **AI Interview Sessions:** Conducts personality tests and mock interviews with real-time feedback, accuracy scoring, and "Mentor Mode" for guidance.
 - **Multi-Key API Management:** Intelligently manages multiple API keys per provider to maximize free usage and ensure resilience.
 
+## Android App
+A free Android app (Capacitor) is built from the same code. No API keys ship in the APK; students add their own free Gemini or Groq key using the in-app guide. Download the APK from the latest GitHub Release or the "Android APK" workflow run. See [docs/ANDROID.md](./docs/ANDROID.md).
+
 ## Getting Started
 To get started with development, please refer to the [Development Documentation](./docs/DEVELOPMENT.md).
 

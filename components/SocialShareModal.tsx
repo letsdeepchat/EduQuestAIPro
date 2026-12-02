@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getShareUrl, isNativeApp } from '../lib/native';
 import { 
   SocialCardData, 
   generateSocialCardDataUrl, 
@@ -39,14 +40,14 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     if (isOpen) {
       const url = generateSocialCardDataUrl(data);
       setPreviewUrl(url);
-      setHasNativeShare(typeof navigator !== 'undefined' && !!navigator.share);
+      setHasNativeShare(isNativeApp() || (typeof navigator !== 'undefined' && !!navigator.share));
     }
   }, [isOpen, data]);
 
   if (!isOpen) return null;
 
   const shareText = `🎯 Scored ${Math.round(data.percentage)}% (${data.score}/${data.total}) on "${data.topicName || data.examType || 'Assessment'}" on EduQuestAI! #EduQuestAI #ExamPrep #StudyGoals`;
-  const shareUrl = typeof window !== 'undefined' ? window.location.href : 'https://ai.studio/build';
+  const shareUrl = getShareUrl();
 
   const handleDownload = async () => {
     setIsDownloading(true);
