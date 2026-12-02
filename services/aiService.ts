@@ -93,7 +93,15 @@ export const validateKey = async (provider: AIProvider, key: string, model: stri
       return { valid: true };
     }
     
-    if (provider === 'openai' || provider === 'deepseek' || provider === 'meta') {
+    if (provider === 'openai') {
+      // Retrieving the model authenticates the key without spending credits
+      // (and avoids max_tokens, which newer OpenAI models reject).
+      const client = new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });
+      await client.models.retrieve(model);
+      return { valid: true };
+    }
+
+    if (provider === 'deepseek' || provider === 'meta') {
       const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 
                       provider === 'meta' ? 'https://api.groq.com/openai/v1' : undefined;
       const client = new OpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
@@ -106,12 +114,9 @@ export const validateKey = async (provider: AIProvider, key: string, model: stri
     }
 
     if (provider === 'anthropic') {
+      // Listing models authenticates the key without spending tokens/credits.
       const anthropic = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
-      await anthropic.messages.create({
-        model,
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'hi' }]
-      });
+      await anthropic.models.retrieve(model);
       return { valid: true };
     }
 
@@ -218,7 +223,8 @@ async function callAI<T>(
       const errorMsg = err.message?.toLowerCase() || "";
       
       // Check for quota/exhaustion
-      if (errorMsg.includes("quota") || errorMsg.includes("429") || errorMsg.includes("limit exceeded")) {
+      if (errorMsg.includes("quota") || errorMsg.includes("429") || errorMsg.includes("limit exceeded") ||
+          errorMsg.includes("credit balance") || errorMsg.includes("insufficient") || errorMsg.includes("billing")) {
         markKeyExhausted(apiKey);
         continue; // Try next key
       }
@@ -238,6 +244,173 @@ async function callAI<T>(
 }
 
 // --- End API Key Management Logic ---
+
+// --- Cross-provider failover ---------------------------------------------
+//
+// Students can add keys for Google Gemini, Anthropic Claude and OpenAI.
+// Within a provider, callAI() rotates through that provider's keys. When the
+// whole provider fails (every key out of quota/credits, invalid, refused, or
+// any other error), the request is retried on the next provider that has a
+// key, using that provider's default model. Order: the student's primary
+// provider first, then FAILOVER_ORDER.
+
+export const FAILOVER_ORDER: AIProvider[] = ['google', 'anthropic', 'openai'];
+
+export const PROVIDER_LABELS: Record<AIProvider, string> = {
+  google: 'Google Gemini',
+  anthropic: 'Anthropic Claude',
+  openai: 'OpenAI',
+  meta: 'Meta Llama (Groq)',
+  mistral: 'Mistral',
+  deepseek: 'DeepSeek',
+};
+
+export const DEFAULT_MODELS: Record<AIProvider, string> = {
+  google: 'gemini-3-flash-preview',
+  anthropic: 'claude-opus-5-5',
+  openai: 'gpt-5-mini',
+  meta: 'llama-3.3-70b-versatile',
+  mistral: 'mistral-small-latest',
+  deepseek: 'deepseek-chat',
+};
+
+const ALL_PROVIDERS_FAILED = 'All configured AI providers failed.';
+
+export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
+  const primary = prefs.aiConfig;
+  const chain: AIConfig[] = primary ? [primary] : [];
+  for (const provider of FAILOVER_ORDER) {
+    if (chain.some(c => c.provider === provider)) continue;
+    chain.push({ provider, model: DEFAULT_MODELS[provider] });
+  }
+  return chain.filter(c => !!getBestKey(c.provider, prefs));
+};
+
+export async function withProviderFailover<T>(
+  prefs: UserPreferences,
+  operation: (providerPrefs: UserPreferences) => Promise<T>
+): Promise<T> {
+  const chain = getProviderChain(prefs);
+  if (chain.length === 0) {
+    throw new Error('No AI key found. Add a Google Gemini, Claude or OpenAI key in AI Core settings.');
+  }
+  const failures: string[] = [];
+  for (const config of chain) {
+    try {
+      return await operation({ ...prefs, aiConfig: config });
+    } catch (err: any) {
+      const label = PROVIDER_LABELS[config.provider];
+      console.warn(`[AI failover] ${label} failed, trying next provider:`, err);
+      failures.push(`${label}: ${String(err?.message || err).slice(0, 160)}`);
+    }
+  }
+  throw new Error(`${ALL_PROVIDERS_FAILED} ${failures.join(' | ')}`);
+}
+
+// --- Claude (Anthropic) -------------------------------------------------------
+
+// Server-side refusal fallback is available on these models; Haiku has none.
+const CLAUDE_SERVER_FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
+
+type ClaudeMessage = { role: 'user' | 'assistant'; content: string };
+
+/**
+ * One Claude request, returning the concatenated text blocks. Current Claude
+ * models always think, so content[0] can be a thinking block: never read
+ * content[0].text directly. A refusal is thrown so failover moves on.
+ */
+async function claudeText(
+  apiKey: string,
+  model: string,
+  messages: ClaudeMessage[],
+  options: { system?: string; effort?: 'low' | 'medium' | 'high' } = {}
+): Promise<string> {
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  const params: any = {
+    model,
+    max_tokens: 16000,
+    messages,
+    output_config: { effort: options.effort || 'medium' },
+  };
+  if (options.system) params.system = options.system;
+
+  const response: any = CLAUDE_SERVER_FALLBACK_MODELS.has(model)
+    ? await client.beta.messages.create({
+        ...params,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+      })
+    : await client.messages.create(params);
+
+  if (response.stop_reason === 'refusal') {
+    throw new Error(`Claude declined this request (${response.stop_details?.category || 'policy'})`);
+  }
+  return (response.content || [])
+    .filter((b: any) => b.type === 'text')
+    .map((b: any) => b.text)
+    .join('');
+}
+
+// --- Multi-turn chat (AI interview) ---------------------------------------------
+
+export interface ChatTurn { role: 'user' | 'model'; text: string }
+
+/**
+ * Stateless chat completion used by the interview screen. The full history is
+ * sent each turn, which is what makes switching provider mid-interview work.
+ */
+export async function chatComplete(prefs: UserPreferences, system: string, history: ChatTurn[]): Promise<string> {
+  return withProviderFailover(prefs, (p) => {
+    const config = p.aiConfig!;
+    return callAI(config.provider, p, async (apiKey) => {
+      if (config.provider === 'google') {
+        const ai = new GoogleGenAI({ apiKey });
+        const response = await ai.models.generateContent({
+          model: config.model,
+          contents: history.map(t => ({ role: t.role, parts: [{ text: t.text }] })),
+          config: { systemInstruction: system },
+        });
+        if (!response.text) throw new Error('Gemini returned an empty reply');
+        return response.text;
+      }
+      if (config.provider === 'anthropic') {
+        const text = await claudeText(
+          apiKey,
+          config.model,
+          history.map(t => ({ role: t.role === 'model' ? 'assistant' : 'user', content: t.text })),
+          { system, effort: 'low' }
+        );
+        if (!text) throw new Error('Claude returned an empty reply');
+        return text;
+      }
+      const baseURL = config.baseURL || (
+        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
+        config.provider === 'deepseek' ? 'https://api.deepseek.com' : undefined
+      );
+      if (config.provider === 'mistral') {
+        const mistral = new Mistral({ apiKey });
+        const response = await mistral.chat.complete({
+          model: config.model,
+          messages: [{ role: 'system', content: system }, ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text }))],
+        });
+        return (response.choices?.[0]?.message?.content as string) || '';
+      }
+      const client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
+      const response = await client.chat.completions.create({
+        model: config.model,
+        messages: [
+          { role: 'system', content: system },
+          ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
+        ],
+      });
+      const text = response.choices[0]?.message?.content;
+      if (!text) throw new Error('OpenAI returned an empty reply');
+      return text;
+    });
+  });
+}
+
+
 
 export const extractJSON = (text: string, defaultValue?: any): any => {
   if (!text && defaultValue !== undefined) return defaultValue;
@@ -295,6 +468,7 @@ export const formatError = (error: any): string => {
   if (!error) return "An unknown error occurred.";
   
   let errorMsg = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
+  if (typeof errorMsg === 'string' && errorMsg.startsWith(ALL_PROVIDERS_FAILED)) return errorMsg;
   
   // Try to parse if it's a JSON string
   try {
@@ -344,7 +518,7 @@ export const formatError = (error: any): string => {
   return errorMsg;
 };
 
-export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<SyllabusData> {
+async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<SyllabusData> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
 
@@ -553,22 +727,11 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
       if (config.provider === 'openai') {
         client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'anthropic') {
-        const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-        const response = await anthropic.messages.create({
-          model: config.model,
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: finalPrompt }]
-        });
-        const text = (response.content[0] as any).text;
+        const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }]);
         const data = extractJSON(text || '{}');
         
         if (!data.sections || data.sections.length === 0) {
-          const fallbackResponse = await anthropic.messages.create({
-            model: config.model,
-            max_tokens: 4096,
-            messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }]
-          });
-          const fallbackText = (fallbackResponse.content[0] as any).text;
+          const fallbackText = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }]);
           return { ...extractJSON(fallbackText || '{}'), sources: [] };
         }
         return { ...data, sources: [] };
@@ -619,13 +782,38 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   }
 }
 
+export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<SyllabusData> {
+  return withProviderFailover(prefs, fetchDynamicSyllabusOnce);
+}
+
 export async function generateQuestions(
-  topic: Topic, 
-  prefs: UserPreferences, 
+  topic: Topic,
+  prefs: UserPreferences,
   count: number = 5,
   syllabus?: SyllabusData | null,
   sectionName?: string
 ): Promise<Question[]> {
+  const questions = await withProviderFailover(prefs, (p) =>
+    generateQuestionsOnce(topic, p, count, syllabus, sectionName)
+  );
+
+  // Generate images for questions that need them (best-effort, Gemini only)
+  return Promise.all(questions.map(async (q) => {
+    if (q.needsImage) {
+      const imageUrl = await generateImageForQuestion(q.text, prefs);
+      return { ...q, imageUrl };
+    }
+    return q;
+  }));
+}
+
+async function generateQuestionsOnce(
+  topic: Topic, 
+  prefs: UserPreferences, 
+  count: number,
+  syllabus?: SyllabusData | null,
+  sectionName?: string
+): Promise<(Question & { needsImage: boolean })[]> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
 
@@ -715,13 +903,7 @@ export async function generateQuestions(
       if (config.provider === 'openai') {
         client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       } else if (config.provider === 'anthropic') {
-        const anthropic = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-        const response = await anthropic.messages.create({
-          model: config.model,
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]
-        });
-        const text = (response.content[0] as any).text;
+        const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]);
         const result = extractJSON(text || '{}');
         return Array.isArray(result) ? result : (result.questions || []);
       } else if (config.provider === 'deepseek') {
@@ -752,16 +934,10 @@ export async function generateQuestions(
     });
   }
 
-  // Generate images for questions that need them
-  const questionsWithImages = await Promise.all(questions.map(async (q) => {
-    if (q.needsImage) {
-      const imageUrl = await generateImageForQuestion(q.text, prefs);
-      return { ...q, imageUrl };
-    }
-    return q;
-  }));
-
-  return questionsWithImages;
+  if (!Array.isArray(questions) || questions.length === 0) {
+    throw new Error(`${PROVIDER_LABELS[config.provider]} returned no questions`);
+  }
+  return questions;
 }
 
 let imageGenUnavailable = false;

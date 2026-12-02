@@ -3,32 +3,48 @@ import { Gift, ChevronDown, ExternalLink } from 'lucide-react';
 import { openExternal } from '../lib/native';
 
 /**
- * Explains how a student can get a free AI key in about a minute.
- * EduQuestAI never ships with a shared key: each student uses their own
- * free-tier quota, so the app stays free without a paid backend.
+ * Explains how a student gets AI keys. Gemini has a genuinely free tier and is
+ * the recommended primary. Claude and OpenAI keys are optional backups that
+ * need prepaid API credit; when one provider runs out of tokens/credits the
+ * app fails over to the next (see withProviderFailover in aiService).
+ * No key ever ships inside the app.
  */
-const FREE_PROVIDERS = [
+const KEY_PROVIDERS = [
   {
     name: 'Google Gemini',
-    badge: 'Recommended',
+    badge: 'Free',
+    free: true,
     url: 'https://aistudio.google.com/app/apikey',
     steps: [
       'Open Google AI Studio and sign in with any Google account.',
       'Tap "Create API key" and copy it.',
       'Paste it into the Google Gemini row below.',
     ],
-    note: 'Free tier, no card needed. Unlocks web-researched syllabi from official sources.',
+    note: 'Free tier, no card needed. Recommended as your primary: web-researched syllabi from official sources.',
   },
   {
-    name: 'Groq (Llama)',
-    badge: 'Fast backup',
-    url: 'https://console.groq.com/keys',
+    name: 'Anthropic Claude',
+    badge: 'Backup · paid credit',
+    free: false,
+    url: 'https://console.anthropic.com/settings/keys',
     steps: [
-      'Sign up at the Groq console (Google or email login).',
+      'Sign in to the Claude Console and add API credit under Billing.',
       'Create an API key and copy it.',
-      'Paste it into the Meta Llama (Groq) row below.',
+      'Paste it into the Anthropic Claude row below.',
     ],
-    note: 'Free tier, no card needed. Very fast; no web search or images.',
+    note: 'Pay-as-you-go. Haiku 5.5 is the cheapest Claude model for practice.',
+  },
+  {
+    name: 'OpenAI',
+    badge: 'Backup · paid credit',
+    free: false,
+    url: 'https://platform.openai.com/api-keys',
+    steps: [
+      'Sign in to the OpenAI Platform and add credit under Billing.',
+      'Create a secret key and copy it.',
+      'Paste it into the OpenAI GPT row below.',
+    ],
+    note: 'Pay-as-you-go. GPT-5 mini keeps the cost per test low.',
   },
 ];
 
@@ -48,8 +64,8 @@ const FreeKeyGuide: React.FC = () => {
             <Gift className="w-4 h-4 text-emerald-400" />
           </span>
           <span>
-            <span className="block text-sm font-black uppercase tracking-tight text-white">100% free: get your key in 1 minute</span>
-            <span className="block text-[11px] text-emerald-200/80 font-medium">No payment, no subscription. Your key stays on this device.</span>
+            <span className="block text-sm font-black uppercase tracking-tight text-white">Add up to 3 AI keys: Gemini, Claude, OpenAI</span>
+            <span className="block text-[11px] text-emerald-200/80 font-medium">Start free with Gemini. Keys stay on this device.</span>
           </span>
         </span>
         <ChevronDown className={`w-4 h-4 text-emerald-300 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -57,19 +73,19 @@ const FreeKeyGuide: React.FC = () => {
 
       {open && (
         <div className="space-y-3">
-          {FREE_PROVIDERS.map(p => (
+          {KEY_PROVIDERS.map(p => (
             <div key={p.name} className="bg-black/30 border border-white/10 rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-black uppercase tracking-tight text-white">
                   {p.name}
-                  <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[9px] tracking-widest">{p.badge}</span>
+                  <span className={`ml-2 px-2 py-0.5 rounded-full text-[9px] tracking-widest ${p.free ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>{p.badge}</span>
                 </p>
                 <button
                   type="button"
                   onClick={() => openExternal(p.url)}
                   className="flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white"
                 >
-                  Get free key <ExternalLink className="w-3 h-3" />
+                  Get key <ExternalLink className="w-3 h-3" />
                 </button>
               </div>
               <ol className="list-decimal list-inside text-[11px] text-gray-300 space-y-0.5">
@@ -79,8 +95,9 @@ const FreeKeyGuide: React.FC = () => {
             </div>
           ))}
           <p className="text-[10px] text-gray-400 leading-relaxed">
-            Tip: add keys for both, and pick Gemini as the primary provider. If one hits its daily free limit,
-            the app switches to the next key automatically.
+            Auto-switch: the provider you pick as primary is used first. When it runs out of tokens or credit
+            (or a key stops working), the app retries the same request on the next provider you added, in the
+            order Gemini, Claude, OpenAI.
           </p>
         </div>
       )}

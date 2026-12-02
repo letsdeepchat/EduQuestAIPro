@@ -39,18 +39,6 @@ const PROVIDERS: {
     ]
   },
   {
-    id: 'openai',
-    name: 'OpenAI GPT',
-    icon: Zap,
-    color: 'text-emerald-400',
-    keyUrl: 'https://platform.openai.com/api-keys',
-    envVar: 'OPENAI_API_KEY',
-    models: [
-      { id: 'gpt-4o', name: 'GPT-4o', desc: 'Flagship multimodal model, balanced and smart.' },
-      { id: 'gpt-4o-mini', name: 'GPT-4o Mini', desc: 'Efficient and affordable for simple tasks.' }
-    ]
-  },
-  {
     id: 'anthropic',
     name: 'Anthropic Claude',
     icon: Cpu,
@@ -58,47 +46,22 @@ const PROVIDERS: {
     keyUrl: 'https://console.anthropic.com/settings/keys',
     envVar: 'ANTHROPIC_API_KEY',
     models: [
-      { id: 'claude-3-5-sonnet-latest', name: 'Claude 3.5 Sonnet', desc: 'Industry-leading intelligence and speed.' },
-      { id: 'claude-3-5-haiku-latest', name: 'Claude 3.5 Haiku', desc: 'Ultra-fast, highly capable small model.' }
+      { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', desc: 'Most capable Claude for deep reasoning and tough exam questions.' },
+      { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', desc: 'Fast and highly capable, lower cost per question.' },
+      { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', desc: 'Fastest and cheapest Claude, great for quick practice.' }
     ]
   },
   {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    icon: Cpu,
-    color: 'text-cyan-400',
-    keyUrl: 'https://platform.deepseek.com/api_keys',
-    envVar: 'DEEPSEEK_API_KEY',
-    baseURL: 'https://api.deepseek.com',
-    models: [
-      { id: 'deepseek-v3', name: 'DeepSeek V3', desc: 'State-of-the-art MoE model for general tasks.' },
-      { id: 'deepseek-r1', name: 'DeepSeek R1', desc: 'Specialized in reasoning and complex logic.' }
-    ]
-  },
-  {
-    id: 'meta',
-    name: 'Meta Llama (Groq)',
-    icon: Globe,
-    color: 'text-blue-600',
-    keyUrl: 'https://console.groq.com/keys',
-    envVar: 'GROQ_API_KEY',
-    baseURL: 'https://api.groq.com/openai/v1',
-    models: [
-      { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', desc: 'Versatile model, extremely fast and smart.' },
-      { id: 'openai/gpt-oss-120b', name: 'GPT-OSS 120B', desc: 'Open-weight reasoning model served by Groq.' },
-      { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant', desc: 'Smallest and fastest, highest free daily limits.' }
-    ]
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral AI',
+    id: 'openai',
+    name: 'OpenAI GPT',
     icon: Zap,
-    color: 'text-yellow-500',
-    keyUrl: 'https://console.mistral.ai/api-keys/',
-    envVar: 'MISTRAL_API_KEY',
+    color: 'text-emerald-400',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    envVar: 'OPENAI_API_KEY',
     models: [
-      { id: 'mistral-large-latest', name: 'Mistral Large', desc: 'Top-tier reasoning and multilingual support.' },
-      { id: 'mistral-small-latest', name: 'Mistral Small', desc: 'Optimized for low latency and efficiency.' }
+      { id: 'gpt-5-mini', name: 'GPT-5 mini', desc: 'Fast and affordable, good default for practice tests.' },
+      { id: 'gpt-5', name: 'GPT-5', desc: 'Flagship reasoning model.' },
+      { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', desc: 'Low-latency, no reasoning overhead.' }
     ]
   }
 ];
@@ -189,9 +152,12 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     if (savedConfig) {
       try {
         const config: AIConfig = JSON.parse(savedConfig);
-        setSelectedProvider(config.provider);
-        setSelectedModelId(config.model);
-        setHasSavedConfig(true);
+        const provider = PROVIDERS.find(p => p.id === config.provider);
+        if (provider) {
+          setSelectedProvider(provider.id);
+          setSelectedModelId(provider.models.some(m => m.id === config.model) ? config.model : provider.models[0].id);
+          setHasSavedConfig(true);
+        }
       } catch (e) {
         console.error("Failed to parse saved AI config", e);
       }
@@ -283,7 +249,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               Configure <span className="text-indigo-500">AI Core</span>
             </h1>
             <p className="text-gray-400 text-lg font-medium leading-relaxed">
-              Maximize your free daily tokens by providing multiple API keys. We'll automatically switch when limits are reached.
+              Add keys for Gemini, Claude and OpenAI. When one runs out of tokens or credits, the app automatically switches to the next one.
             </p>
           </div>
 

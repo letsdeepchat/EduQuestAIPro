@@ -26,8 +26,8 @@ describe('ModelSelector', () => {
     
     // Enter API Key in the OpenAI input
     const keyInputs = screen.getAllByPlaceholderText(/Secret value/i);
-    // OpenAI is the second provider in the list (index 1)
-    fireEvent.change(keyInputs[1], { target: { value: 'sk-test-key' } });
+    // Providers are listed Gemini, Claude, OpenAI: OpenAI is index 2
+    fireEvent.change(keyInputs[2], { target: { value: 'sk-test-key' } });
     
     // Submit
     const submitButton = screen.getByText(/Initialize Intelligence Core/i);
@@ -38,7 +38,7 @@ describe('ModelSelector', () => {
       expect(onSelect).toHaveBeenCalledWith(
         expect.objectContaining({
           provider: 'openai',
-          model: 'gpt-4o'
+          model: 'gpt-5-mini'
         }),
         expect.any(Array)
       );
@@ -54,7 +54,7 @@ describe('ModelSelector', () => {
   it('loads saved configuration from localStorage on mount', () => {
     const config = {
       provider: 'anthropic',
-      model: 'claude-3-5-sonnet-latest'
+      model: 'claude-sonnet-5-5'
     };
     const keys = {
       anthropic: 'ant-test-key'
@@ -70,7 +70,7 @@ describe('ModelSelector', () => {
     
     // Check if model is selected in the dropdown
     const modelSelect = screen.getByRole('combobox') as HTMLSelectElement;
-    expect(modelSelect.value).toBe('claude-3-5-sonnet-latest');
+    expect(modelSelect.value).toBe('claude-sonnet-5-5');
     
     // Check if key is loaded
     expect(screen.getByDisplayValue('ant-test-key')).toBeInTheDocument();

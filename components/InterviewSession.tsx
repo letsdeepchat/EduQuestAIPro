@@ -1,11 +1,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { GoogleGenAI, GenerateContentResponse, Modality } from "@google/genai";
-import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
-import { Mistral } from "@mistralai/mistralai";
 import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from '../types';
-import { formatError, getBestKey } from '../services/aiService';
+import { chatComplete, ChatTurn, formatError, getBestKey } from '../services/aiService';
 import { PretextText } from './ui/PretextText';
 
 interface Message {
@@ -27,7 +24,6 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const [hasStarted, setHasStarted] = useState(false);
   const [isAskMode, setIsAskMode] = useState(false);
   const [isVoiceOnly, setIsVoiceOnly] = useState(false);
-  const chatRef = useRef<any>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
 
@@ -179,106 +175,24 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     8. All your responses MUST be in ${prefs.language}.`;
   };
 
-  const initChat = async () => {
-    if (!aiConfig) return;
-    setIsLoading(true);
-
-    const apiKey = getBestKey(aiConfig.provider, prefs);
-    if (!apiKey) {
-      setIsLoading(false);
-      return;
-    }
-
-    const systemInstruction = getSystemInstruction();
-
-    if (aiConfig.provider === 'google') {
-      const ai = new GoogleGenAI({ apiKey });
-      const chat = ai.chats.create({
-        model: aiConfig.model,
-        config: { systemInstruction },
-      });
-      chatRef.current = chat;
-    } else if (aiConfig.provider === 'openai') {
-      chatRef.current = new OpenAI({ 
-        apiKey, 
-        baseURL: aiConfig.baseURL,
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (aiConfig.provider === 'anthropic') {
-      chatRef.current = new Anthropic({ 
-        apiKey, 
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (aiConfig.provider === 'mistral') {
-      chatRef.current = new Mistral({ apiKey });
-    } else if (aiConfig.provider === 'deepseek') {
-      chatRef.current = new OpenAI({ 
-        apiKey, 
-        baseURL: aiConfig.baseURL || 'https://api.deepseek.com',
-        dangerouslyAllowBrowser: true 
-      });
-    } else if (aiConfig.provider === 'meta') {
-      chatRef.current = new OpenAI({ 
-        apiKey, 
-        baseURL: aiConfig.baseURL || 'https://api.groq.com/openai/v1',
-        dangerouslyAllowBrowser: true 
-      });
-    }
-    
-    setIsLoading(false);
-  };
-
-  useEffect(() => {
-    initChat();
-  }, [prefs.examType, prefs.language, aiConfig]);
+  // Interview chat is stateless: the whole transcript is sent each turn via
+  // chatComplete(), which rotates keys within a provider and fails over to the
+  // next provider (Gemini -> Claude -> OpenAI) when one runs out of quota.
+  const OPENING_PROMPT = "Start the interview now.";
+  const toHistory = (msgs: Message[]): ChatTurn[] =>
+    msgs.filter(m => !m.text.startsWith('System Error:')).map(m => ({ role: m.role, text: m.text }));
 
   const startInterview = async () => {
     setHasStarted(true);
     setIsLoading(true);
     try {
-      let text = "";
-      if (aiConfig?.provider === 'google') {
-        const response = await chatRef.current.sendMessage({ message: "Start the interview now." });
-        text = response.text || "Welcome to the interview. Let's begin.";
-      } else {
-        const systemInstruction = getSystemInstruction();
-        const messages = [{ role: 'user', content: "Start the interview now." }];
-        
-        if (aiConfig?.provider === 'openai' || aiConfig?.provider === 'deepseek' || aiConfig?.provider === 'meta') {
-          const response = await chatRef.current.chat.completions.create({
-            model: aiConfig.model,
-            messages: [{ role: 'system', content: systemInstruction }, ...messages]
-          });
-          text = response.choices[0].message.content || "Welcome.";
-        } else if (aiConfig?.provider === 'anthropic') {
-          const response = await chatRef.current.messages.create({
-            model: aiConfig.model,
-            max_tokens: 1024,
-            system: systemInstruction,
-            messages: messages as any
-          });
-          text = (response.content[0] as any).text;
-        } else if (aiConfig?.provider === 'mistral') {
-          const response = await chatRef.current.chat.complete({
-            model: aiConfig.model,
-            messages: [{ role: 'system', content: systemInstruction }, ...messages]
-          });
-          text = response.choices[0].message.content as string;
-        }
-      }
-      
+      const text = await chatComplete(prefs, getSystemInstruction(), [{ role: 'user', text: OPENING_PROMPT }])
+        || "Welcome to the interview. Let's begin.";
       setMessages([{ role: 'model', text }]);
       await speak(text);
     } catch (err) {
       console.error("Chat start failed:", err);
-      // If it's a quota error, we might want to re-init chat with a new key
-      const formatted = formatError(err);
-      if (formatted.toLowerCase().includes("quota") || formatted.toLowerCase().includes("authentication")) {
-        // Simple retry: re-init chat and try again
-        await initChat();
-        // We don't want an infinite loop, so just show error if it fails again
-      }
-      setMessages([{ role: 'model', text: `System Error: ${formatted}` }]);
+      setMessages([{ role: 'model', text: `System Error: ${formatError(err)}` }]);
     } finally {
       setIsLoading(false);
     }
@@ -295,37 +209,15 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     setIsLoading(true);
 
     try {
-      let text = "";
-      if (aiConfig?.provider === 'google') {
-        const response = await chatRef.current.sendMessage({ message: finalMsg });
-        text = response.text || "I see. Let's move to the next question.";
-      } else {
-        const systemInstruction = getSystemInstruction();
-        const history = messages.map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }));
-        const currentMessages = [...history, { role: 'user', content: finalMsg }];
-
-        if (aiConfig?.provider === 'openai' || aiConfig?.provider === 'deepseek' || aiConfig?.provider === 'meta') {
-          const response = await chatRef.current.chat.completions.create({
-            model: aiConfig.model,
-            messages: [{ role: 'system', content: systemInstruction }, ...currentMessages]
-          });
-          text = response.choices[0].message.content || "I see.";
-        } else if (aiConfig?.provider === 'anthropic') {
-          const response = await chatRef.current.messages.create({
-            model: aiConfig.model,
-            max_tokens: 1024,
-            system: systemInstruction,
-            messages: currentMessages as any
-          });
-          text = (response.content[0] as any).text;
-        } else if (aiConfig?.provider === 'mistral') {
-          const response = await chatRef.current.chat.complete({
-            model: aiConfig.model,
-            messages: [{ role: 'system', content: systemInstruction }, ...currentMessages]
-          });
-          text = response.choices[0].message.content as string;
-        }
-      }
+      // The transcript must start with a user turn (Claude requires it), so
+      // replay the opening prompt before the interviewer's first question.
+      const history: ChatTurn[] = [
+        { role: 'user', text: OPENING_PROMPT },
+        ...toHistory(messages),
+        { role: 'user', text: finalMsg },
+      ];
+      const text = await chatComplete(prefs, getSystemInstruction(), history)
+        || "I see. Let's move to the next question.";
 
       setMessages(prev => [...prev, { role: 'model', text }]);
       setIsAskMode(false);

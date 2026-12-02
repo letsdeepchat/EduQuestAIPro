@@ -10,13 +10,18 @@ APK; native-only behaviour lives in `lib/native.ts`.
   which ignores `.env` entirely. CI also greps the bundle for provider key
   patterns and fails if one is found. (An APK can be unzipped in seconds, so a
   baked-in key would be scraped and its quota drained by strangers.)
-- **Bring-your-own free key.** On first launch the app opens the *AI Core*
-  screen with a "100% free" guide that walks the student through getting a
-  free **Google Gemini** key (AI Studio, recommended: search-grounded syllabi)
-  and/or a free **Groq** key (very fast Llama / GPT-OSS). No card is needed for
-  either. Keys are stored only on the device.
-- Multi-key rotation (`callAI`) works unchanged, so a student can add several
-  free keys and the app rolls over when one hits its daily limit.
+- **Bring your own keys, up to three providers.** On first launch the app opens
+  the *AI Core* screen with a key guide for **Google Gemini** (free tier, no card,
+  recommended primary: search-grounded syllabi), **Anthropic Claude** (Opus 5.5 /
+  Sonnet 5.5 / Haiku 5.5) and **OpenAI** (GPT-5 mini / GPT-5 / GPT-4.1 mini).
+  Claude and OpenAI keys need prepaid API credit. Keys are stored only on the device.
+- **Automatic provider switching.** `withProviderFailover()` in `services/aiService.ts`
+  runs every syllabus, question and interview request on the primary provider
+  first; if it fails (quota or credit exhausted, invalid key, refusal, bad
+  output), the same request is retried on the next provider that has a key, in
+  the order Gemini, Claude, OpenAI, using that provider's default model. Key
+  rotation within a provider (`callAI`) still runs first. The interview chat is
+  stateless (full transcript each turn), so it can switch provider mid-interview.
 - Progress, attempt history and analytics are stored on-device, so no account
   is required.
 
