@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from 'vitest';
-import { extractJSON, hasAnyUsableKey, hasAnyStoredKey, resetKeyStates, withProviderFailover, getProviderChain, formatError, quotaCooldown, AIFailoverError, NO_KEYS_MESSAGE } from './aiService';
+import { setFallbackSpacingForTests, extractJSON, hasAnyUsableKey, hasAnyStoredKey, resetKeyStates, withProviderFailover, getProviderChain, formatError, quotaCooldown, AIFailoverError, NO_KEYS_MESSAGE } from './aiService';
 import type { UserPreferences, AIKeyEntry } from '../types';
 
 describe('aiService utilities', () => {
@@ -56,6 +56,7 @@ describe('hasAnyUsableKey (first-launch key gate)', () => {
 });
 
 describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => {
+  setFallbackSpacingForTests(0);
   const key = (provider: AIKeyEntry['provider'], k: string): AIKeyEntry => ({ provider, key: k, status: 'active', usageCount: 0 });
   const prefs = (keys: AIKeyEntry[], primary: AIKeyEntry['provider'] = 'google'): UserPreferences => ({
     language: 'English', className: '12', examType: 'JEE',

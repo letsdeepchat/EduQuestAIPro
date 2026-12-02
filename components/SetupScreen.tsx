@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { savedKeySearchGroundingOffReason } from '../services/aiService';
 import { UserPreferences, ExamCategory } from '../types';
 import { Globe, BookOpen, Search, Sparkles, Zap, AlertTriangle, X, ArrowRight, Settings, Command } from 'lucide-react';
 
@@ -428,14 +429,25 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
         </div>
       </div>
 
-      {/* Dynamic Grounding Indicator */}
-      <div className="mt-2 text-center flex flex-col items-center space-y-0.5 shrink-0 select-none">
-        <div className="inline-flex items-center space-x-1.5 px-2 py-0.5 bg-green-50 border border-green-100 rounded-full">
-          <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-bounce"></div>
-          <span className="text-[8px] font-black text-green-700 uppercase tracking-widest">Global Search Grounding: Active</span>
-        </div>
-        <p className="text-[8px] text-gray-400 font-black uppercase tracking-widest">Sourced dynamically from current year state boards, universities & official records</p>
-      </div>
+      {/* Grounding indicator: reflects whether Google allows web search for this key */}
+      {(() => {
+        const groundingOff = savedKeySearchGroundingOffReason();
+        return (
+          <div className="mt-2 text-center flex flex-col items-center space-y-0.5 shrink-0 select-none" title={groundingOff || undefined}>
+            <div className={`inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full border ${groundingOff ? 'bg-amber-50 border-amber-100' : 'bg-green-50 border-green-100'}`}>
+              <div className={`w-1.5 h-1.5 rounded-full ${groundingOff ? 'bg-amber-500' : 'bg-green-500 animate-bounce'}`}></div>
+              <span className={`text-[8px] font-black uppercase tracking-widest ${groundingOff ? 'text-amber-700' : 'text-green-700'}`}>
+                {groundingOff ? 'Web search grounding: off for this key' : 'Global Search Grounding: Active'}
+              </span>
+            </div>
+            <p className="text-[8px] text-gray-400 font-black uppercase tracking-widest">
+              {groundingOff
+                ? "Google refused web search for this Gemini key, so syllabi come from the model's own knowledge"
+                : 'Sourced dynamically from current year state boards, universities & official records'}
+            </p>
+          </div>
+        );
+      })()}
     </div>
   );
 };

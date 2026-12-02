@@ -186,21 +186,48 @@ const providerMessageFrom = (body: any): string => {
  * The provider's own error text from any SDK or fetch error: Gemini puts a
  * JSON body in `message`, Anthropic/OpenAI SDKs keep the body in `error`.
  */
+/** The JSON error body behind an SDK error or fetch reply, if there is one. */
+const errorBody = (err: any): any => {
+  if (!err || typeof err !== 'object') return undefined;
+  if (err.error && typeof err.error === 'object') return err.error.error ? err.error : { error: err.error };
+  const msg = String(err.message || '');
+  const jsonStart = msg.indexOf('{');
+  if (jsonStart < 0) return undefined;
+  try { return JSON.parse(msg.slice(jsonStart)); } catch { return undefined; }
+};
+
+/**
+ * Which Google quota was hit, from the google.rpc.QuotaFailure detail that
+ * Gemini attaches to a 429, e.g. "generate_content_search_request_paid,
+ * limit 0". This is what tells a search-grounding limit from a model limit.
+ */
+export const geminiQuotaDetails = (bodyOrErr: any): string => {
+  const body = bodyOrErr?.error?.details ? bodyOrErr : errorBody(bodyOrErr);
+  const details: any[] = body?.error?.details || [];
+  const parts: string[] = [];
+  for (const d of details) {
+    if (!String(d?.['@type'] || '').includes('QuotaFailure')) continue;
+    for (const v of d.violations || []) {
+      const metric = String(v.quotaMetric || v.quotaId || '').replace(/^generativelanguage\.googleapis\.com\//, '');
+      if (!metric) continue;
+      const model = v.quotaDimensions?.model ? ` for ${v.quotaDimensions.model}` : '';
+      const limit = v.quotaValue !== undefined ? `, limit ${v.quotaValue}` : '';
+      parts.push(`${metric}${model}${limit}`);
+    }
+  }
+  return parts.length ? `quota: ${Array.from(new Set(parts)).join('; ')}` : '';
+};
+
 export const providerErrorMessage = (err: any): string => {
   if (!err) return '';
   if (typeof err === 'string') return err.slice(0, 300);
-  const nested = err.error?.error?.message || err.error?.message;
-  if (typeof nested === 'string' && nested) return nested.slice(0, 300);
-  const msg = String(err.message || '');
-  const jsonStart = msg.indexOf('{');
-  if (jsonStart >= 0) {
-    try {
-      const parsed = JSON.parse(msg.slice(jsonStart));
-      const inner = parsed?.error?.message || parsed?.message;
-      if (typeof inner === 'string' && inner) return inner.slice(0, 300);
-    } catch { /* not JSON */ }
-  }
-  return msg.replace(/^\s*\d{3}\s+/, '').slice(0, 300);
+  const body = errorBody(err);
+  const inner = body?.error?.message || body?.message || err.error?.message;
+  const base = typeof inner === 'string' && inner
+    ? inner
+    : String(err.message || '').replace(/^\s*\d{3}\s+/, '');
+  const quota = geminiQuotaDetails(body);
+  return `${base.trim().slice(0, 300)}${quota ? ` [${quota}]` : ''}`;
 };
 
 /** Google says so explicitly when a key's project has no billing. */
@@ -210,7 +237,8 @@ const GEMINI_FREE_TIER_HINT = 'Google reports this key as free tier (no billing 
 
 /** Human message for a key check, keyed on the real HTTP status. */
 export const describeKeyCheckFailure = (status: number | undefined, body?: any, cause?: any): string => {
-  const detail = providerMessageFrom(body);
+  const quota = geminiQuotaDetails(body);
+  const detail = `${providerMessageFrom(body)}${quota ? ` [${quota}]` : ''}`;
   if (status === undefined) {
     if (cause?.name === 'AbortError') return 'Network error: the provider did not answer in time. Check your connection and try again.';
     return 'Network error: could not reach the provider. Check your internet connection and try again.';
@@ -287,7 +315,11 @@ export const rankGeminiModels = (models: any[]): GeminiModelInfo[] => {
   };
   const alias = (id: string) => (/-latest$/i.test(id) ? 1 : 0);
   const preview = (id: string) => (/preview|exp/i.test(id) ? 1 : 0);
+  // Google's own description flags specialised models (e.g. built for
+  // robotics); keep them selectable but below the general-purpose ones.
+  const specialised = (m: GeminiModelInfo) => (/robot|embodied|spatial/i.test(`${m.displayName} ${m.description || ''}`) ? 1 : 0);
   return chat.sort((a, b) =>
+    specialised(a) - specialised(b) ||
     score(b.id) - score(a.id) ||
     geminiTier(b.id) - geminiTier(a.id) ||
     alias(a.id) - alias(b.id) ||
@@ -354,12 +386,15 @@ export const listGeminiModels = async (key: string): Promise<{ models?: GeminiMo
   }
 };
 
-const probeGeminiModel = async (key: string, model: string): Promise<{ ok: boolean; status?: number; body?: any; err?: any }> => {
+const probeGeminiModel = async (key: string, model: string, withSearch = false): Promise<{ ok: boolean; status?: number; body?: any; err?: any }> => {
   try {
+    const payload: any = withSearch
+      ? { contents: [{ role: 'user', parts: [{ text: 'Use Google Search: what is today\'s date? Answer in five words.' }] }], tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 256 } }
+      : { contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }], generationConfig: { maxOutputTokens: 64 } };
     const res = await fetchWithTimeout(`${GEMINI_API}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }], generationConfig: { maxOutputTokens: 64 } }),
+      body: JSON.stringify(payload),
     });
     if (res.ok) return { ok: true, status: res.status };
     const body = await readJson(res);
@@ -391,9 +426,19 @@ const checkGeminiKey = async (key: string, model?: string): Promise<KeyCheckResu
   for (const candidate of candidates) {
     const probe = await probeGeminiModel(key, candidate);
     if (probe.ok) {
-      const note = firstFailure
+      let note = firstFailure
         ? `Key works with ${candidate}. ${firstFailure.model} refused it: ${describeKeyCheckFailure(firstFailure.status, firstFailure.body, firstFailure.err)}`
         : `Key works with ${candidate}.`;
+      // Syllabus research also uses Google Search, which has its own quota.
+      const search = await probeGeminiModel(key, candidate, true);
+      if (search.ok) {
+        clearSearchGroundingOff(key);
+        note += ' Web search grounding works.';
+      } else if (search.status !== undefined) {
+        const reason = describeKeyCheckFailure(search.status, search.body);
+        markSearchGroundingOff(key, `Google refused web search for this key: ${reason}`);
+        note += ` Web search grounding is not available for this key, so syllabi will come from the model's own knowledge. Google said: ${reason}`;
+      }
       return { valid: true, models, probedModel: candidate, note };
     }
     firstFailure = firstFailure || { model: candidate, ...probe };
@@ -591,6 +636,111 @@ export const PROVIDER_LABELS: Record<AIProvider, string> = {
   deepseek: 'DeepSeek',
 };
 
+// --- Google Search grounding --------------------------------------------------
+//
+// Grounding with Google Search is metered separately from the model: on
+// Gemini 3 and newer it is not available on the free tier, and paid projects
+// get their own grounding quota (default 1,500 requests/day). A key that can
+// call the model can therefore still get 429 "exceeded your current quota"
+// as soon as the search tool is attached. When that happens the same request
+// is retried without search, and search is switched off for that key for a
+// while so later requests don't spend a round trip on it.
+
+const GROUNDING_STATE = 'edu_quest_grounding_off';
+const GROUNDING_OFF_MS = 12 * 60 * 60 * 1000;
+const keyFingerprint = (key: string) => key.trim().slice(-8);
+
+type GroundingOff = Record<string, { until: number; reason: string }>;
+const memoryGrounding: GroundingOff = {};
+
+const readGroundingState = (): GroundingOff => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(GROUNDING_STATE) : null;
+    return { ...memoryGrounding, ...(raw ? JSON.parse(raw) : {}) };
+  } catch {
+    return { ...memoryGrounding };
+  }
+};
+
+const writeGroundingState = (state: GroundingOff) => {
+  Object.assign(memoryGrounding, state);
+  try { localStorage.setItem(GROUNDING_STATE, JSON.stringify(state)); } catch { /* storage unavailable */ }
+};
+
+/** Why web search grounding is off for this Gemini key, or null if it is on. */
+export const searchGroundingOffReason = (apiKey?: string): string | null => {
+  if (!apiKey) return null;
+  const entry = readGroundingState()[keyFingerprint(apiKey)];
+  return entry && entry.until > Date.now() ? entry.reason : null;
+};
+
+export const markSearchGroundingOff = (apiKey: string, reason: string) => {
+  const state = readGroundingState();
+  state[keyFingerprint(apiKey)] = { until: Date.now() + GROUNDING_OFF_MS, reason };
+  writeGroundingState(state);
+};
+
+export const clearSearchGroundingOff = (apiKey: string) => {
+  const state = readGroundingState();
+  delete state[keyFingerprint(apiKey)];
+  delete memoryGrounding[keyFingerprint(apiKey)];
+  writeGroundingState(state);
+};
+
+/** The saved Gemini key's grounding state, for status text on the dashboard. */
+export const savedKeySearchGroundingOffReason = (): string | null => {
+  try {
+    const keys = JSON.parse(localStorage.getItem('edu_quest_all_keys') || '{}');
+    return typeof keys.google === 'string' ? searchGroundingOffReason(keys.google) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Errors that a request without the search tool might not hit. */
+const isGroundingRefusal = (err: any): boolean => {
+  const status = getErrorStatus(err);
+  if (status === 429) return true;
+  if (status === 400 || status === 403) return /search|grounding|tool/i.test(providerErrorMessage(err));
+  return false;
+};
+
+/** Structured-output config for a request without tools. */
+const plainJsonConfig = <T extends { tools?: unknown }>(model: string, cfg: T) => {
+  const { tools: _t, ...rest } = cfg;
+  return geminiVersion(model) >= 3 ? { ...rest, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } } : rest;
+};
+
+/**
+ * generateContent with Google Search when this key can use it. If the
+ * grounded request is refused (429, or a 400/403 about the search tool), the
+ * same request runs once without search; if that works, search is switched
+ * off for this key. If it fails too, that error is the real one and goes up.
+ */
+async function geminiGenerate(
+  ai: GoogleGenAI,
+  apiKey: string,
+  model: string,
+  contents: string,
+  cfg: { tools?: any[]; responseMimeType?: string; responseSchema?: unknown }
+): Promise<{ response: any; grounded: boolean }> {
+  const wantsSearch = !!cfg.tools?.length;
+  if (wantsSearch && !searchGroundingOffReason(apiKey)) {
+    try {
+      const response = await ai.models.generateContent({ model, contents, config: groundedConfig(model, cfg) as any });
+      return { response, grounded: true };
+    } catch (err: any) {
+      if (!isGroundingRefusal(err)) throw err;
+      console.warn(`[gemini] ${model} refused the request with Google Search (HTTP ${getErrorStatus(err)}); retrying without search`, err);
+      const response = await ai.models.generateContent({ model, contents, config: plainJsonConfig(model, cfg) as any });
+      markSearchGroundingOff(apiKey, `Google refused web search for this key (HTTP ${getErrorStatus(err)}): ${providerErrorMessage(err)}`);
+      return { response, grounded: false };
+    }
+  }
+  const response = await ai.models.generateContent({ model, contents, config: plainJsonConfig(model, cfg) as any });
+  return { response, grounded: false };
+}
+
 /**
  * Config for a search-grounded JSON request. Gemini 3 supports thinkingLevel
  * and structured output together with Google Search; Gemini 2.5 rejects both
@@ -627,6 +777,12 @@ export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
   }
   return chain.filter(c => !!getBestKey(c.provider, prefs, c.model));
 };
+
+// Pause between back-to-back retries on the same provider after a quota
+// reply, so fallbacks don't arrive at Google as one burst.
+let fallbackSpacingMs = 1200;
+export const setFallbackSpacingForTests = (ms: number) => { fallbackSpacingMs = ms; };
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 interface FailoverAttempt { provider: AIProvider; model: string; kind: AIErrorKind; status?: number; message: string }
 
@@ -707,6 +863,10 @@ export async function withProviderFailover<T>(
     if (skipProvider.has(config.provider)) continue;
     // An earlier attempt may have used up this key (e.g. no credit left).
     if (!getBestKey(config.provider, prefs, config.model)) continue;
+    const last = attempts[attempts.length - 1];
+    if (last && last.provider === config.provider && last.kind === 'quota' && fallbackSpacingMs > 0) {
+      await sleep(fallbackSpacingMs);
+    }
     try {
       return await operation({ ...prefs, aiConfig: config });
     } catch (err: any) {
@@ -959,10 +1119,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
   if (config.provider === 'google') {
     return callAI('google', prefs, async (apiKey) => {
       const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: config.model,
-        contents: prompt,
-        config: groundedConfig(config.model, {
+      const { response, grounded } = await geminiGenerate(ai, apiKey, config.model, prompt, {
           tools: [{ googleSearch: {} }],
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1005,8 +1162,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
             },
             required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'duration', 'cutoff', 'examPattern']
           }
-        })
-      });
+        });
 
       const data = extractJSON(response.text || '{}');
       
@@ -1259,10 +1415,7 @@ async function generateQuestionsOnce(
   if (config.provider === 'google') {
     questions = await callAI('google', prefs, async (apiKey) => {
       const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: config.model,
-        contents: prompt,
-        config: groundedConfig(config.model, {
+      const { response } = await geminiGenerate(ai, apiKey, config.model, prompt, {
           tools: [{ googleSearch: {} }],
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1281,8 +1434,7 @@ async function generateQuestionsOnce(
               required: ['id', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty', 'needsImage']
             }
           }
-        })
-      });
+        });
       return extractJSON(response.text || '[]');
     });
   } else {
