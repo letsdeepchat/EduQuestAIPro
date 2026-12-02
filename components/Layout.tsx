@@ -122,7 +122,7 @@ const Layout: React.FC<LayoutProps> = ({
       </header>
 
       <main className={`flex-1 ${disableScroll ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'} custom-scrollbar`}>
-        <div className="min-h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col justify-center">
+        <div className="min-h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-col justify-start md:justify-center">
           {children}
         </div>
       </main>

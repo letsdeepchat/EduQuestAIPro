@@ -52,14 +52,14 @@ const FreeKeyGuide: React.FC = () => {
   const [open, setOpen] = useState(true);
 
   return (
-    <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-[2rem] p-6 space-y-4">
+    <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-3xl sm:rounded-[2rem] p-4 sm:p-6 space-y-4">
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
         className="w-full flex items-center justify-between gap-3 text-left"
         aria-expanded={open}
       >
-        <span className="flex items-center gap-3">
+        <span className="flex items-center gap-3 min-w-0">
           <span className="w-9 h-9 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0">
             <Gift className="w-4 h-4 text-emerald-400" />
           </span>
@@ -74,16 +74,16 @@ const FreeKeyGuide: React.FC = () => {
       {open && (
         <div className="space-y-3">
           {KEY_PROVIDERS.map(p => (
-            <div key={p.name} className="bg-black/30 border border-white/10 rounded-2xl p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-black uppercase tracking-tight text-white">
-                  {p.name}
-                  <span className={`ml-2 px-2 py-0.5 rounded-full text-[9px] tracking-widest ${p.free ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>{p.badge}</span>
+            <div key={p.name} className="bg-black/30 border border-white/10 rounded-2xl p-3 sm:p-4 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-xs font-black uppercase tracking-tight text-white">
+                  <span>{p.name}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[9px] tracking-widest whitespace-nowrap ${p.free ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>{p.badge}</span>
                 </p>
                 <button
                   type="button"
                   onClick={() => openExternal(p.url)}
-                  className="flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white"
+                  className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white whitespace-nowrap"
                 >
                   Get key <ExternalLink className="w-3 h-3" />
                 </button>

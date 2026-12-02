@@ -25,9 +25,10 @@ describe('ModelSelector', () => {
     if (openaiButton) fireEvent.click(openaiButton);
     
     // Enter API Key in the OpenAI input
-    const keyInputs = screen.getAllByPlaceholderText(/Secret value/i);
-    // Providers are listed Gemini, Claude, OpenAI: OpenAI is index 2
-    fireEvent.change(keyInputs[2], { target: { value: 'sk-test-key' } });
+    const keyInputs = screen.getAllByPlaceholderText(/Paste your/i);
+    // Providers are listed Gemini, Claude, OpenAI: OpenAI is index 2.
+    // Pasted keys often carry spaces or a trailing newline: they must be stripped.
+    fireEvent.change(keyInputs[2], { target: { value: '  sk-test-key\n' } });
     
     // Submit
     const submitButton = screen.getByText(/Initialize Intelligence Core/i);
@@ -47,8 +48,21 @@ describe('ModelSelector', () => {
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
     expect(savedConfig).toContain('openai');
     
-    const savedKeys = localStorage.getItem('edu_quest_all_keys');
-    expect(savedKeys).toContain('sk-test-key');
+    const savedKeys = JSON.parse(localStorage.getItem('edu_quest_all_keys') || '{}');
+    expect(savedKeys.openai).toBe('sk-test-key');
+  });
+
+  it('defaults Gemini to a free-tier model, not the paid Pro preview', () => {
+    render(<ModelSelector onSelect={() => {}} />);
+    const modelSelect = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(modelSelect.value).toBe('gemini-3-flash-preview');
+  });
+
+  it('has no maxLength on key inputs', () => {
+    render(<ModelSelector onSelect={() => {}} />);
+    for (const input of screen.getAllByPlaceholderText(/Paste your/i)) {
+      expect(input).not.toHaveAttribute('maxLength');
+    }
   });
 
   it('loads saved configuration from localStorage on mount', () => {

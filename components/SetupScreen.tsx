@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UserPreferences, ExamCategory } from '../types';
-import { Globe, BookOpen, Search, Sparkles, GraduationCap, Zap, ArrowRight, Settings, Command } from 'lucide-react';
+import { Globe, BookOpen, Search, Sparkles, Zap, ArrowRight, Settings, Command } from 'lucide-react';
 
 interface SetupScreenProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -173,21 +173,23 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
   const isCustomModeActive = customExam.trim().length > 0 || prefs.examType === 'Other / Custom Exam (Type Prompt Below)';
 
   return (
-    <div className="flex-1 flex flex-col justify-center items-center max-w-4xl mx-auto w-full py-1.5 md:py-3 px-4 text-gray-900 select-none overflow-hidden h-full">
-      
-      {/* Dynamic Header */}
-      <div className="text-center mb-2 md:mb-3 shrink-0">
-        <h1 className="text-2xl md:text-3xl font-black text-gray-900 tracking-tight flex items-center justify-center gap-1.5 md:gap-2">
-          <GraduationCap className="w-7 h-7 md:w-8 md:h-8 text-indigo-600 animate-pulse" />
-          <span>EduQuestAI Dashboard</span>
-          <span className="text-indigo-600 bg-indigo-50 px-1.5 md:px-2 py-0.5 rounded-lg text-[9px] md:text-[10px] uppercase tracking-widest border border-indigo-100 font-extrabold">Live Core</span>
-        </h1>
-        <p className="text-[9px] md:text-[10px] text-gray-400 font-black uppercase tracking-[0.15em] mt-0.5">Real-time Search-grounded adaptive syllabus research engine</p>
-      </div>
+    <div className="flex-1 flex flex-col justify-start md:justify-center items-center max-w-4xl mx-auto w-full pt-0 pb-2 md:py-3 px-0 sm:px-4 text-gray-900 select-none overflow-hidden h-full">
 
-      {/* Main Single Card - Designed to fit nicely, scrollable if height is extra small to prevent clipping */}
+      {/* Main Single Card - scrollable if height is extra small to prevent clipping */}
       <div className="w-full bg-white border border-gray-200/80 rounded-3xl shadow-xl p-4 md:p-6 flex flex-col space-y-3 md:space-y-4 shrink-0 max-h-[85vh] overflow-y-auto custom-scrollbar relative">
-        
+
+        {/* Card header: concise subtitle + compact Live Core pill */}
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[9px] md:text-[10px] text-gray-400 font-black uppercase tracking-[0.15em] leading-snug min-w-0 truncate">
+            <span className="sm:hidden">Live syllabus research</span>
+            <span className="hidden sm:inline">Real-time search-grounded adaptive syllabus research engine</span>
+          </p>
+          <span className="shrink-0 inline-flex items-center gap-1 text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-[9px] uppercase tracking-widest border border-indigo-100 font-extrabold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Live Core
+          </span>
+        </div>
+
         {/* Core Parameters Row (3 columns grid for dense single-page layout) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
           
@@ -335,20 +337,18 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
         </div>
 
         {/* Global Preset Sandboxes - Inline and high-density */}
-        <div className="flex items-center gap-2 shrink-0 overflow-hidden py-0.5">
-          <span className="text-[8px] font-black text-gray-400 uppercase tracking-widest shrink-0">Try Sandbox Prompts:</span>
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar scroll-smooth">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 py-0.5">
+          <span className="w-full sm:w-auto text-[9px] font-black text-gray-400 uppercase tracking-widest">Try Sandbox Prompts:</span>
             {SUGGESTIONS.map(s => (
               <button
                 key={s.label}
                 onClick={() => handleSuggestClick(s.text)}
                 type="button"
-                className="px-2 py-0.5 whitespace-nowrap text-[8px] font-black uppercase text-indigo-600 hover:text-white bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-600 hover:border-indigo-600 transition-all cursor-pointer"
+                className="px-2.5 py-1 whitespace-nowrap text-[9px] font-black uppercase text-indigo-600 hover:text-white bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-600 hover:border-indigo-600 transition-all cursor-pointer"
               >
                 {s.label}
               </button>
             ))}
-          </div>
         </div>
 
         {/* Single Actions Row & AI Settings */}
@@ -356,19 +356,20 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI }) => 
           <button 
             type="button"
             onClick={handleSubmit}
-            className="flex-1 bg-indigo-600 text-white py-2.5 md:py-3 px-4 rounded-xl font-black text-xs uppercase tracking-widest shadow-lg shadow-indigo-100 hover:shadow-xl hover:bg-indigo-700 active:scale-98 transform hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
+            className="flex-1 min-w-0 bg-indigo-600 text-white py-3 px-3 sm:px-4 rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wide sm:tracking-widest whitespace-nowrap shadow-lg shadow-indigo-100 hover:shadow-xl hover:bg-indigo-700 active:scale-98 transform hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
           >
-            <Zap className="w-4 h-4 fill-white" />
-            <span>Research & Create Exam Paper</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <Zap className="w-4 h-4 fill-white shrink-0" />
+            <span className="truncate"><span className="hidden sm:inline">Research & </span>Create Exam Paper</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </button>
           
           {onChangeAI && (
             <button 
               type="button"
               onClick={onChangeAI}
-              className="px-3 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-400 hover:text-indigo-600 rounded-xl transition-all"
-              title="AI model & Token settings"
+              className="shrink-0 px-3 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-500 hover:text-indigo-600 rounded-xl transition-all"
+              title="AI model & key settings"
+              aria-label="AI model and key settings"
             >
               <Settings className="w-4.5 h-4.5" />
             </button>

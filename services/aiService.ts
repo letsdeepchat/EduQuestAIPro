@@ -79,60 +79,146 @@ const getEnvValue = (key: string): string | undefined => {
   return undefined;
 };
 
-/**
- * Validates an API key by making a minimal request to the provider.
- */
-export const validateKey = async (provider: AIProvider, key: string, model: string): Promise<{ valid: boolean; error?: string }> => {
+// ---------------------------------------------------------------------------
+// Error classification (status code first, message text only as a fallback)
+// ---------------------------------------------------------------------------
+
+export type AIErrorKind = 'quota' | 'auth' | 'network' | 'unavailable' | 'other';
+
+/** Best-effort HTTP status from SDK errors, fetch results or JSON error bodies. */
+export const getErrorStatus = (err: any): number | undefined => {
+  if (!err) return undefined;
+  for (const v of [err.status, err.statusCode, err.code, err.error?.code, err.response?.status]) {
+    if (typeof v === 'number' && v >= 100 && v < 600) return v;
+  }
+  const msg = typeof err === 'string' ? err : err.message;
+  if (typeof msg === 'string') {
+    try {
+      const code = JSON.parse(msg)?.error?.code;
+      if (typeof code === 'number') return code;
+    } catch { /* not JSON */ }
+    const m = msg.match(/^\s*(?:got status:?\s*)?(\d{3})\b/i);
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+};
+
+const errorText = (err: any): string => {
+  if (!err) return '';
+  if (typeof err === 'string') return err;
+  return String(err.message || err.error?.message || '');
+};
+
+const INVALID_KEY_RE = /api[_ ]?key[_ ]?invalid|api key not valid|invalid[ _]api[ _]key|incorrect api key|invalid x-api-key|authentication_error|unauthorized/i;
+const OUT_OF_CREDIT_RE = /credit balance|insufficient_quota|exceeded your current quota|billing|resource_exhausted|quota/i;
+const NETWORK_RE = /failed to fetch|networkerror|network error|load failed|err_internet|err_name_not_resolved|timed out|timeout|aborted/i;
+
+export const classifyError = (err: any): AIErrorKind => {
+  const status = getErrorStatus(err);
+  const text = errorText(err);
+  if (status === 429 || status === 402) return 'quota';
+  if (status === 401 || status === 403) return 'auth';
+  if (status === 400) {
+    if (INVALID_KEY_RE.test(text)) return 'auth';
+    // Anthropic reports an empty prepaid balance as a 400.
+    if (/credit balance/i.test(text)) return 'quota';
+    return 'other';
+  }
+  if (status !== undefined && status >= 500) return 'unavailable';
+  if (status !== undefined) return 'other';
+  // No status: the request never got an HTTP response, or the SDK hid it.
+  if (err instanceof TypeError || err?.name === 'AbortError' || NETWORK_RE.test(text)) return 'network';
+  if (INVALID_KEY_RE.test(text)) return 'auth';
+  if (OUT_OF_CREDIT_RE.test(text)) return 'quota';
+  return 'other';
+};
+
+const providerMessageFrom = (body: any): string => {
+  if (!body) return '';
+  if (typeof body === 'string') return body.slice(0, 200);
+  return String(body.error?.message || body.message || '').slice(0, 200);
+};
+
+/** Human message for a key check, keyed on the real HTTP status. */
+export const describeKeyCheckFailure = (status: number | undefined, body?: any, cause?: any): string => {
+  const detail = providerMessageFrom(body);
+  if (status === undefined) {
+    if (cause?.name === 'AbortError') return 'Network error: the provider did not answer in time. Check your connection and try again.';
+    return 'Network error: could not reach the provider. Check your internet connection and try again.';
+  }
+  const kind = classifyError({ status, message: detail });
+  if (kind === 'auth' || status === 400) {
+    if (status === 403) return `Key not allowed (HTTP 403). The key may be restricted or the API not enabled for its project.${detail ? ` ${detail}` : ''}`;
+    if (kind === 'auth') return `Invalid API key (HTTP ${status}). Check that you copied the whole key.`;
+    return `Request rejected (HTTP 400).${detail ? ` ${detail}` : ''}`;
+  }
+  if (kind === 'quota') return `Quota exceeded (HTTP ${status}). This key hit its rate or usage limit. Wait a minute or add a backup key.`;
+  if (kind === 'unavailable') return `Provider temporarily unavailable (HTTP ${status}). Try again shortly.`;
+  return `Unexpected response (HTTP ${status}).${detail ? ` ${detail}` : ''}`;
+};
+
+const KEY_CHECK_TIMEOUT_MS = 15000;
+
+/** Calls a provider's free "list models" endpoint; no tokens or credit are spent. */
+const checkKeyViaModelsList = async (url: string, headers: Record<string, string>): Promise<{ valid: boolean; error?: string }> => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), KEY_CHECK_TIMEOUT_MS) : undefined;
   try {
-    if (provider === 'google') {
-      const ai = new GoogleGenAI({ apiKey: key });
-      await ai.models.generateContent({
-        model,
-        contents: 'hi'
-      });
-      return { valid: true };
-    }
-    
-    if (provider === 'openai') {
-      // Retrieving the model authenticates the key without spending credits
-      // (and avoids max_tokens, which newer OpenAI models reject).
-      const client = new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });
-      await client.models.retrieve(model);
-      return { valid: true };
-    }
+    const res = await fetch(url, { method: 'GET', headers, signal: controller?.signal });
+    if (res.ok) return { valid: true };
+    let body: any = undefined;
+    try { body = await res.json(); } catch { /* non-JSON error body */ }
+    return { valid: false, error: describeKeyCheckFailure(res.status, body) };
+  } catch (err: any) {
+    return { valid: false, error: describeKeyCheckFailure(undefined, undefined, err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 
+/**
+ * Validates an API key with a lightweight request that spends no tokens.
+ * Gemini, Claude and OpenAI use their "list models" endpoints, so a valid key
+ * passes even when a particular model has no free-tier quota. "Quota
+ * exceeded" is only reported for a real HTTP 429.
+ */
+export const validateKey = async (provider: AIProvider, rawKey: string, model?: string): Promise<{ valid: boolean; error?: string }> => {
+  const key = (rawKey || '').trim();
+  if (!key) return { valid: false, error: 'Enter an API key first.' };
+
+  if (provider === 'google') {
+    return checkKeyViaModelsList(
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+      { 'x-goog-api-key': key }
+    );
+  }
+  if (provider === 'anthropic') {
+    return checkKeyViaModelsList('https://api.anthropic.com/v1/models?limit=1', {
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    });
+  }
+  if (provider === 'openai') {
+    return checkKeyViaModelsList('https://api.openai.com/v1/models', { Authorization: `Bearer ${key}` });
+  }
+
+  try {
     if (provider === 'deepseek' || provider === 'meta') {
-      const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 
-                      provider === 'meta' ? 'https://api.groq.com/openai/v1' : undefined;
+      const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.groq.com/openai/v1';
       const client = new OpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
-      await client.chat.completions.create({
-        model,
-        messages: [{ role: 'user', content: 'hi' }],
-        max_tokens: 1
-      });
+      await client.models.list();
       return { valid: true };
     }
-
-    if (provider === 'anthropic') {
-      // Listing models authenticates the key without spending tokens/credits.
-      const anthropic = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
-      await anthropic.models.retrieve(model);
-      return { valid: true };
-    }
-
     if (provider === 'mistral') {
       const mistral = new Mistral({ apiKey: key });
-      await mistral.chat.complete({
-        model,
-        messages: [{ role: 'user', content: 'hi' }],
-        maxTokens: 1
-      });
+      await mistral.models.list();
       return { valid: true };
     }
-
     return { valid: false, error: 'Unsupported provider' };
   } catch (err: any) {
-    return { valid: false, error: formatError(err) };
+    const status = getErrorStatus(err);
+    return { valid: false, error: describeKeyCheckFailure(status, { message: errorText(err) }, err) };
   }
 };
 
@@ -220,17 +306,13 @@ async function callAI<T>(
       return result;
     } catch (err: any) {
       lastError = err;
-      const errorMsg = err.message?.toLowerCase() || "";
-      
-      // Check for quota/exhaustion
-      if (errorMsg.includes("quota") || errorMsg.includes("429") || errorMsg.includes("limit exceeded") ||
-          errorMsg.includes("credit balance") || errorMsg.includes("insufficient") || errorMsg.includes("billing")) {
+      const kind = classifyError(err);
+
+      if (kind === 'quota') {
         markKeyExhausted(apiKey);
         continue; // Try next key
       }
-      
-      // Check for invalid key
-      if (errorMsg.includes("api key") || errorMsg.includes("401") || errorMsg.includes("403") || errorMsg.includes("unauthorized")) {
+      if (kind === 'auth') {
         markKeyInvalid(apiKey);
         continue; // Try next key
       }
@@ -263,6 +345,18 @@ export const PROVIDER_LABELS: Record<AIProvider, string> = {
   meta: 'Meta Llama (Groq)',
   mistral: 'Mistral',
   deepseek: 'DeepSeek',
+};
+
+/**
+ * Config for a search-grounded JSON request. Gemini 3 supports thinkingLevel
+ * and structured output together with Google Search; Gemini 2.5 rejects both
+ * in that combination, so it gets search only and the JSON comes from the
+ * prompt (parsed by extractJSON).
+ */
+const groundedConfig = <T extends { tools?: unknown; responseMimeType?: string; responseSchema?: unknown }>(model: string, cfg: T) => {
+  if (/^gemini-3/.test(model)) return { ...cfg, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } };
+  const { responseMimeType: _m, responseSchema: _s, ...rest } = cfg;
+  return rest;
 };
 
 export const DEFAULT_MODELS: Record<AIProvider, string> = {
@@ -466,55 +560,31 @@ export const extractJSON = (text: string, defaultValue?: any): any => {
 
 export const formatError = (error: any): string => {
   if (!error) return "An unknown error occurred.";
-  
+
   let errorMsg = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
   if (typeof errorMsg === 'string' && errorMsg.startsWith(ALL_PROVIDERS_FAILED)) return errorMsg;
-  
-  // Try to parse if it's a JSON string
+
+  // Prefer the provider's own message over a raw JSON blob.
   try {
-    const parsed = typeof errorMsg === 'string' ? JSON.parse(errorMsg) : errorMsg;
-    
-    // Handle Gemini/Google API error structure
-    if (parsed.error) {
-      const code = parsed.error.code;
-      const message = parsed.error.message || "";
-      
-      if (code === 429 || message.includes("quota")) {
-        return "Quota Exceeded: You have reached the limit for this AI model. Please try again later or switch to a different model/API key.";
-      }
-      if (code === 401 || code === 403 || message.includes("API key")) {
-        return `Authentication Error: Your API key is invalid or has expired. (Details: ${message || 'Unauthorized'}). Please check your AI Core settings.`;
-      }
-      return message || errorMsg;
-    }
+    const parsed = JSON.parse(errorMsg);
+    if (parsed?.error?.message) errorMsg = parsed.error.message;
+  } catch { /* not JSON */ }
 
-    // Handle OpenAI error structure
-    if (parsed.error && typeof parsed.error === 'object') {
-      return parsed.error.message || errorMsg;
-    }
-  } catch (e) {
-    // Not JSON or failed to parse, continue with string checks
+  const status = getErrorStatus(error);
+  switch (classifyError(error)) {
+    case 'quota':
+      return `Quota Exceeded${status ? ` (HTTP ${status})` : ''}: this API key hit its rate or usage limit. Wait a minute and try again, or add a backup key in AI Core settings.`;
+    case 'auth':
+      return `Authentication Error${status ? ` (HTTP ${status})` : ''}: your API key is invalid, restricted or expired. (Details: ${errorMsg}). Please check your AI Core settings.`;
+    case 'network':
+      return "Network Error: Could not connect to the AI service. Please check your internet connection.";
+    case 'unavailable':
+      return `The AI service is temporarily unavailable (HTTP ${status}). Please try again shortly.`;
   }
 
-  // Fallback string-based checks
-  const lowerMsg = errorMsg.toLowerCase();
-  
-  if (lowerMsg.includes("quota") || lowerMsg.includes("429") || lowerMsg.includes("limit exceeded")) {
-    return "Quota Exceeded: You have reached the limit for this AI model. Please try again later or switch to a different model/API key.";
+  if (status === 404 || /entity was not found|not found/i.test(errorMsg)) {
+    return `Resource Not Found: the selected AI model is not available for this key. Pick another model in AI Core settings. (Details: ${errorMsg})`;
   }
-  
-  if (lowerMsg.includes("api key") || lowerMsg.includes("401") || lowerMsg.includes("403") || lowerMsg.includes("unauthorized")) {
-    return `Authentication Error: Your API key is invalid or has expired. (Details: ${errorMsg}). Please check your AI Core settings.`;
-  }
-
-  if (lowerMsg.includes("entity was not found") || lowerMsg.includes("not found")) {
-    return "Resource Not Found: The requested AI resource or project was not found. Please check your settings.";
-  }
-
-  if (lowerMsg.includes("network") || lowerMsg.includes("fetch") || lowerMsg.includes("failed to execute")) {
-    return "Network Error: Could not connect to the AI service. Please check your internet connection.";
-  }
-
   return errorMsg;
 };
 
@@ -566,9 +636,8 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
       const response = await ai.models.generateContent({
         model: config.model,
         contents: prompt,
-        config: {
+        config: groundedConfig(config.model, {
           tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -610,7 +679,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
             },
             required: ['title', 'examInfo', 'sections', 'totalMarks', 'negativeMarking', 'rankAnalysis', 'totalQuestions', 'duration', 'cutoff', 'examPattern']
           }
-        }
+        })
       });
 
       const data = extractJSON(response.text || '{}');
@@ -867,9 +936,8 @@ async function generateQuestionsOnce(
       const response = await ai.models.generateContent({
         model: config.model,
         contents: prompt,
-        config: {
+        config: groundedConfig(config.model, {
           tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.ARRAY,
@@ -887,7 +955,7 @@ async function generateQuestionsOnce(
               required: ['id', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty', 'needsImage']
             }
           }
-        }
+        })
       });
       return extractJSON(response.text || '[]');
     });

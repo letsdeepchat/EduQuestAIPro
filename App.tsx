@@ -452,9 +452,7 @@ const App: React.FC = () => {
         {currentView === View.SETUP && (
           <SetupScreen 
             onComplete={handleSetupComplete} 
-            initialValues={prefs || undefined} 
-            onChangeModel={() => setCurrentView(View.MODEL_SELECT)}
-            selectedModelName={aiConfig?.model}
+            onChangeAI={() => setCurrentView(View.MODEL_SELECT)}
           />
         )}
 
