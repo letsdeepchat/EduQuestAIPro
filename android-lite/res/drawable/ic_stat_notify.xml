@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome graduation cap for the status bar -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M50,22 L88,38 L50,54 L12,38 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M28,46 L28,62 Q50,76 72,62 L72,46 L50,56 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M83,38 L86.5,38 L86.5,60 L83,60 Z" />
+</vector>

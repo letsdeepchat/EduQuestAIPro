@@ -61,6 +61,32 @@ npm run android:apk          # build web (no keys) -> cap sync -> assembleDebug
 npm run android:open         # open in Android Studio
 ```
 
+## Gradle-free "lite" build (`android-lite/`)
+
+`android-lite/build.sh` produces an installable APK with **only the Android SDK**
+(aapt2, javac, d8, zipalign, apksigner): no Gradle, no Google Maven, no AndroidX.
+It exists for environments where `dl.google.com` is unreachable, and CI builds it
+alongside the Capacitor APK.
+
+The shell (`MainActivity.java`, ~500 lines) serves the same `dist/` bundle at
+`https://localhost` and implements the subset of the **Capacitor bridge protocol**
+that `lib/native.ts` uses (`window.androidBridge.postMessage` in,
+`Capacitor.fromNative` out, Capacitor's own `native-bridge.js` injected), so the
+web code is identical in both builds. Implemented plugin methods: App
+(backButton, minimizeApp), Browser.open, Filesystem.writeFile (cache dir),
+Share.share (via a small read-only `FileShareProvider`), LocalNotifications
+(permissions, schedule), TextToSpeech (speak/stop), SpeechRecognition (system
+recognizer dialog). Edge-to-edge insets are handled for Android 15+.
+
+```bash
+ANDROID_HOME=/path/to/sdk android-lite/build.sh   # -> build/android-lite/EduQuestAI-<ver>.apk
+```
+
+It signs with a local debug key (`~/.android/eduquest-lite-debug.jks`) unless
+`LITE_KEYSTORE`/`LITE_KEYSTORE_PASS`/`LITE_KEY_ALIAS` are set. Both builds use the
+application id `com.eduquestai.prep`, so switching between builds signed with
+different keys needs an uninstall first.
+
 ## CI / distribution
 
 `.github/workflows/android.yml` runs on every branch push:

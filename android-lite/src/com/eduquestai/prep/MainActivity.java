@@ -1,0 +1,525 @@
+package com.eduquestai.prep;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
+import android.util.Log;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.app.Notification;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * EduQuestAI "lite" Android shell.
+ *
+ * A dependency-free (no AndroidX, no Gradle) host for the web bundle. It serves
+ * the bundle from assets at https://localhost (same origin as the Capacitor
+ * build, so localStorage is shared semantics) and implements the small subset of
+ * the Capacitor bridge protocol that lib/native.ts uses:
+ *
+ *   JS -> native: window.androidBridge.postMessage(JSON {callbackId, pluginId, methodName, options})
+ *   native -> JS: window.Capacitor.fromNative({callbackId, pluginId, methodName, success, data|error, save})
+ *
+ * Plugins: App, Browser, Filesystem, Share, LocalNotifications, TextToSpeech,
+ * SpeechRecognition. The Capacitor project in /android remains the primary
+ * build; this exists so an APK can be produced with only the Android SDK.
+ */
+public class MainActivity extends Activity {
+    private static final String TAG = "EduQuestLite";
+    private static final String ORIGIN = "https://localhost";
+    private static final int REQ_NOTIFICATIONS = 101;
+    private static final int REQ_AUDIO = 102;
+    private static final int REQ_SPEECH = 103;
+    private static final String CHANNEL_ID = "revision_reminders";
+
+    private WebView webView;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private String injectedJs;
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private final Map<String, JSONObject> pendingTts = new HashMap<>();
+
+    private JSONObject pendingNotificationPerm;
+    private JSONObject pendingAudioPerm;
+    private JSONObject pendingSpeech;
+    private final ArrayList<JSONObject> backButtonListeners = new ArrayList<>();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor("#4F46E5"));
+
+        injectedJs = buildInjectedJs();
+
+        webView = new WebView(this);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+
+        webView.addJavascriptInterface(new Bridge(), "androidBridge");
+        webView.setWebViewClient(new LocalAssetClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                request.deny();
+            }
+        });
+        // Android 15+ enforces edge-to-edge for targetSdk 35: pad the WebView by
+        // the system bar / cutout / keyboard insets so content isn't hidden.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#4F46E5"));
+        root.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
+
+        tts = new TextToSpeech(this, status -> ttsReady = status == TextToSpeech.SUCCESS);
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { }
+            @Override public void onDone(String id) { finishTts(id, true, null); }
+            @Override public void onError(String id) { finishTts(id, false, "Text-to-speech failed"); }
+        });
+
+        if (savedInstanceState == null) {
+            webView.loadUrl(ORIGIN + "/");
+        } else {
+            webView.restoreState(savedInstanceState);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        webView.saveState(outState);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) tts.shutdown();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!backButtonListeners.isEmpty()) {
+            JSONObject data = new JSONObject();
+            try { data.put("canGoBack", webView.canGoBack()); } catch (JSONException ignored) { }
+            for (JSONObject call : backButtonListeners) resolve(call, data, true);
+            return;
+        }
+        if (webView.canGoBack()) webView.goBack();
+        else super.onBackPressed();
+    }
+
+    // ------------------------------------------------------------------ assets
+
+    private String readAsset(String path) {
+        try (InputStream in = getAssets().open(path)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.e(TAG, "Missing asset " + path, e);
+            return "";
+        }
+    }
+
+    private String buildInjectedJs() {
+        JSONArray headers = new JSONArray();
+        addHeader(headers, "App", "minimizeApp", "exitApp", "getInfo");
+        addHeader(headers, "Browser", "open", "close");
+        addHeader(headers, "Filesystem", "writeFile", "getUri");
+        addHeader(headers, "Share", "share", "canShare");
+        addHeader(headers, "LocalNotifications", "schedule", "checkPermissions", "requestPermissions");
+        addHeader(headers, "TextToSpeech", "speak", "stop", "isLanguageSupported");
+        addHeader(headers, "SpeechRecognition", "available", "start", "stop", "checkPermissions", "requestPermissions");
+        boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
+            "window.WEBVIEW_SERVER_URL = '" + ORIGIN + "';\n" +
+            readAsset("native-bridge.js") + "\n" +
+            "window.Capacitor.PluginHeaders = " + headers + ";\n";
+    }
+
+    private static void addHeader(JSONArray headers, String plugin, String... promiseMethods) {
+        try {
+            JSONArray methods = new JSONArray();
+            for (String m : promiseMethods) methods.put(new JSONObject().put("name", m).put("rtype", "promise"));
+            methods.put(new JSONObject().put("name", "addListener").put("rtype", "none"));
+            methods.put(new JSONObject().put("name", "removeListener").put("rtype", "none"));
+            methods.put(new JSONObject().put("name", "removeAllListeners").put("rtype", "promise"));
+            headers.put(new JSONObject().put("name", plugin).put("methods", methods));
+        } catch (JSONException ignored) { }
+    }
+
+    private class LocalAssetClient extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (!"localhost".equals(url.getHost())) return null;
+            String path = url.getPath() == null || url.getPath().equals("/") ? "/index.html" : url.getPath();
+            String asset = "public" + path;
+            String mime = mimeFor(path);
+            try {
+                if (path.equals("/index.html")) return html(asset);
+                InputStream in = getAssets().open(asset);
+                WebResourceResponse r = new WebResourceResponse(mime, mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json") ? "UTF-8" : null, in);
+                Map<String, String> h = new HashMap<>();
+                h.put("Cache-Control", "no-cache");
+                r.setResponseHeaders(h);
+                return r;
+            } catch (IOException e) {
+                // SPA fallback: unknown paths without an extension serve index.html
+                if (!path.substring(path.lastIndexOf('/') + 1).contains(".")) {
+                    try { return html("public/index.html"); } catch (IOException ignored) { }
+                }
+                return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
+            }
+        }
+
+        private WebResourceResponse html(String asset) throws IOException {
+            String page = readAsset(asset);
+            if (page.isEmpty()) throw new IOException("empty");
+            String script = "<script>" + injectedJs + "</script>";
+            int head = page.indexOf("<head>");
+            page = head >= 0 ? page.substring(0, head + 6) + "\n" + script + page.substring(head + 6) : script + page;
+            return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(page.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if ("localhost".equals(url.getHost())) return false;
+            openExternal(url.toString());
+            return true;
+        }
+    }
+
+    private static String mimeFor(String path) {
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js") || p.endsWith(".mjs")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".ico")) return "image/x-icon";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".woff")) return "font/woff";
+        if (p.endsWith(".wasm")) return "application/wasm";
+        return "application/octet-stream";
+    }
+
+    // ------------------------------------------------------------------ bridge
+
+    private class Bridge {
+        @JavascriptInterface
+        public void postMessage(String json) {
+            main.post(() -> {
+                try {
+                    JSONObject call = new JSONObject(json);
+                    if (!call.has("pluginId")) return; // logging / js.error messages
+                    dispatch(call);
+                } catch (Exception e) {
+                    Log.e(TAG, "Bad bridge message", e);
+                }
+            });
+        }
+    }
+
+    private void dispatch(JSONObject call) {
+        String plugin = call.optString("pluginId");
+        String method = call.optString("methodName");
+        JSONObject o = call.optJSONObject("options");
+        if (o == null) o = new JSONObject();
+        try {
+            if (method.equals("addListener")) { addListener(call, plugin, o.optString("eventName")); return; }
+            if (method.equals("removeListener") || method.equals("removeAllListeners")) { removeListeners(call, plugin, o); return; }
+            switch (plugin + "." + method) {
+                case "App.minimizeApp": moveTaskToBack(true); resolve(call, null, false); break;
+                case "App.exitApp": finish(); resolve(call, null, false); break;
+                case "App.getInfo": resolve(call, new JSONObject().put("id", getPackageName()).put("name", "EduQuestAI Prep"), false); break;
+                case "Browser.open": openExternal(o.getString("url")); resolve(call, null, false); break;
+                case "Browser.close": resolve(call, null, false); break;
+                case "Filesystem.writeFile": writeFile(call, o); break;
+                case "Filesystem.getUri": resolve(call, new JSONObject().put("uri", Uri.fromFile(new File(getCacheDir(), o.optString("path"))).toString()), false); break;
+                case "Share.canShare": resolve(call, new JSONObject().put("value", true), false); break;
+                case "Share.share": share(call, o); break;
+                case "LocalNotifications.checkPermissions": resolve(call, new JSONObject().put("display", notificationPermission()), false); break;
+                case "LocalNotifications.requestPermissions": requestNotificationPermission(call); break;
+                case "LocalNotifications.schedule": scheduleNotifications(call, o); break;
+                case "TextToSpeech.speak": speak(call, o); break;
+                case "TextToSpeech.stop": if (tts != null) tts.stop(); resolve(call, null, false); break;
+                case "TextToSpeech.isLanguageSupported": resolve(call, new JSONObject().put("supported", ttsReady && tts.isLanguageAvailable(Locale.forLanguageTag(o.optString("lang", "en-US"))) >= 0), false); break;
+                case "SpeechRecognition.available": resolve(call, new JSONObject().put("available", SpeechRecognizer.isRecognitionAvailable(this)), false); break;
+                case "SpeechRecognition.checkPermissions": resolve(call, new JSONObject().put("speechRecognition", audioPermission()), false); break;
+                case "SpeechRecognition.requestPermissions": requestAudioPermission(call); break;
+                case "SpeechRecognition.start": startSpeech(call, o); break;
+                case "SpeechRecognition.stop": resolve(call, null, false); break;
+                default: reject(call, plugin + "." + method + " is not implemented in the lite shell");
+            }
+        } catch (Throwable e) {
+            reject(call, e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+    }
+
+    private void addListener(JSONObject call, String plugin, String event) {
+        if (plugin.equals("App") && event.equals("backButton")) backButtonListeners.add(call);
+        // Other events are never emitted by the lite shell; keep the call silently.
+    }
+
+    private void removeListeners(JSONObject call, String plugin, JSONObject o) {
+        if (plugin.equals("App")) {
+            String id = o.optString("callbackId", null);
+            if (id == null) backButtonListeners.clear();
+            else backButtonListeners.removeIf(c -> id.equals(c.optString("callbackId")));
+        }
+        resolve(call, null, false);
+    }
+
+    private void send(JSONObject call, boolean success, JSONObject data, String error, boolean keep) {
+        try {
+            JSONObject r = new JSONObject();
+            r.put("callbackId", call.optString("callbackId"));
+            r.put("pluginId", call.optString("pluginId"));
+            r.put("methodName", call.optString("methodName"));
+            r.put("success", success);
+            if (success) r.put("data", data == null ? new JSONObject() : data);
+            else r.put("error", new JSONObject().put("message", error));
+            if (!keep) r.put("save", false);
+            String js = "window.Capacitor && window.Capacitor.fromNative(" + r + ")";
+            main.post(() -> webView.evaluateJavascript(js, null));
+        } catch (JSONException e) {
+            Log.e(TAG, "send failed", e);
+        }
+    }
+
+    private void resolve(JSONObject call, JSONObject data, boolean keep) { send(call, true, data, null, keep); }
+    private void reject(JSONObject call, String message) { send(call, false, null, message, false); }
+
+    // ------------------------------------------------------------------ plugins
+
+    private void openExternal(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "No browser for " + url);
+        }
+    }
+
+    private void writeFile(JSONObject call, JSONObject o) throws IOException, JSONException {
+        String name = new File(o.getString("path")).getName(); // cache dir only, no traversal
+        File file = new File(getCacheDir(), name);
+        byte[] bytes = o.has("encoding")
+            ? o.getString("data").getBytes(StandardCharsets.UTF_8)
+            : Base64.decode(o.getString("data"), Base64.DEFAULT);
+        try (FileOutputStream out = new FileOutputStream(file)) { out.write(bytes); }
+        resolve(call, new JSONObject().put("uri", Uri.fromFile(file).toString()), false);
+    }
+
+    private void share(JSONObject call, JSONObject o) throws JSONException {
+        JSONArray files = o.optJSONArray("files");
+        Intent send = new Intent(files != null && files.length() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+        String text = o.optString("text", "");
+        if (!o.optString("url", "").isEmpty()) text = (text + " " + o.optString("url")).trim();
+        if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+        if (!o.optString("title", "").isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, o.optString("title"));
+        String type = "text/plain";
+        if (files != null && files.length() > 0) {
+            ArrayList<Uri> uris = new ArrayList<>();
+            for (int i = 0; i < files.length(); i++) {
+                String name = new File(Uri.parse(files.getString(i)).getPath()).getName();
+                uris.add(Uri.parse("content://" + getPackageName() + ".files/" + Uri.encode(name)));
+                type = mimeFor(name);
+            }
+            if (uris.size() == 1) send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        send.setType(type);
+        Intent chooser = Intent.createChooser(send, o.optString("dialogTitle", "Share"));
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(chooser);
+        resolve(call, new JSONObject().put("activityType", ""), false);
+    }
+
+    private String notificationPermission() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return "prompt";
+        return nm.areNotificationsEnabled() ? "granted" : "denied";
+    }
+
+    private void requestNotificationPermission(JSONObject call) throws JSONException {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingNotificationPerm = call;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+        } else {
+            resolve(call, new JSONObject().put("display", notificationPermission()), false);
+        }
+    }
+
+    private void scheduleNotifications(JSONObject call, JSONObject o) throws JSONException {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Revision reminders", NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        JSONArray list = o.optJSONArray("notifications");
+        JSONArray ids = new JSONArray();
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE);
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject n = list.getJSONObject(i);
+            int id = n.optInt("id", (int) (System.currentTimeMillis() & 0xffffff));
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+            Notification notification = builder
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setColor(Color.parseColor("#4F46E5"))
+                .setContentTitle(n.optString("title"))
+                .setContentText(n.optString("body"))
+                .setStyle(new Notification.BigTextStyle().bigText(n.optString("body")))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build();
+            try { nm.notify(id, notification); } catch (SecurityException ignored) { }
+            ids.put(new JSONObject().put("id", id));
+        }
+        resolve(call, new JSONObject().put("notifications", ids), false);
+    }
+
+    private void speak(JSONObject call, JSONObject o) {
+        if (tts == null || !ttsReady) { reject(call, "Text-to-speech is not ready"); return; }
+        tts.setLanguage(Locale.forLanguageTag(o.optString("lang", "en-US")));
+        tts.setSpeechRate((float) o.optDouble("rate", 1.0));
+        tts.setPitch((float) o.optDouble("pitch", 1.0));
+        String id = UUID.randomUUID().toString();
+        pendingTts.put(id, call);
+        Bundle params = new Bundle();
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (float) o.optDouble("volume", 1.0));
+        tts.speak(o.optString("text"), TextToSpeech.QUEUE_FLUSH, params, id);
+    }
+
+    private void finishTts(String id, boolean ok, String error) {
+        main.post(() -> {
+            JSONObject call = pendingTts.remove(id);
+            if (call == null) return;
+            if (ok) resolve(call, null, false); else reject(call, error);
+        });
+    }
+
+    private String audioPermission() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "granted" : "prompt";
+    }
+
+    private void requestAudioPermission(JSONObject call) throws JSONException {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            resolve(call, new JSONObject().put("speechRecognition", "granted"), false);
+        } else {
+            pendingAudioPerm = call;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+        }
+    }
+
+    private void startSpeech(JSONObject call, JSONObject o) {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, o.optString("language", "en-US"));
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, o.optInt("maxResults", 1));
+        if (!o.optString("prompt", "").isEmpty()) i.putExtra(RecognizerIntent.EXTRA_PROMPT, o.optString("prompt"));
+        try {
+            pendingSpeech = call;
+            startActivityForResult(i, REQ_SPEECH);
+        } catch (ActivityNotFoundException e) {
+            pendingSpeech = null;
+            reject(call, "Speech recognition is not available on this device");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_SPEECH || pendingSpeech == null) return;
+        JSONObject call = pendingSpeech;
+        pendingSpeech = null;
+        if (resultCode != RESULT_OK || data == null) { reject(call, "No speech input"); return; }
+        ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        try {
+            resolve(call, new JSONObject().put("matches", new JSONArray(matches == null ? new ArrayList<String>() : matches)), false);
+        } catch (JSONException e) {
+            reject(call, e.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        try {
+            if (requestCode == REQ_NOTIFICATIONS && pendingNotificationPerm != null) {
+                resolve(pendingNotificationPerm, new JSONObject().put("display", granted ? "granted" : "denied"), false);
+                pendingNotificationPerm = null;
+            } else if (requestCode == REQ_AUDIO && pendingAudioPerm != null) {
+                resolve(pendingAudioPerm, new JSONObject().put("speechRecognition", granted ? "granted" : "denied"), false);
+                pendingAudioPerm = null;
+            }
+        } catch (JSONException ignored) { }
+    }
+}
