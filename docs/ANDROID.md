@@ -134,6 +134,16 @@ Create a keystore once with
 `keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias eduquest`
 and keep it safe: Play Store updates must be signed with the same key.
 
+## Lite shell safety
+
+- System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`
+  dereferences the decor view, so calling it earlier crashes every launch on
+  Android 11+ (the 1.0.7 crash).
+- `onRenderProcessGone` restarts the activity instead of letting a crashed or
+  killed web renderer close the app.
+- An uncaught crash is recorded on the device; on the next launch the app offers
+  to copy the details so they can be sent for a fix.
+
 ## Known limits
 
 - Cloud exam history and Google sign-in are web-only for now (native Google

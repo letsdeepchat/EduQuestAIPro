@@ -83,6 +83,9 @@ public class MainActivity extends Activity {
 
     private JSONObject pendingNotificationPerm;
     private static final int CANVAS = Color.parseColor("#FAF9F6");
+    private static final String CRASH_PREFS = "crash";
+    private long lastRendererRestart;
+    private int rendererRestarts;
     private JSONObject pendingAudioPerm;
     private JSONObject pendingSpeech;
     private final ArrayList<JSONObject> backButtonListeners = new ArrayList<>();
@@ -90,22 +93,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashRecorder();
         Window w = getWindow();
-        // Warm "Cloud" canvas behind the system bars, with dark icons.
         w.setStatusBarColor(CANVAS);
         w.setNavigationBarColor(CANVAS);
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController c = w.getInsetsController();
-            if (c != null) {
-                int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                c.setSystemBarsAppearance(light, light);
-            }
-        } else {
-            int flags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= 26) flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            w.getDecorView().setSystemUiVisibility(flags);
-        }
 
         injectedJs = buildInjectedJs();
 
@@ -143,6 +134,10 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        // Only now does the window have a decor view: Window.getInsetsController()
+        // dereferences it, so calling it earlier crashes on Android 11+ (1.0.7).
+        styleSystemBars(w);
+        showLastCrashIfAny();
 
         tts = new TextToSpeech(this, status -> ttsReady = status == TextToSpeech.SUCCESS);
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -155,6 +150,78 @@ public class MainActivity extends Activity {
             webView.loadUrl(ORIGIN + "/");
         } else {
             webView.restoreState(savedInstanceState);
+        }
+    }
+
+    /** Light system bars with dark icons. Never allowed to stop the app. */
+    private void styleSystemBars(Window w) {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.getDecorView();
+                android.view.WindowInsetsController c = w.getInsetsController();
+                if (c != null) {
+                    int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    c.setSystemBarsAppearance(light, light);
+                }
+            } else {
+                int flags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                w.getDecorView().setSystemUiVisibility(flags);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not style system bars", t);
+        }
+    }
+
+    /** Keeps the stack trace of a crash so it can be copied on the next launch. */
+    private void installCrashRecorder() {
+        try {
+            final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+            if (previous != null && previous.getClass().getName().startsWith(getPackageName())) return;
+            Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+                try {
+                    java.io.StringWriter sw = new java.io.StringWriter();
+                    e.printStackTrace(new java.io.PrintWriter(sw));
+                    String trace = sw.toString();
+                    if (trace.length() > 6000) trace = trace.substring(0, 6000);
+                    getSharedPreferences(CRASH_PREFS, MODE_PRIVATE).edit()
+                        .putString("trace", "EduQuestAI " + appVersion() + ", Android " + Build.VERSION.RELEASE
+                            + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.MANUFACTURER + " " + Build.MODEL + "\n" + trace)
+                        .commit();
+                } catch (Throwable ignored) { }
+                if (previous != null) previous.uncaughtException(thread, e);
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    /** After a crash, offer the details once so they can be sent for a fix. */
+    private void showLastCrashIfAny() {
+        try {
+            final android.content.SharedPreferences prefs = getSharedPreferences(CRASH_PREFS, MODE_PRIVATE);
+            final String trace = prefs.getString("trace", null);
+            if (trace == null) return;
+            prefs.edit().remove("trace").apply();
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("EduQuestAI closed unexpectedly last time")
+                .setMessage("Copy the details and send them to the developer so it can be fixed.")
+                .setPositiveButton("Copy details", (d, which) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("EduQuestAI crash", trace));
+                    android.widget.Toast.makeText(this, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not show the last crash", t);
         }
     }
 
@@ -256,6 +323,33 @@ public class MainActivity extends Activity {
             int head = page.indexOf("<head>");
             page = head >= 0 ? page.substring(0, head + 6) + "\n" + script + page.substring(head + 6) : script + page;
             return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(page.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            // Without this, a crashed or killed web renderer closes the whole app.
+            Log.e(TAG, "WebView renderer gone, crashed=" + detail.didCrash());
+            long now = System.currentTimeMillis();
+            if (now - lastRendererRestart < 15000) {
+                rendererRestarts++;
+            } else {
+                rendererRestarts = 0;
+            }
+            lastRendererRestart = now;
+            if (rendererRestarts < 2) {
+                runOnUiThread(MainActivity.this::recreate);
+            } else {
+                runOnUiThread(() -> {
+                    android.widget.TextView t = new android.widget.TextView(MainActivity.this);
+                    t.setText("EduQuestAI could not display its screen. Close the app and open it again.");
+                    t.setTextColor(Color.parseColor("#1F1E1D"));
+                    t.setTextSize(16);
+                    t.setPadding(48, 96, 48, 48);
+                    t.setBackgroundColor(CANVAS);
+                    setContentView(t);
+                });
+            }
+            return true;
         }
 
         @Override
