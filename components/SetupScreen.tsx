@@ -18,7 +18,7 @@ interface SetupScreenProps {
 const CUSTOM_EXAM_OPTION = 'Other / Custom Exam (Type Prompt Below)';
 
 const LANGUAGES = [
-  "English", "Hindi", "Bengali", "Telugu", "Marathi", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia", "Punjabi", "Malayalam", 
+  "English", "Hindi", "Bengali", "Telugu", "Marathi", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia", "Punjabi", "Malayalam",
   "Spanish", "French", "German", "Chinese", "Japanese", "Arabic", "Russian"
 ];
 
@@ -30,11 +30,11 @@ const CLASSES = [
 ];
 
 const INDIAN_STATES = [
-  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", 
-  "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", 
-  "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", 
-  "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi", "Jammu and Kashmir", 
-  "Ladakh", "Puducherry", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu", "Lakshadweep", 
+  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana",
+  "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur",
+  "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
+  "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi", "Jammu and Kashmir",
+  "Ladakh", "Puducherry", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu", "Lakshadweep",
   "Andaman and Nicobar Islands"
 ];
 
@@ -47,7 +47,7 @@ const EXAMS = [
   { id: 'NTSE', name: 'NTSE', category: ExamCategory.OLYMPIAD, subjects: ['Mental Ability (MAT)', 'SAT (Syllabus)'], minClass: 10, maxClass: 10 },
   { id: 'NSEJS', name: 'NSEJS (Junior Science)', category: ExamCategory.OLYMPIAD, subjects: [], minClass: 8, maxClass: 10 },
   { id: 'PRMO', name: 'PRMO/RMO (Math)', category: ExamCategory.OLYMPIAD, subjects: [], minClass: 8, maxClass: 12 },
-  
+
   // 12th Level Entrance & Government Exams
   { id: 'JEE_MAIN', name: 'IIT-JEE Main', category: ExamCategory.ENTRANCE, subjects: ['Mathematics', 'Physics', 'Chemistry'], minClass: 11, maxClass: 12 },
   { id: 'JEE_ADV', name: 'IIT-JEE Advanced', category: ExamCategory.ENTRANCE, subjects: ['Mathematics', 'Physics', 'Chemistry'], minClass: 12, maxClass: 12 },
@@ -108,7 +108,8 @@ const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === nam
 
 const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, onRetry, initialValues }) => {
   const [prefs, setPrefs] = useState<UserPreferences>(() => {
-    const base: UserPreferences = { language: 'English', className: 'Class 3', examType: 'SOF IMO (Math)', subject: undefined };
+    // Nothing is pre-selected: the student picks each value (or writes a prompt).
+    const base: UserPreferences = { language: '', className: '', examType: '', subject: undefined };
     if (!initialValues) return base;
     const listed = isListedExam(initialValues.examType);
     return {
@@ -126,7 +127,10 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
   const [customSubject, setCustomSubject] = useState<string>(() =>
     initialValues && !isListedExam(initialValues.examType) ? (initialValues.subject || '') : '');
 
+  const [formError, setFormError] = useState<string | null>(null);
+
   const getClassLevel = (className: string) => {
+    if (!className) return NaN;
     if (className === "Graduation") return 13;
     if (className === "Post-Graduation") return 14;
     if (className === "Interview Practice") return 15;
@@ -134,19 +138,21 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
   };
 
   const currentLevel = getClassLevel(prefs.className);
-  
+
+  // Until a class is picked, every exam is listed.
   const filteredExams = [
-    ...EXAMS.filter(e => currentLevel >= e.minClass && currentLevel <= e.maxClass),
+    ...EXAMS.filter(e => Number.isNaN(currentLevel) || (currentLevel >= e.minClass && currentLevel <= e.maxClass)),
     { id: 'PRESET_CUSTOM', name: 'Other / Custom Exam (Type Prompt Below)', category: ExamCategory.COMPETITIVE, subjects: [], minClass: 1, maxClass: 15 }
   ];
 
-  const selectedExam = filteredExams.find(e => e.name === prefs.examType) || filteredExams[0];
+  const selectedExam = filteredExams.find(e => e.name === prefs.examType);
   const showSubject = selectedExam && selectedExam.subjects && selectedExam.subjects.length > 0 && prefs.className !== "Interview Practice";
   const showStateSelection = prefs.examType === 'State Police Constable';
 
+  // A class change that rules out the chosen exam clears it instead of picking another.
   useEffect(() => {
-    if (!filteredExams.find(e => e.name === prefs.examType || e.name === 'Other / Custom Exam (Type Prompt Below)')) {
-      setPrefs(p => ({ ...p, examType: filteredExams[0].name }));
+    if (prefs.examType && !filteredExams.some(e => e.name === prefs.examType)) {
+      setPrefs(p => ({ ...p, examType: '' }));
     }
   }, [prefs.className]);
 
@@ -175,12 +181,34 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
   const handleSubmit = () => {
     const isCustomActive = customExam.trim().length > 0 || prefs.examType === 'Other / Custom Exam (Type Prompt Below)';
-    
+
+    // Either pick all three from the lists, or describe the exam in the prompt box.
+    if (!isCustomActive) {
+      const missing = [
+        !prefs.language && 'language',
+        !prefs.className && 'standard / class',
+        !prefs.examType && 'target exam',
+      ].filter(Boolean) as string[];
+      if (missing.length) {
+        setFormError(`Select your ${missing.join(', ')}, or describe your exam in the box below.`);
+        document.getElementById(!prefs.language ? 'language' : !prefs.className ? 'className' : 'examType')?.focus();
+        return;
+      }
+    } else if (prefs.examType === 'Other / Custom Exam (Type Prompt Below)' && !customExam.trim()) {
+      setFormError('Describe your exam or syllabus in the box below.');
+      document.getElementById('customExam')?.focus();
+      return;
+    }
+    setFormError(null);
+
     const finalPrefs: UserPreferences = {
       ...prefs,
+      // A prompt alone is enough: language and class fall back to sensible defaults.
+      language: prefs.language || 'English',
+      className: prefs.className || 'General',
       examType: isCustomActive ? (customExam.trim() || 'Custom AI-Researched Examination') : prefs.examType,
-      subject: isCustomActive 
-        ? (customSubject.trim() || undefined) 
+      subject: isCustomActive
+        ? (customSubject.trim() || undefined)
         : prefs.subject
     };
     onComplete(finalPrefs);
@@ -201,11 +229,11 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
         {/* Card header: concise subtitle + compact Live Core pill */}
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[10px] text-gray-400 font-black uppercase tracking-[0.12em] leading-normal min-w-0">
+          <p className="text-[12px] text-gray-500 font-black uppercase tracking-[0.12em] leading-normal min-w-0">
             <span className="sm:hidden">Live syllabus research</span>
             <span className="hidden sm:inline">Real-time search-grounded adaptive syllabus research engine</span>
           </p>
-          <span className="shrink-0 inline-flex items-center gap-1 text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-[9px] uppercase tracking-widest border border-indigo-100 font-extrabold">
+          <span className="shrink-0 inline-flex items-center gap-1 text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full text-[11px] uppercase tracking-widest border border-indigo-100 font-extrabold">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             Live Core
           </span>
@@ -253,60 +281,64 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
         {/* Core Parameters Row (3 columns grid for dense single-page layout) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 shrink-0">
-          
+
           {/* Language Selector */}
           <div className="space-y-1">
-            <label htmlFor="language" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+            <label htmlFor="language" className="text-[12px] font-black text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
               <Globe className="w-3.5 h-3.5 text-indigo-500" />
               <span>Study Language</span>
             </label>
-            <select 
+            <select
               id="language"
               value={prefs.language}
-              onChange={(e) => setPrefs({...prefs, language: e.target.value})}
-              className="w-full px-3 py-1.5 md:py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold text-xs text-gray-700 focus:bg-white focus:border-indigo-500 transition-all outline-none"
+              onChange={(e) => { setPrefs({...prefs, language: e.target.value}); setFormError(null); }}
+              className={`w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl font-semibold text-[14px] focus:border-indigo-500 transition-all outline-none ${prefs.language ? 'text-gray-900' : 'text-gray-500'}`}
             >
+              <option value="" disabled>Select Language</option>
               {LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
             </select>
           </div>
 
           {/* Current Class Selector */}
           <div className="space-y-1">
-            <label htmlFor="className" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+            <label htmlFor="className" className="text-[12px] font-black text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
               <span>Current Class</span>
             </label>
-            <select 
+            <select
               id="className"
               value={prefs.className}
-              onChange={(e) => setPrefs({...prefs, className: e.target.value})}
-              className="w-full px-3 py-1.5 md:py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold text-xs text-gray-700 focus:bg-white focus:border-indigo-500 transition-all outline-none"
+              onChange={(e) => { setPrefs({...prefs, className: e.target.value}); setFormError(null); }}
+              className={`w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl font-semibold text-[14px] focus:border-indigo-500 transition-all outline-none ${prefs.className ? 'text-gray-900' : 'text-gray-500'}`}
             >
+              <option value="" disabled>Select Standard / Class</option>
               {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
 
           {/* Target Examination Selector */}
           <div className="space-y-1">
-            <label htmlFor="examType" className="text-[10px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+            <label htmlFor="examType" className="text-[12px] font-black text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
               <Search className="w-3.5 h-3.5 text-indigo-500" />
               <span>Target Examination</span>
             </label>
-            <select 
+            <select
               id="examType"
               value={prefs.examType}
               onChange={(e) => {
                 setPrefs({...prefs, examType: e.target.value});
+                setFormError(null);
                 if (e.target.value !== 'Other / Custom Exam (Type Prompt Below)') {
                   setCustomExam('');
                 }
               }}
-              className={`w-full px-3 py-1.5 md:py-2 border rounded-xl font-bold text-xs transition-all outline-none ${
+              className={`w-full px-3 py-2.5 border rounded-xl font-semibold text-[14px] transition-all outline-none ${
                 isCustomModeActive && prefs.examType === 'Other / Custom Exam (Type Prompt Below)'
-                  ? 'bg-amber-50/50 border-amber-300 text-amber-900 font-extrabold' 
-                  : 'bg-gray-50 border-gray-200 text-gray-700 focus:bg-white focus:border-indigo-500'
+                  ? 'bg-amber-50/50 border-amber-300 text-amber-900 font-bold'
+                  : `bg-white border-gray-200 focus:border-indigo-500 ${prefs.examType ? 'text-gray-900' : 'text-gray-500'}`
               }`}
             >
+              <option value="" disabled>Select Target Exam</option>
               {Object.values(ExamCategory).map(cat => {
                 const catExams = filteredExams.filter(e => e.category === cat);
                 if (catExams.length === 0) return null;
@@ -323,18 +355,18 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
         </div>
 
         {/* Dynamic State Selection OR Subject Selection Denser Droponly row */}
-        {(showStateSelection || (showSubject && !isCustomModeActive)) && (
-          <div className="border border-indigo-100/50 bg-indigo-50/20 p-2.5 rounded-2xl flex items-center gap-4 shrink-0 animate-in slide-in-from-top-1">
-            <Command className="w-4 h-4 text-indigo-500" />
-            <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
+        {(showStateSelection || (showSubject && !isCustomModeActive)) && selectedExam && (
+          <div className="border border-indigo-100/50 bg-indigo-50/30 p-2.5 rounded-2xl flex items-center gap-3 shrink-0 animate-in slide-in-from-top-1">
+            <Command className="w-4 h-4 shrink-0 text-indigo-500" />
+            <div className="flex-1 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-3">
               {showStateSelection && (
                 <div className="flex items-center gap-2">
-                  <span className="text-[9px] font-black text-indigo-600 uppercase tracking-widest shrink-0">State Focus:</span>
-                  <select 
+                  <span className="text-[11px] font-black text-indigo-700 uppercase tracking-widest shrink-0">State Focus:</span>
+                  <select
                     id="state"
                     value={prefs.state}
                     onChange={(e) => setPrefs({...prefs, state: e.target.value})}
-                    className="flex-1 py-1 px-2.5 bg-white border border-gray-200 rounded-lg font-bold text-xs outline-none"
+                    className="flex-1 min-w-0 py-2 px-2.5 bg-white border border-gray-200 rounded-lg font-semibold text-[14px] outline-none"
                   >
                     {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
                   </select>
@@ -343,12 +375,12 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
               {showSubject && !isCustomModeActive && (
                 <div className="flex items-center gap-2">
-                  <span className="text-[9px] font-black text-indigo-600 uppercase tracking-widest shrink-0">Subject Focus:</span>
-                  <select 
+                  <span className="text-[11px] font-black text-indigo-700 uppercase tracking-widest shrink-0">Subject Focus:</span>
+                  <select
                     id="subject"
                     value={prefs.subject}
                     onChange={(e) => setPrefs({...prefs, subject: e.target.value})}
-                    className="flex-1 py-1 px-2.5 bg-white border border-gray-200 rounded-lg font-bold text-xs outline-none"
+                    className="flex-1 min-w-0 py-2 px-2.5 bg-white border border-gray-200 rounded-lg font-semibold text-[14px] outline-none"
                   >
                     {selectedExam.subjects && selectedExam.subjects.map(sub => (
                       <option key={sub} value={sub}>{sub}</option>
@@ -363,69 +395,81 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
           </div>
         )}
 
+        {/* OR: the lists above, or a prompt below */}
+        <div className="flex items-center gap-3 py-1 shrink-0" role="separator" aria-label="or">
+          <span className="h-px flex-1 bg-gray-300" />
+          <span className="rounded-full border border-gray-300 bg-gray-50 px-3 py-1 text-[13px] font-black tracking-[0.25em] text-gray-700">OR</span>
+          <span className="h-px flex-1 bg-gray-300" />
+        </div>
+
         {/* Row 2: Prompt / Global custom exam input box */}
-        <div className="space-y-1 block shrink-0">
-          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-gray-400">
-            <span>Any Not-in-List Exam? Write Prompts to research directly</span>
+        <div className="space-y-1.5 block shrink-0">
+          <div className="flex items-center justify-between gap-3 text-[12px] font-black uppercase tracking-wider text-gray-600">
+            <label htmlFor="customExam">Any not-in-list exam? Write a prompt to research it directly</label>
             {customExam && (
-              <button 
+              <button
                 onClick={() => {
                   setCustomExam('');
                   if (prefs.examType === 'Other / Custom Exam (Type Prompt Below)') {
-                    setPrefs(p => ({ ...p, examType: filteredExams[0].name }));
+                    setPrefs(p => ({ ...p, examType: '' }));
                   }
-                }} 
-                className="text-indigo-600 hover:underline text-[9px] font-black"
+                }}
+                className="shrink-0 text-indigo-700 hover:underline text-[12px] font-black"
               >
                 Clear
               </button>
             )}
           </div>
           <div className="relative">
-            <textarea 
+            <textarea
               id="customExam"
               value={customExam}
               onChange={(e) => {
                 setCustomExam(e.target.value);
+                setFormError(null);
                 if (e.target.value.trim().length > 0) {
                   setPrefs(p => ({ ...p, examType: 'Other / Custom Exam (Type Prompt Below)' }));
                 }
               }}
               placeholder="e.g. Cambridge IGCSE Biology 2026, Tokyo Prep Chemistry, NSW HSC Maths"
-              className="w-full h-16 md:h-14 px-3 py-2 bg-slate-50 border border-gray-200 focus:bg-white focus:border-indigo-500 hover:border-indigo-300 rounded-xl md:rounded-2xl text-xs font-bold leading-relaxed outline-none resize-none transition-all placeholder:text-gray-400"
+              className="w-full h-20 md:h-16 px-3 py-2.5 bg-white border border-gray-200 focus:border-indigo-500 hover:border-indigo-300 rounded-xl md:rounded-2xl text-[14px] font-medium leading-relaxed outline-none resize-none transition-all placeholder:text-gray-500"
             />
           </div>
         </div>
 
         {/* Global Preset Sandboxes - Inline and high-density */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0 py-0.5">
-          <span className="w-full sm:w-auto text-[9px] font-black text-gray-400 uppercase tracking-widest">Try Sandbox Prompts:</span>
+          <span className="w-full sm:w-auto text-[12px] font-black text-gray-500 uppercase tracking-widest">Try an example:</span>
             {SUGGESTIONS.map(s => (
               <button
                 key={s.label}
                 onClick={() => handleSuggestClick(s.text)}
                 type="button"
-                className="px-2.5 py-1 whitespace-nowrap text-[9px] font-black uppercase text-indigo-600 hover:text-white bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-600 hover:border-indigo-600 transition-all cursor-pointer"
+                className="px-2.5 py-1.5 text-[12px] font-bold text-indigo-700 hover:text-white bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-600 hover:border-indigo-600 transition-all cursor-pointer"
               >
                 {s.label}
               </button>
             ))}
         </div>
 
+        {formError && (
+          <p role="alert" className="text-[13px] font-semibold leading-snug text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{formError}</p>
+        )}
+
         {/* Single Actions Row & AI Settings */}
         <div className="flex gap-2 shrink-0 pt-1.5 md:pt-2 border-t border-gray-100">
-          <button 
+          <button
             type="button"
             onClick={handleSubmit}
-            className="flex-1 min-w-0 bg-indigo-600 text-white py-3 px-3 sm:px-4 rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wide sm:tracking-widest whitespace-nowrap shadow-lg shadow-indigo-100 hover:shadow-xl hover:bg-indigo-700 active:scale-98 transform hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
+            className="flex-1 min-w-0 bg-indigo-600 text-white py-3.5 px-3 sm:px-4 rounded-xl font-black text-[13px] sm:text-sm uppercase tracking-wide sm:tracking-widest shadow-lg shadow-indigo-100 hover:shadow-xl hover:bg-indigo-700 active:scale-98 transform hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
           >
             <Zap className="w-4 h-4 fill-white shrink-0" />
             <span className="truncate"><span className="hidden sm:inline">Research & </span>Create Exam Paper</span>
             <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </button>
-          
+
           {onChangeAI && (
-            <button 
+            <button
               type="button"
               onClick={onChangeAI}
               className="shrink-0 px-3 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-500 hover:text-indigo-600 rounded-xl transition-all"
@@ -445,11 +489,11 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
           <div className="mt-2 text-center flex flex-col items-center space-y-0.5 shrink-0 select-none" title={groundingOff || undefined}>
             <div className={`inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full border ${groundingOff ? 'bg-amber-50 border-amber-100' : 'bg-green-50 border-green-100'}`}>
               <div className={`w-1.5 h-1.5 rounded-full ${groundingOff ? 'bg-amber-500' : 'bg-green-500 animate-bounce'}`}></div>
-              <span className={`text-[8px] font-black uppercase tracking-widest ${groundingOff ? 'text-amber-700' : 'text-green-700'}`}>
+              <span className={`text-[11px] font-black uppercase tracking-wider ${groundingOff ? 'text-amber-700' : 'text-green-700'}`}>
                 {groundingOff ? 'Web search grounding: off for this key' : 'Global Search Grounding: Active'}
               </span>
             </div>
-            <p className="text-[8px] text-gray-400 font-black uppercase tracking-widest">
+            <p className="text-[12px] text-gray-500 font-medium leading-snug px-2">
               {groundingOff
                 ? "Google refused web search for this Gemini key, so syllabi come from the model's own knowledge"
                 : 'Sourced dynamically from current year state boards, universities & official records'}

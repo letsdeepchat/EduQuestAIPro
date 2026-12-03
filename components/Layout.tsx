@@ -3,6 +3,10 @@ import { UserProfile } from '../firebase';
 import { AuthProfileModal } from './AuthProfileModal';
 import { isNativeApp } from '../lib/native';
 import { Key, User, LogIn, History } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
+
+/** Google sign-in and cloud sync are switched off: practice data stays on the device. */
+const CLOUD_SIGN_IN = false;
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -35,29 +39,15 @@ const Layout: React.FC<LayoutProps> = ({
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   if (focusMode) {
-    return <div className="h-screen h-dvh overflow-hidden bg-slate-50">{children}</div>;
+    return <div className="h-screen h-dvh w-full overflow-hidden bg-[#FAF9F6]">{children}</div>;
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-[#fcfdfe]">
-      <header className="bg-white border-b border-gray-200 shrink-0 z-50">
+    <div className="h-screen h-dvh w-full flex flex-col overflow-hidden bg-[#FAF9F6]">
+      <header className="bg-[#FAF9F6]/95 backdrop-blur border-b border-[#E5E2DC] shrink-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-14">
-            {/* Logo */}
-            <div 
-              className="flex items-center cursor-pointer space-x-2.5" 
-              onClick={onGoHome}
-            >
-              <div className="bg-indigo-600 p-1.5 rounded-xl shadow-md shadow-indigo-500/20">
-                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-black text-gray-900 tracking-tight leading-none">EduQuestAI</span>
-                <span className="text-[9px] font-black uppercase text-indigo-600 tracking-wider">Exam AI Platform</span>
-              </div>
-            </div>
+          <div className="flex justify-between items-center h-[60px] gap-3">
+            <BrandLogo onClick={onGoHome} />
 
             {/* Navigation & User Auth Bar */}
             <div className="flex items-center space-x-3 sm:space-x-4">
@@ -114,7 +104,7 @@ const Layout: React.FC<LayoutProps> = ({
                     </span>
                   </button>
                 </div>
-              ) : isNativeApp() ? null : (
+              ) : (isNativeApp() || !CLOUD_SIGN_IN) ? null : (
                 <button
                   onClick={() => setIsAuthModalOpen(true)}
                   className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md shadow-indigo-500/20 active:scale-95"
@@ -128,20 +118,15 @@ const Layout: React.FC<LayoutProps> = ({
         </div>
       </header>
 
-      <main className={`flex-1 ${disableScroll ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'} custom-scrollbar`}>
-        <div className="min-h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-col justify-start md:justify-center">
+      <main className={`flex-1 w-full min-w-0 overflow-x-hidden ${disableScroll ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'} custom-scrollbar`}>
+        <div className="min-h-full w-full min-w-0 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-col justify-start md:justify-center">
           {children}
         </div>
       </main>
 
-      <footer className="bg-white border-t border-gray-100 py-2 shrink-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-gray-400 text-[8px] font-black uppercase tracking-widest flex items-center justify-between">
-          <span>&copy; {new Date().getFullYear()} EduQuestAI Pro. Firebase Cloud Integration.</span>
-          {user && (
-            <span className="font-mono text-gray-400 lowercase">
-              key: {user.apiKey}
-            </span>
-          )}
+      <footer className="bg-[#FAF9F6] border-t border-[#E5E2DC] py-2 shrink-0">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-[#75716A] text-[11px] font-medium">
+          Your keys and practice history stay on this device.
         </div>
       </footer>
 

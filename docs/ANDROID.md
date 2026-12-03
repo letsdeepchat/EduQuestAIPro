@@ -34,8 +34,22 @@ APK; native-only behaviour lives in `lib/native.ts`.
   model is also the primary model. "Automatic" goes back to the default order.
   Saved on the device in `edu_quest_ai_priority` (`loadAIPriority` /
   `saveAIPriority` in `services/aiService.ts`).
-- Progress, attempt history and analytics are stored on-device, so no account
-  is required.
+- **Local-first practice history.** Every attempted paper (questions with
+  solutions, the student's answers, questions marked for review and which ones
+  were opened) is saved on the device in IndexedDB (`services/localHistory.ts`,
+  localStorage fallback). Nothing is uploaded and there is no sign-in.
+- **Adaptive revision.** `services/weakAreas.ts` finds concepts the student got
+  wrong, skipped after opening, or answered but marked as unsure (recent papers
+  weigh more; later right answers pay it back). The next paper's prompts ask for
+  about a third revision questions on those concepts for the matching section;
+  they show a "Revision" chip. The syllabus screen lists them under "From your
+  past mistakes".
+- **Look and feel.** Warm "Cloud" theme (parchment canvas `#FAF9F6`, ivory
+  cards, charcoal text, terracotta `#D97757`/`#C96442` accents, sage
+  `#2E7D5B`), set by remapping Tailwind palettes in `index.css`; Inter and
+  Plus Jakarta Sans; the EduQuestAI emblem (`components/BrandLogo.tsx`,
+  `public/logo.svg`, launcher icons). While the syllabus or the first questions
+  are being written, `GenerationProgress` shows four stages and rotating tips.
 
 ## What changed for native
 

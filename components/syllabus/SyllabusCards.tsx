@@ -37,7 +37,7 @@ export const ExamOverviewCard = memo(({ syllabus, examLabel, status, onStartMock
   const info = syllabus?.examInfo || '';
   const long = info.length > 220;
   return (
-    <section className="rounded-3xl bg-gradient-to-br from-indigo-700 to-slate-900 p-5 text-white sm:p-7">
+    <section className="rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-white sm:p-7">
       <p className="text-[12px] font-semibold text-indigo-200">{examLabel}</p>
       {syllabus ? (
         <h1 className="mt-1 text-[22px] font-bold leading-tight sm:text-3xl">{syllabus.title}</h1>

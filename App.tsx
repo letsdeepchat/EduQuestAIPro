@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen from './components/SetupScreen';
@@ -10,26 +10,28 @@ import ReviewScreen from './components/ReviewScreen';
 import InterviewSession from './components/InterviewSession';
 import ModelSelector from './components/ModelSelector';
 import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
+import { listLocalPapers, saveLocalPaper, deleteLocalPaper, makeLocalPaper, type LocalExamPaper, type HistoryPaper } from './services/localHistory';
+import { findWeakConcepts } from './services/weakAreas';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
 import { clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
-import { 
-  loadTopicProgressFromStorage, 
-  saveTopicProgressToStorage, 
+import {
+  loadTopicProgressFromStorage,
+  saveTopicProgressToStorage,
   recordQuizAttempt,
   safeGetItem,
   safeSetItem
 } from './services/storageService';
-import { 
+import {
   auth,
-  signInWithGoogle, 
-  signOutUser, 
-  syncUserProfile, 
-  saveExamPaperToHistory, 
-  loadUserExamHistory, 
+  signInWithGoogle,
+  signOutUser,
+  syncUserProfile,
+  saveExamPaperToHistory,
+  loadUserExamHistory,
   deleteExamPaper,
-  UserProfile, 
-  StoredExamPaper 
+  UserProfile,
+  StoredExamPaper
 } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
@@ -101,6 +103,9 @@ const App: React.FC = () => {
   // Firebase Auth & Cloud Exam History State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [examHistory, setExamHistory] = useState<StoredExamPaper[]>([]);
+  // Every attempted paper, saved on this device (local-first, no sign-in needed).
+  const [localPapers, setLocalPapers] = useState<LocalExamPaper[]>([]);
+  useEffect(() => { listLocalPapers().then(setLocalPapers).catch(() => {}); }, []);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
 
   // Auto-listen to Firebase Auth State changes & sync user profile
@@ -110,7 +115,7 @@ const App: React.FC = () => {
         try {
           const profile = await syncUserProfile(user);
           setCurrentUser(profile);
-          
+
           // NOTE: profile.apiKey is an internal EduQuest identifier (EQ-AI-...),
           // not a Gemini key. It used to be injected into the Google key pool,
           // which replaced the student's real Gemini key and broke every AI call
@@ -202,15 +207,15 @@ const App: React.FC = () => {
   const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean } = {}) => {
     setError(null);
     const requestId = ++researchRequest.current;
-    const finalPrefs: UserPreferences = { 
-      ...userPrefs, 
+    const finalPrefs: UserPreferences = {
+      ...userPrefs,
       aiConfig: aiConfig || undefined,
       apiKeys: apiKeys.length > 0 ? apiKeys : undefined,
       ignoreSystemKeys,
       aiPriority: loadAIPriority(),
     };
     setPrefs(finalPrefs);
-    
+
     // If using Google, ensure API Key is selected
     const isProModel = aiConfig?.model?.toLowerCase()?.includes('pro');
     if (aiConfig?.provider === 'google' && isProModel) {
@@ -244,13 +249,13 @@ const App: React.FC = () => {
       if (requestId !== researchRequest.current) return;
       console.error("Research failed:", err);
       const errorMessage = formatError(err);
-      
+
       if (err.message?.includes("entity was not found") || err.message?.includes("API key")) {
         if (window.aistudio?.openSelectKey) {
           await window.aistudio.openSelectKey();
         }
       }
-      
+
       setError(errorMessage);
       // Only send the student to AI Core when there is no key at all; any other
       // failure is shown on the dashboard so they can retry or add a backup key.
@@ -305,14 +310,14 @@ const App: React.FC = () => {
       if (savedConfig) {
         try {
           const config: AIConfig = sanitizeAIConfig(JSON.parse(savedConfig));
-          
+
           if (config.model === 'gemini-2.5-flash-latest') {
             config.model = 'gemini-3-flash-preview';
             safeSetItem('edu_quest_ai_config', JSON.stringify(config));
           }
-          
+
           setAiConfig(config);
-          
+
           if (savedKeyEntries.length > 0) {
             setApiKeys(savedKeyEntries);
           }
@@ -326,15 +331,38 @@ const App: React.FC = () => {
   }, []);
 
   const handleQuizComplete = async (
-    score: number, 
-    questions: Question[], 
-    userAnswers: (number | null)[], 
+    score: number,
+    questions: Question[],
+    userAnswers: (number | null)[],
     totalOverride?: number,
-    timeSpentSeconds?: number
+    timeSpentSeconds?: number,
+    marked?: string[],
+    seen?: string[]
   ) => {
     const total = totalOverride || questions.length;
     const percentage = Math.round((score / total) * 100);
-    
+
+    // Save the whole paper on the device: questions, solutions, answers, marked ones.
+    const localPaper = makeLocalPaper({
+      examType: prefs?.examType || 'General',
+      className: prefs?.className,
+      language: prefs?.language,
+      subject: selectedTopic?.section || prefs?.subject,
+      section: selectedTopic?.section,
+      topicId: selectedTopic?.id,
+      topicName: selectedTopic?.name || (isMockTest ? `${prefs?.examType} Mock Test` : undefined),
+      mode: isMockTest ? 'mock' : 'practice',
+      score,
+      total,
+      timeSpentSeconds,
+      questions,
+      userAnswers,
+      marked,
+      seen,
+    });
+    setLocalPapers(prev => [localPaper, ...prev]);
+    saveLocalPaper(localPaper).catch(() => {});
+
     // Update and persist topic mastery
     if (selectedTopic) {
       const existing = topicProgress.find(p => p.topicId === selectedTopic.id);
@@ -385,10 +413,10 @@ const App: React.FC = () => {
     }
 
     setLastResult({ score, total });
-    setReviewData({ 
-      questions, 
-      userAnswers, 
-      score, 
+    setReviewData({
+      questions,
+      userAnswers,
+      score,
       total,
       timeSpentSeconds,
       topicId: selectedTopic?.id,
@@ -439,7 +467,7 @@ const App: React.FC = () => {
     return () => setBackButtonHandler(null);
   }, [currentView, syllabus, apiKeys, ignoreSystemKeys]);
 
-  const handleReviewStoredExam = (paper: StoredExamPaper) => {
+  const handleReviewStoredExam = (paper: HistoryPaper) => {
     setReviewData({
       questions: paper.questions,
       userAnswers: paper.userAnswers,
@@ -457,14 +485,33 @@ const App: React.FC = () => {
   };
 
   const handleDeleteStoredExam = async (paperId: string) => {
+    if (paperId.startsWith('local-')) {
+      await deleteLocalPaper(paperId);
+      setLocalPapers(prev => prev.filter(p => p.id !== paperId));
+      return;
+    }
     const success = await deleteExamPaper(paperId);
     if (success && currentUser) {
       loadExamHistory(currentUser.uid);
     }
   };
 
+  // Weak concepts from past papers of this exam, fed into the next paper.
+  const weakConcepts = useMemo(
+    () => (prefs ? findWeakConcepts(localPapers, { examType: prefs.examType }) : []),
+    [localPapers, prefs?.examType]);
+  const pastPaperCount = useMemo(
+    () => (prefs ? localPapers.filter(p => p.examType.toLowerCase() === prefs.examType.toLowerCase()).length : 0),
+    [localPapers, prefs?.examType]);
+  // History: papers on this device, plus cloud papers (web sign-in) not already listed.
+  const historyPapers: HistoryPaper[] = useMemo(() => {
+    const near = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) < 15000;
+    const cloud = examHistory.filter(c => !localPapers.some(l => l.score === c.score && l.total === c.total && near(l.createdAt, c.createdAt)));
+    return [...localPapers, ...cloud].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [localPapers, examHistory]);
+
   return (
-    <Layout 
+    <Layout
       onGoHome={handleGoHome}
       onReviewPaper={() => setCurrentView(View.REVIEW)}
       onOpenHistory={() => setCurrentView(View.HISTORY)}
@@ -485,14 +532,14 @@ const App: React.FC = () => {
         )}
 
         {currentView === View.MODEL_SELECT && (
-          <ModelSelector 
-            onSelect={handleModelSelect} 
+          <ModelSelector
+            onSelect={handleModelSelect}
           />
         )}
 
         {currentView === View.SETUP && (
-          <SetupScreen 
-            onComplete={handleSetupComplete} 
+          <SetupScreen
+            onComplete={handleSetupComplete}
             onChangeAI={() => { setError(null); setCurrentView(View.MODEL_SELECT); }}
             errorMessage={error}
             onDismissError={() => setError(null)}
@@ -502,7 +549,7 @@ const App: React.FC = () => {
         )}
 
         {currentView === View.LOADING && prefs && (
-          <ResearchSyllabusView syllabus={null} prefs={prefs} />
+          <ResearchSyllabusView syllabus={null} prefs={prefs} weakConcepts={weakConcepts} pastPapers={pastPaperCount} />
         )}
 
         {currentView === View.DASHBOARD && syllabus && prefs && (
@@ -522,33 +569,36 @@ const App: React.FC = () => {
               onStartInterview={() => setCurrentView(View.INTERVIEW)}
               onOpenHistory={() => setCurrentView(View.HISTORY)}
               onRefresh={() => { clearCooldowns(); handleSetupComplete(prefs, { refresh: true }); }}
+              weakConcepts={weakConcepts}
+              pastPapers={pastPaperCount}
             />
           )
         )}
 
         {currentView === View.INTERVIEW && prefs && (
-          <InterviewSession 
+          <InterviewSession
             prefs={prefs}
             onBack={handleGoHome}
           />
         )}
 
         {currentView === View.QUIZ && prefs && (
-          <Quiz 
-            topic={selectedTopic} 
+          <Quiz
+            topic={selectedTopic}
             prefs={prefs}
             syllabus={syllabus}
-            isMock={isMockTest} 
+            isMock={isMockTest}
             onComplete={handleQuizComplete}
             onCancel={handleGoHome}
             onOpenSettings={() => setCurrentView(View.MODEL_SELECT)}
+            weakConcepts={weakConcepts}
           />
         )}
 
         {currentView === View.RESULT && lastResult && (
-          <ResultScreen 
-            score={lastResult.score} 
-            total={lastResult.total} 
+          <ResultScreen
+            score={lastResult.score}
+            total={lastResult.total}
             syllabus={syllabus}
             examType={prefs?.examType}
             topicName={reviewData?.topicName || selectedTopic?.name}
@@ -560,7 +610,7 @@ const App: React.FC = () => {
         )}
 
         {currentView === View.REVIEW && reviewData && (
-          <ReviewScreen 
+          <ReviewScreen
             questions={reviewData.questions}
             userAnswers={reviewData.userAnswers}
             score={reviewData.score}
@@ -576,9 +626,9 @@ const App: React.FC = () => {
         )}
 
         {currentView === View.HISTORY && (
-          <ExamHistoryAnalytics 
+          <ExamHistoryAnalytics
             user={currentUser}
-            history={examHistory}
+            history={historyPapers}
             onReviewExam={handleReviewStoredExam}
             onDeleteExam={handleDeleteStoredExam}
           />

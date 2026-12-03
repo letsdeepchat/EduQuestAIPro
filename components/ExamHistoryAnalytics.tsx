@@ -1,26 +1,26 @@
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  AreaChart, 
-  Area, 
-  PieChart, 
-  Pie, 
-  Cell 
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  PieChart,
+  Pie,
+  Cell
 } from 'recharts';
-import { 
-  Brain, 
-  CheckCircle2, 
-  Clock, 
-  Flame, 
-  History, 
-  Layers, 
-  Sparkles, 
-  TrendingUp, 
+import {
+  Brain,
+  CheckCircle2,
+  Clock,
+  Flame,
+  History,
+  Layers,
+  Sparkles,
+  TrendingUp,
   XCircle,
   FileText,
   Trash2,
@@ -28,15 +28,16 @@ import {
   Key,
   Award
 } from 'lucide-react';
-import { StoredExamPaper, UserProfile } from '../firebase';
+import { UserProfile } from '../firebase';
+import type { HistoryPaper } from '../services/localHistory';
 import { formatTime } from '../services/scoringUtils';
 
 interface ExamHistoryAnalyticsProps {
   user: UserProfile | null;
-  history: StoredExamPaper[];
-  onReviewExam: (paper: StoredExamPaper) => void;
+  history: HistoryPaper[];
+  onReviewExam: (paper: HistoryPaper) => void;
   onDeleteExam?: (paperId: string) => void;
-  onTakeExamAgain?: (paper: StoredExamPaper) => void;
+  onTakeExamAgain?: (paper: HistoryPaper) => void;
 }
 
 const COLORS = ['#6366F1', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6', '#3B82F6'];
@@ -85,7 +86,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Header & API Key Identity Badge */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-[2.5rem] p-8 text-white border border-indigo-900/50 shadow-2xl relative overflow-hidden">
+      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-[2rem] p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -94,25 +95,13 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
               <span>Exam Papers & Performance Hub</span>
             </div>
             <h2 className="text-3xl md:text-4xl font-black tracking-tight text-white">
-              {user ? `${user.displayName}'s Analytics` : 'Exam Paper History & Analytics'}
+              Exam history and analytics
             </h2>
             <p className="text-indigo-200 text-sm font-medium">
-              Every attempted exam paper is securely preserved in Firebase Firestore with deep conceptual analytics.
+              Every exam paper you attempt is saved on this device with your answers and full solutions. Nothing is uploaded.
             </p>
           </div>
 
-          {user && (
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 p-4 rounded-2xl flex flex-col gap-1.5 shrink-0 max-w-sm">
-              <div className="flex items-center gap-2 text-indigo-300 text-xs font-black uppercase tracking-wider">
-                <Key className="w-3.5 h-3.5 text-amber-400" />
-                <span>Auto-Assigned Exam API Key</span>
-              </div>
-              <div className="font-mono text-sm font-bold text-amber-300 bg-black/40 px-3 py-1.5 rounded-lg border border-amber-500/20 select-all truncate">
-                {user.apiKey}
-              </div>
-              <span className="text-[10px] text-gray-400">Authenticated via {user.email}</span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -198,7 +187,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                   <XAxis dataKey="attempt" stroke="#94A3B8" fontSize={11} tickLine={false} />
                   <YAxis domain={[0, 100]} stroke="#94A3B8" fontSize={11} tickLine={false} unit="%" />
-                  <Tooltip 
+                  <Tooltip
                     content={({ active, payload }) => {
                       if (active && payload && payload.length) {
                         const d = payload[0].payload;
@@ -237,7 +226,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                   <XAxis dataKey="name" stroke="#94A3B8" fontSize={11} tickLine={false} />
                   <YAxis domain={[0, 100]} stroke="#94A3B8" fontSize={11} tickLine={false} unit="%" />
-                  <Tooltip 
+                  <Tooltip
                     content={({ active, payload }) => {
                       if (active && payload && payload.length) {
                         const d = payload[0].payload;

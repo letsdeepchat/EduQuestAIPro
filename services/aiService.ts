@@ -1595,6 +1595,8 @@ export interface QuestionBatchOptions {
   avoid?: string[];
   /** Per-request timeout (ms) before moving on to the next model/provider. */
   timeoutMs?: number;
+  /** Concepts the student got wrong before: about a third of the batch revises them. */
+  focus?: string[];
 }
 
 export class AIRequestTimeoutError extends Error {
@@ -1670,6 +1672,8 @@ export const normalizeQuestion = (raw: any, idx: number, section?: string): Ques
     reason: cleanText(raw.reason) || undefined,
     steps: steps && steps.length ? steps : undefined,
     diagramPrompt,
+    concept: cleanText(raw.concept ?? raw.topic).slice(0, 80) || undefined,
+    revision: raw.revision === true || raw.revision === 'true' || undefined,
   };
 };
 
@@ -1708,20 +1712,25 @@ const QUESTION_SCHEMA = {
       steps: { type: Type.ARRAY, items: { type: Type.STRING } },
       difficulty: { type: Type.STRING },
       diagramPrompt: { type: Type.STRING },
+      concept: { type: Type.STRING },
+      revision: { type: Type.BOOLEAN },
     },
-    required: ['kind', 'category', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty'],
+    required: ['kind', 'category', 'concept', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty'],
   },
 };
 
-const buildQuestionPrompt = (
+export const buildQuestionPrompt = (
   topic: Topic, prefs: UserPreferences, count: number,
-  syllabus?: SyllabusData | null, sectionName?: string, avoid: string[] = [],
+  syllabus?: SyllabusData | null, sectionName?: string, avoid: string[] = [], focus: string[] = [],
 ) => {
   const year = new Date().getFullYear();
   const syllabusContext = syllabus
     ? `Exam pattern: ${syllabus.examPattern}\nMarking: ${syllabus.negativeMarking}\nAbout the exam: ${String(syllabus.examInfo || '').slice(0, 600)}`
     : '';
   const avoidList = avoid.length ? `\nDo NOT repeat or paraphrase these existing questions:\n${avoid.slice(-25).map(a => `- ${a.slice(0, 90)}`).join('\n')}` : '';
+  const focusList = focus.length
+    ? `\nRevision: this student got these concepts wrong or skipped them before: ${focus.slice(0, 5).map(f => `"${f.slice(0, 80)}"`).join(', ')}. Make about a third of the questions (at least one) new questions on these concepts and set "revision": true on them.`
+    : '';
   return `You write exam questions for ${prefs.examType}${prefs.state ? ` (${prefs.state})` : ''}, ${prefs.className}.
 Topic: "${topic.name}"${prefs.subject ? `, subject ${prefs.subject}` : ''}${sectionName ? `, section "${sectionName}"` : ''}.
 Match the level and style of ${year - 1}-${year} papers. ${syllabusContext}
@@ -1737,9 +1746,11 @@ Return ONLY a JSON array of ${count} questions. No prose, no markdown, no HTML. 
  "explanation": 1-3 sentences on why it is right,
  "steps": short worked steps (for math, numerical and reasoning questions),
  "difficulty": "Easy" | "Medium" | "Hard",
+ "concept": the specific concept tested, 2-6 words, e.g. "Successive percentage change",
+ "revision": true only for revision questions (see below), otherwise omit,
  "diagramPrompt": ONLY if the question cannot be answered without a figure, a one-line description of that figure; otherwise omit}
 
-Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; exactly one correct option.${avoidList}`;
+Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; difficulty about one third each Easy, Medium and Hard; exactly one correct option.${avoidList}${focusList}`;
 };
 
 /**
@@ -1757,7 +1768,7 @@ export async function generateQuestions(
   const timeoutMs = options.timeoutMs ?? 60000;
   const questions = await withProviderFailover(prefs, async (p) => {
     if (options.signal?.aborted) throw new AIAbortedError();
-    const raw = await withTimeout(generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid), timeoutMs, options.signal);
+    const raw = await withTimeout(generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid, options.focus), timeoutMs, options.signal);
     const batch = normalizeQuestionBatch(raw, sectionName, options.avoid);
     if (batch.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
     return batch;
@@ -1771,11 +1782,12 @@ async function generateQuestionsOnce(
   count: number,
   syllabus?: SyllabusData | null,
   sectionName?: string,
-  avoid: string[] = []
+  avoid: string[] = [],
+  focus: string[] = []
 ): Promise<any> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
-  const prompt = buildQuestionPrompt(topic, prefs, count, syllabus, sectionName, avoid);
+  const prompt = buildQuestionPrompt(topic, prefs, count, syllabus, sectionName, avoid, focus);
 
   return callAI(config.provider, prefs, async (apiKey) => {
     if (config.provider === 'google') {

@@ -6,13 +6,16 @@ import { StreamContext } from '../services/questionStream';
 import { useQuestionStream } from './exam/useQuestionStream';
 import { ExamPaperView, ExamSubmission } from './exam/ExamPaperView';
 import { ExamErrorView, ExamLoadingView } from './exam/ExamStatusViews';
+import { focusFor, type WeakConcept } from '../services/weakAreas';
 
 interface QuizProps {
   topic?: Topic;
   prefs: UserPreferences;
   syllabus?: SyllabusData | null;
   isMock?: boolean;
-  onComplete: (score: number, questions: Question[], userAnswers: (number | null)[], totalOverride?: number, timeSpentSeconds?: number) => void;
+  onComplete: (score: number, questions: Question[], userAnswers: (number | null)[], totalOverride?: number, timeSpentSeconds?: number, marked?: string[], seen?: string[]) => void;
+  /** Concepts missed in past papers on this device; revised in this paper. */
+  weakConcepts?: WeakConcept[];
   onCancel: () => void;
   /** Opens AI Core settings from the error screen. */
   onOpenSettings?: () => void;
@@ -23,7 +26,9 @@ interface QuizProps {
  * section in parallel, fills the rest in the background (the section the
  * student is in first) and shows everything in the pre-built exam components.
  */
-const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onComplete, onCancel, onOpenSettings }) => {
+const NO_WEAK: WeakConcept[] = [];
+
+const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onComplete, onCancel, onOpenSettings, weakConcepts = NO_WEAK }) => {
   const [runKey, setRunKey] = useState(0);
   const plan = useMemo(() => planExam(isMock, syllabus, topic?.section || ''), [isMock, syllabus, topic?.section]);
 
@@ -34,9 +39,12 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
     section: 'Mock',
   }, [topic, syllabus?.title, prefs.examType]);
 
-  const generate = useCallback((job: BatchJob, ctx: StreamContext) =>
-    generateQuestions(targetTopic, prefs, job.count, syllabus, isMock && job.section ? job.section : undefined, ctx),
-  [targetTopic, prefs, syllabus, isMock]);
+  // Revision of past mistakes: concepts for the section being written (or this chapter's section).
+  const generate = useCallback((job: BatchJob, ctx: StreamContext) => {
+    const section = isMock && job.section ? job.section : undefined;
+    const focus = focusFor(weakConcepts, section || (isMock ? undefined : topic?.section));
+    return generateQuestions(targetTopic, prefs, job.count, syllabus, section, { ...ctx, focus });
+  }, [targetTopic, prefs, syllabus, isMock, weakConcepts, topic?.section]);
 
   const stream = useQuestionStream(plan.jobs, generate, runKey);
   const { retryFailed: streamRetryFailed, prioritize, questions } = stream;
@@ -51,8 +59,8 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
     streamRetryFailed();
   }, [streamRetryFailed]);
 
-  const submit = useCallback(({ questions: paper, answers, score, total, timeSpentSeconds }: ExamSubmission) => {
-    onComplete(score, paper, answers, total, timeSpentSeconds);
+  const submit = useCallback(({ questions: paper, answers, score, total, timeSpentSeconds, marked, seen }: ExamSubmission) => {
+    onComplete(score, paper, answers, total, timeSpentSeconds, marked, seen);
   }, [onComplete]);
 
   const title = isMock ? (syllabus?.title || `${prefs.examType} Mock Test`) : (topic?.name || 'Practice');
@@ -61,7 +69,16 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
     return <ExamErrorView error={stream.error} onRetry={retry} onBack={onCancel} onOpenSettings={onOpenSettings} />;
   }
   if (stream.phase === 'loading' || questions.length === 0) {
-    return <ExamLoadingView title={title} onCancel={onCancel} />;
+    return (
+      <ExamLoadingView
+        title={title}
+        onCancel={onCancel}
+        examName={prefs.examType}
+        sectionCount={plan.sections.length}
+        weakConcepts={focusFor(weakConcepts, isMock ? undefined : topic?.section, 3)}
+        mock={isMock}
+      />
+    );
   }
   return (
     <ExamPaperView

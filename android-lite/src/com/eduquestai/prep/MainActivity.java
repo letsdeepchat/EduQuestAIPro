@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
     private final Map<String, JSONObject> pendingTts = new HashMap<>();
 
     private JSONObject pendingNotificationPerm;
+    private static final int CANVAS = Color.parseColor("#FAF9F6");
     private JSONObject pendingAudioPerm;
     private JSONObject pendingSpeech;
     private final ArrayList<JSONObject> backButtonListeners = new ArrayList<>();
@@ -90,11 +91,26 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Window w = getWindow();
-        w.setStatusBarColor(Color.parseColor("#4F46E5"));
+        // Warm "Cloud" canvas behind the system bars, with dark icons.
+        w.setStatusBarColor(CANVAS);
+        w.setNavigationBarColor(CANVAS);
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(light, light);
+            }
+        } else {
+            int flags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.getDecorView().setSystemUiVisibility(flags);
+        }
 
         injectedJs = buildInjectedJs();
 
         webView = new WebView(this);
+        webView.setBackgroundColor(CANVAS);
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -116,7 +132,7 @@ public class MainActivity extends Activity {
         // Android 15+ enforces edge-to-edge for targetSdk 35: pad the WebView by
         // the system bar / cutout / keyboard insets so content isn't hidden.
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#4F46E5"));
+        root.setBackgroundColor(CANVAS);
         root.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
@@ -433,7 +449,7 @@ public class MainActivity extends Activity {
                 : new Notification.Builder(this);
             Notification notification = builder
                 .setSmallIcon(R.drawable.ic_stat_notify)
-                .setColor(Color.parseColor("#4F46E5"))
+                .setColor(Color.parseColor("#C96442"))
                 .setContentTitle(n.optString("title"))
                 .setContentText(n.optString("body"))
                 .setStyle(new Notification.BigTextStyle().bigText(n.optString("body")))

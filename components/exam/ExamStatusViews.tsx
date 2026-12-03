@@ -1,10 +1,17 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
+import { GenerationProgress, creep, useElapsed } from '../GenerationProgress';
 import { AlertTriangle, ChevronDown, RotateCcw, Settings2, X } from 'lucide-react';
 import { classifyError, formatError } from '../../services/aiService';
 
 interface ExamLoadingViewProps {
   title: string;
   onCancel: () => void;
+  /** Exam name and number of sections, for the progress briefing. */
+  examName?: string;
+  sectionCount?: number;
+  /** Concepts from past mistakes that this paper revises. */
+  weakConcepts?: string[];
+  mock?: boolean;
 }
 
 const LOADING_STEPS: [number, string][] = [
@@ -13,49 +20,54 @@ const LOADING_STEPS: [number, string][] = [
   [30, 'This model is slow today. Trying a faster one if needed…'],
 ];
 
-/** Shown only until the first few questions are ready, with a skeleton of the paper. */
-export const ExamLoadingView = memo(({ title, onCancel }: ExamLoadingViewProps) => {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const started = Date.now();
-    const id = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+/** Shown only until the first few questions are ready: four stages and rotating tips. */
+export const ExamLoadingView = memo(({ title, onCancel, examName, sectionCount = 1, weakConcepts = [], mock = true }: ExamLoadingViewProps) => {
+  const seconds = useElapsed();
   const message = [...LOADING_STEPS].reverse().find(([at]) => seconds >= at)![1];
+  const sections = Math.max(1, sectionCount);
+  const exam = examName || 'exam';
+  const stages = [
+    'Researching official exam pattern',
+    sections > 1 ? `Structuring ${sections} balanced sections` : 'Structuring a balanced practice set',
+    'Calibrating Easy / Medium / Hard mix',
+    'Preparing starter questions',
+  ];
+  const tips = useMemo(() => [
+    sections > 1
+      ? `Organizing your paper into ${sections} focused sections based on official ${exam} guidelines…`
+      : `Following the official ${exam} pattern for this practice set…`,
+    'Balancing question difficulty across Easy, Medium and Hard (about a third each)…',
+    'Building 4-option MCQs with step-by-step reasoning and concept explanations…',
+    weakConcepts.length
+      ? `Adding revision questions on ${weakConcepts.slice(0, 3).join(', ')} from your past mistakes…`
+      : 'Reviewing your local practice history to reinforce weak topics…',
+    mock && sections > 1
+      ? 'Every section gets its first questions right away, so you can switch sections from the start.'
+      : 'In practice mode the solution appears as soon as you answer.',
+  ], [sections, exam, weakConcepts, mock]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50" aria-busy="true">
-      <header className="shrink-0 border-b border-slate-200 bg-white">
+    <div className="flex h-full min-h-0 flex-col bg-[#FAF9F6]" aria-busy="true">
+      <header className="shrink-0 border-b border-[#E5E2DC] bg-[#FAF9F6]">
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-2">
           <button type="button" onClick={onCancel} aria-label="Cancel" className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 active:bg-slate-100">
             <X className="h-5 w-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold text-slate-900">{title}</h1>
-            <p className="text-[12px] text-slate-500" role="status">{message}</p>
+            <h1 className="truncate text-[16px] font-semibold text-slate-900">{title}</h1>
+            <p className="text-[13px] text-slate-600">{message}</p>
           </div>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1.5 text-[13px] font-semibold tabular-nums text-slate-500">{seconds}s</span>
-        </div>
-        <div className="h-0.5 w-full overflow-hidden bg-slate-100">
-          <div className="h-full w-1/3 animate-[examLoading_1.2s_ease-in-out_infinite] bg-indigo-500" />
         </div>
       </header>
-      <div className="mx-auto w-full max-w-3xl flex-1 space-y-4 px-4 py-5">
-        <div className="flex gap-1.5">
-          <div className="h-6 w-20 animate-pulse rounded-full bg-slate-200" />
-          <div className="h-6 w-14 animate-pulse rounded-full bg-slate-200" />
-        </div>
-        <div className="space-y-2">
-          <div className="h-4 w-full animate-pulse rounded bg-slate-200" />
-          <div className="h-4 w-11/12 animate-pulse rounded bg-slate-200" />
-          <div className="h-4 w-2/3 animate-pulse rounded bg-slate-200" />
-        </div>
-        {[0, 1, 2, 3].map(i => (
-          <div key={i} className="flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3.5">
-            <div className="h-7 w-7 animate-pulse rounded-full bg-slate-100" />
-            <div className="h-3.5 flex-1 animate-pulse rounded bg-slate-100" style={{ maxWidth: `${70 - i * 10}%` }} />
-          </div>
-        ))}
+      <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-5">
+        <GenerationProgress
+          heading={mock ? 'Building your exam paper' : 'Building your practice set'}
+          stages={stages}
+          active={seconds < 1 ? 1 : seconds < 3 ? 2 : 3}
+          tips={tips}
+          seconds={seconds}
+          progress={0.3 + 0.65 * creep(seconds, 8)}
+        />
       </div>
     </div>
   );
@@ -85,7 +97,7 @@ export const ExamErrorView = memo(({ error, onRetry, onBack, onOpenSettings }: E
   const details = formatError(error);
 
   return (
-    <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto bg-slate-50 px-5 py-8">
+    <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto bg-[#FAF9F6] px-5 py-8">
       <div className="w-full max-w-sm text-center">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
           <AlertTriangle className="h-7 w-7" />

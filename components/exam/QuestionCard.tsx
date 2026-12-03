@@ -77,8 +77,9 @@ export const QuestionCard = memo(({ question, number, mode, selected, onSelect, 
 
   return (
     <article className="space-y-4" aria-labelledby={`q-${question.id}`}>
-      {(kindLabel || question.difficulty) && (
+      {(kindLabel || question.difficulty || question.revision) && (
         <div className="flex flex-wrap items-center gap-1.5">
+          {question.revision && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">Revision · from past mistakes</span>}
           {kindLabel && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">{kindLabel}</span>}
           {question.difficulty && (
             <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${DIFFICULTY[difficulty] || 'bg-slate-100 text-slate-600'}`}>{question.difficulty}</span>

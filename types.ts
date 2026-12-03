@@ -104,6 +104,10 @@ export interface Question {
   steps?: string[];
   /** Set only when the question genuinely needs a figure; drawn on demand. */
   diagramPrompt?: string;
+  /** The specific concept tested (a few words), used to find weak areas. */
+  concept?: string;
+  /** True when written as revision of a concept the student got wrong before. */
+  revision?: boolean;
 }
 
 export interface QuizState {

@@ -55,7 +55,7 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 flex items-center gap-2">
+        <label className="text-[11px] font-black uppercase tracking-[0.2em] text-[#5C5A55] flex items-center gap-2">
           <ListOrdered className="w-3 h-3" />
           Failover order
         </label>
@@ -63,16 +63,16 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
           <button
             type="button"
             onClick={onReset}
-            className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-indigo-300 hover:text-white px-2 py-1 rounded-lg border border-white/10 bg-white/5"
+            className="flex items-center gap-1 text-[11px] font-black uppercase tracking-widest text-indigo-700 hover:text-[#1F1E1D] px-2 py-1 rounded-lg border border-[#E5E2DC] bg-white"
           >
             <RotateCcw className="w-3 h-3" />
             Automatic
           </button>
         ) : (
-          <span className="text-[10px] font-black uppercase tracking-widest text-gray-600">Automatic</span>
+          <span className="text-[11px] font-black uppercase tracking-widest text-[#75716A]">Automatic</span>
         )}
       </div>
-      <p className="text-[11px] text-gray-500 leading-snug">
+      <p className="text-[13px] text-[#5C5A55] leading-snug">
         Every request goes to the top model. When its tokens or free limit run out, the next one takes over. Move a model up to use it first, or remove it to never use it.
       </p>
 
@@ -93,26 +93,26 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
               key={`${c.provider}:${c.model}`}
               className={
                 'flex items-center gap-2 rounded-xl border px-2.5 py-2 ' +
-                (i === 0 ? 'bg-indigo-500/10 border-indigo-500/50' : 'bg-white/5 border-white/10') +
+                (i === 0 ? 'bg-indigo-500/10 border-indigo-500/50' : 'bg-white border-[#E5E2DC]') +
                 (!key ? ' opacity-60' : '')
               }
             >
-              <span className="w-5 shrink-0 text-center text-[11px] font-black text-gray-400" aria-hidden="true">{i + 1}</span>
+              <span className="w-5 shrink-0 text-center text-[13px] font-black text-[#5C5A55]" aria-hidden="true">{i + 1}</span>
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-bold text-white leading-tight break-words">{name}</p>
-                <p className={'text-[10px] font-bold leading-tight mt-0.5 break-words ' + (pausedUntil ? 'text-amber-400' : p?.color || 'text-gray-500')}>{notes}</p>
+                <p className="text-[13px] font-bold text-[#1F1E1D] leading-tight break-words">{name}</p>
+                <p className={'text-[11px] font-bold leading-tight mt-0.5 break-words ' + (pausedUntil ? 'text-amber-700' : p?.color || 'text-[#5C5A55]')}>{notes}</p>
               </div>
               <div className="flex shrink-0 gap-1">
                 <button type="button" onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={`Move ${name} up`}
-                  className="w-8 h-8 rounded-lg border border-white/10 bg-white/5 flex items-center justify-center text-gray-300 hover:text-white disabled:opacity-25">
+                  className="w-8 h-8 rounded-lg border border-[#E5E2DC] bg-white flex items-center justify-center text-[#45433F] hover:text-[#1F1E1D] disabled:opacity-25">
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
                 <button type="button" onClick={() => move(i, i + 1)} disabled={i === items.length - 1} aria-label={`Move ${name} down`}
-                  className="w-8 h-8 rounded-lg border border-white/10 bg-white/5 flex items-center justify-center text-gray-300 hover:text-white disabled:opacity-25">
+                  className="w-8 h-8 rounded-lg border border-[#E5E2DC] bg-white flex items-center justify-center text-[#45433F] hover:text-[#1F1E1D] disabled:opacity-25">
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
                 <button type="button" onClick={() => onChange(items.filter((_, k) => k !== i))} disabled={items.length === 1} aria-label={`Remove ${name}`}
-                  className="w-8 h-8 rounded-lg border border-white/10 bg-white/5 flex items-center justify-center text-gray-400 hover:text-red-300 disabled:opacity-25">
+                  className="w-8 h-8 rounded-lg border border-[#E5E2DC] bg-white flex items-center justify-center text-[#5C5A55] hover:text-red-600 disabled:opacity-25">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -126,27 +126,27 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
           aria-label="Provider to add"
           value={addProvider}
           onChange={e => { setAddProvider(e.target.value as AIProvider); setAddModel(''); }}
-          className="min-w-0 bg-white/5 border border-white/10 rounded-xl px-2 py-2 text-[12px] font-bold focus:outline-none focus:border-indigo-500"
+          className="min-w-0 bg-white border border-[#E5E2DC] rounded-xl px-2 py-2 text-[13px] font-bold focus:outline-none focus:border-indigo-500"
         >
-          {providers.map(p => <option key={p.id} value={p.id} className="bg-[#1a1a1a] text-white">{p.shortName}</option>)}
+          {providers.map(p => <option key={p.id} value={p.id} className="bg-white text-[#1F1E1D]">{p.shortName}</option>)}
         </select>
         <select
           aria-label="Model to add"
           value={addModelId}
           onChange={e => setAddModel(e.target.value)}
           disabled={!addable.length}
-          className="min-w-0 bg-white/5 border border-white/10 rounded-xl px-2 py-2 text-[12px] font-bold focus:outline-none focus:border-indigo-500 disabled:opacity-40"
+          className="min-w-0 bg-white border border-[#E5E2DC] rounded-xl px-2 py-2 text-[13px] font-bold focus:outline-none focus:border-indigo-500 disabled:opacity-40"
         >
           {addable.length
-            ? addable.map(m => <option key={m.id} value={m.id} className="bg-[#1a1a1a] text-white">{m.name}</option>)
-            : <option value="" className="bg-[#1a1a1a] text-white">All added</option>}
+            ? addable.map(m => <option key={m.id} value={m.id} className="bg-white text-[#1F1E1D]">{m.name}</option>)
+            : <option value="" className="bg-white text-[#1F1E1D]">All added</option>}
         </select>
         <button
           type="button"
           disabled={!addModelId}
           onClick={() => onChange([...items, { provider: addProvider, model: addModelId }])}
           aria-label="Add model to the order"
-          className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-30 flex items-center justify-center"
+          className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-30 flex items-center justify-center"
         >
           <Plus className="w-4 h-4" />
         </button>

@@ -18,6 +18,10 @@ export interface ExamSubmission {
   score: number;
   total: number;
   timeSpentSeconds: number;
+  /** Ids of questions marked for review (low confidence). */
+  marked: string[];
+  /** Ids of questions the student opened (a skipped one they saw counts as a miss). */
+  seen: string[];
 }
 
 interface ExamPaperViewProps {
@@ -76,8 +80,8 @@ export const ExamPaperView = memo(({
   const currentSection = waitingSection ?? entry?.section ?? '';
 
   // Latest values for callbacks that must stay stable (timer, memoised children).
-  const live = useRef({ entries, answers, pending, pos, waitingSection, paper });
-  live.current = { entries, answers, pending, pos, waitingSection, paper };
+  const live = useRef({ entries, answers, pending, pos, waitingSection, paper, marked, visited });
+  live.current = { entries, answers, pending, pos, waitingSection, paper, marked, visited };
 
   // First questions arrived, or the section being waited for got its questions.
   useEffect(() => {
@@ -116,7 +120,7 @@ export const ExamPaperView = memo(({
   const finish = useCallback(() => {
     if (submitted.current) return;
     submitted.current = true;
-    const { entries: list, answers: ans, pending: still } = live.current;
+    const { entries: list, answers: ans, pending: still, marked: flagged, visited: opened } = live.current;
     const qs = list.map(e => e.question);
     onSubmit({
       questions: qs,
@@ -124,6 +128,8 @@ export const ExamPaperView = memo(({
       score: qs.reduce((n, q) => n + (ans[q.id] === q.correctAnswer ? 1 : 0), 0),
       total: qs.length + still,
       timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)),
+      marked: qs.filter(q => flagged[q.id]).map(q => q.id),
+      seen: qs.filter(q => opened[q.id] || ans[q.id] !== undefined).map(q => q.id),
     });
   }, [onSubmit]);
 

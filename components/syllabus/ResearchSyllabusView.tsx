@@ -1,5 +1,7 @@
-import React, { Suspense, lazy, memo, useEffect, useMemo, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import React, { Suspense, lazy, memo, useMemo } from 'react';
+import { RotateCcw, Target } from 'lucide-react';
+import { GenerationProgress, creep, stageAt, useElapsed } from '../GenerationProgress';
+import type { WeakConcept } from '../../services/weakAreas';
 import { SyllabusData, Topic, TopicProgress, UserPreferences } from '../../types';
 import { NotificationReminder } from '../NotificationReminder';
 import { Card, CardTitle, ExamOverviewCard, ExamPatternCard, MarksBreakdownCard, SourcesCard, StudyPlanCard } from './SyllabusCards';
@@ -19,18 +21,46 @@ interface ResearchSyllabusViewProps {
   onStartInterview?: () => void;
   onOpenHistory?: () => void;
   onRefresh?: () => void;
+  /** Concepts missed in past papers on this device (revised in the next exam). */
+  weakConcepts?: WeakConcept[];
+  /** Number of papers saved on this device. */
+  pastPapers?: number;
 }
 
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
 
-const ResearchStatus = () => {
-  const [s, setS] = useState(0);
-  useEffect(() => {
-    const started = Date.now();
-    const id = window.setInterval(() => setS(Math.floor((Date.now() - started) / 1000)), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  return <>{s < 20 ? 'Researching the official syllabus' : 'Still researching, checking official sources'}… {s}s</>;
+const SYLLABUS_STAGES = [
+  'Researching official exam pattern',
+  'Structuring balanced sections',
+  'Calibrating Easy / Medium / Hard mix',
+  'Preparing chapters and your study plan',
+];
+
+/** Four-stage progress with rotating briefing cards while the syllabus is researched. */
+const ResearchProgress = ({ exam, pastPapers = 0, weak = [] }: { exam: string; pastPapers?: number; weak?: WeakConcept[] }) => {
+  const s = useElapsed();
+  const tips = useMemo(() => [
+    `Searching official ${exam} notices and syllabus documents…`,
+    'Organizing your syllabus into focused sections based on official exam guidelines…',
+    'Balancing question difficulty across Easy, Medium and Hard (about a third each)…',
+    'Building 4-option MCQs with step-by-step reasoning and concept explanations…',
+    pastPapers > 0
+      ? weak.length
+        ? `Reviewing your ${pastPapers} past ${pastPapers === 1 ? 'paper' : 'papers'} on this device: your next test will revise ${weak.slice(0, 3).map(w => w.concept).join(', ')}…`
+        : `Reviewing your ${pastPapers} past ${pastPapers === 1 ? 'paper' : 'papers'} on this device to reinforce weak topics…`
+      : 'Reviewing your local practice history to reinforce weak topics…',
+    'Tip: a syllabus researched in the last 7 days opens instantly next time.',
+  ], [exam, pastPapers, weak]);
+  return (
+    <GenerationProgress
+      heading={s < 25 ? 'Researching the official syllabus…' : 'Still researching, checking official sources…'}
+      stages={SYLLABUS_STAGES}
+      active={stageAt(s, [0, 8, 16, 24])}
+      tips={tips}
+      seconds={s}
+      progress={creep(s, 20)}
+    />
+  );
 };
 
 /**
@@ -38,7 +68,7 @@ const ResearchStatus = () => {
  * (normalised by services/syllabus.ts), so the page appears at once: while
  * research runs, the same cards show placeholders, then fill in place.
  */
-export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh }: ResearchSyllabusViewProps) => {
+export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh, weakConcepts = [], pastPapers = 0 }: ResearchSyllabusViewProps) => {
   const mastery = useMemo(() => new Map(topicProgress.map(p => [p.topicId, p.masteryLevel])), [topicProgress]);
 
   const reviewTopics = useMemo(() => {
@@ -55,10 +85,10 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-3 pb-10 sm:space-y-4" aria-busy={!syllabus}>
+      {!syllabus && <ResearchProgress exam={prefs.examType} pastPapers={pastPapers} weak={weakConcepts} />}
       <ExamOverviewCard
         syllabus={syllabus}
         examLabel={examLabel}
-        status={syllabus ? undefined : <ResearchStatus />}
         onStartMock={onStartMock}
         onStartInterview={onStartInterview}
         onOpenHistory={onOpenHistory}
@@ -66,6 +96,23 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
         showInterview={!!syllabus && (syllabus.hasInterview || prefs.className === 'Interview Practice')}
         researchedAt={researchedAt}
       />
+
+      {syllabus && weakConcepts.length > 0 && (
+        <Card className="border-[#F0C7B3] bg-[#FCF3EE]">
+          <CardTitle icon={Target}>From your past mistakes</CardTitle>
+          <p className="-mt-1 mb-3 text-[13px] leading-snug text-slate-600">
+            Your next test adds revision questions on these concepts, based on {pastPapers} {pastPapers === 1 ? 'paper' : 'papers'} saved on this device.
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {weakConcepts.slice(0, 6).map(w => (
+              <li key={`${w.section}|${w.concept}`} className="rounded-full border border-[#F0C7B3] bg-white px-3 py-1.5 text-[13px] font-medium text-slate-800">
+                {w.concept}
+                <span className="ml-1.5 text-[12px] text-[#C96442]">{w.misses >= 1 ? `${Math.floor(w.misses)} missed` : 'unsure'}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {syllabus && (
         <NotificationReminder syllabus={syllabus} topicProgress={topicProgress} onStartPractice={onStartPractice || (() => {})} />

@@ -16,23 +16,23 @@ interface ModelSelectorProps {
   onSelect: (config: AIConfig, allKeys: AIKeyEntry[]) => void;
 }
 
-const PROVIDERS: { 
-  id: AIProvider; 
-  name: string; 
+const PROVIDERS: {
+  id: AIProvider;
+  name: string;
   shortName: string;
-  icon: any; 
-  color: string; 
+  icon: any;
+  color: string;
   keyUrl: string;
   envVar: string;
   baseURL?: string;
-  models: { id: string; name: string; desc: string }[] 
+  models: { id: string; name: string; desc: string }[]
 }[] = [
   {
     id: 'google',
     name: 'Google Gemini',
     shortName: 'Gemini',
     icon: Sparkles,
-    color: 'text-blue-400',
+    color: 'text-blue-600',
     keyUrl: 'https://aistudio.google.com/app/apikey',
     envVar: 'GEMINI_API_KEY',
     models: [
@@ -47,7 +47,7 @@ const PROVIDERS: {
     name: 'OpenRouter',
     shortName: 'OpenRouter',
     icon: Shuffle,
-    color: 'text-violet-400',
+    color: 'text-violet-600',
     keyUrl: 'https://openrouter.ai/settings/keys',
     envVar: 'OPENROUTER_API_KEY',
     models: [
@@ -61,7 +61,7 @@ const PROVIDERS: {
     name: 'Anthropic Claude',
     shortName: 'Claude',
     icon: Cpu,
-    color: 'text-orange-400',
+    color: 'text-orange-600',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     envVar: 'ANTHROPIC_API_KEY',
     models: [
@@ -75,7 +75,7 @@ const PROVIDERS: {
     name: 'OpenAI GPT',
     shortName: 'OpenAI',
     icon: Zap,
-    color: 'text-emerald-400',
+    color: 'text-emerald-700',
     keyUrl: 'https://platform.openai.com/api-keys',
     envVar: 'OPENAI_API_KEY',
     models: [
@@ -219,7 +219,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
     const savedKeys = localStorage.getItem('edu_quest_all_keys');
     const savedIgnore = localStorage.getItem('edu_quest_ignore_system_keys');
-    
+
     if (savedIgnore) {
       setIgnoreSystemKeys(savedIgnore === 'true');
     }
@@ -384,29 +384,29 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   const currentModel = currentProvider?.models.find(m => m.id === selectedModelId);
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white flex items-start lg:items-center justify-center -mx-4 -my-3 sm:m-0 px-3 py-5 sm:p-6 rounded-none sm:rounded-3xl font-sans">
+    <div className="w-full min-w-0 text-[#1F1E1D] flex items-start lg:items-center justify-center py-2 sm:p-6 font-sans">
       <div className="max-w-6xl w-full min-w-0 grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-12 items-start">
-        
+
         {/* Left Side: Model Selection */}
         <div className="lg:col-span-2 min-w-0 space-y-6 lg:space-y-8 lg:sticky lg:top-6">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-bold uppercase tracking-widest">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 text-[13px] font-bold uppercase tracking-widest">
               <Globe className="w-3 h-3" />
               Intelligence Hub
             </div>
-            <h1 className="text-4xl sm:text-5xl font-black tracking-tighter leading-[0.9] uppercase">
+            <h1 className="font-display text-[32px] sm:text-5xl font-extrabold tracking-[-0.02em] leading-[1.05] uppercase text-[#1F1E1D]">
               Configure <span className="text-indigo-500">AI Core</span>
             </h1>
-            <p className="text-gray-400 text-base sm:text-lg font-medium leading-relaxed">
+            <p className="text-[#5C5A55] text-base sm:text-lg font-medium leading-relaxed">
               Add keys for Gemini, OpenRouter, Claude or OpenAI. One key is enough. When a model runs out of tokens or hits a limit, the app switches to the next model or provider.
             </p>
           </div>
 
           <FreeKeyGuide />
 
-          <div className="bg-white/5 border border-white/10 rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 space-y-6 backdrop-blur-xl">
+          <div className="bg-white border border-[#E5E2DC] rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 space-y-6 shadow-[0_1px_2px_rgba(31,30,29,0.04)]">
             <div className="space-y-4">
-              <label className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 flex items-center gap-2">
+              <label className="text-[11px] font-black uppercase tracking-[0.2em] text-[#5C5A55] flex items-center gap-2">
                 <Zap className="w-3 h-3" />
                 Primary Provider
               </label>
@@ -423,15 +423,15 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     aria-label={`Select ${p.name} as primary provider`}
                     className={cn(
                       "flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 rounded-xl border transition-all text-left relative group min-w-0",
-                      selectedProvider === p.id 
-                        ? "bg-indigo-500/10 border-indigo-500 text-white" 
-                        : "bg-white/5 border-white/10 text-gray-500 hover:border-white/20"
+                      selectedProvider === p.id
+                        ? "bg-indigo-500/10 border-indigo-500 text-[#1F1E1D]"
+                        : "bg-white border-[#E5E2DC] text-[#5C5A55] hover:border-[#D4D0C8]"
                     )}
                   >
-                    <p.icon className={cn("w-4 h-4", selectedProvider === p.id ? p.color : "text-gray-600")} />
-                    <span className="text-xs font-bold">{p.name}</span>
+                    <p.icon className={cn("w-4 h-4", selectedProvider === p.id ? p.color : "text-[#75716A]")} />
+                    <span className="text-[13px] font-bold">{p.name}</span>
                     { (keys[p.id] || getEnvKey(p.id)) && (
-                      <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-[#050505] shadow-lg shadow-green-500/20" />
+                      <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-[#FAF9F6] shadow-lg shadow-green-500/20" />
                     )}
                   </button>
                 ))}
@@ -439,40 +439,40 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
             </div>
 
             <div className="space-y-4">
-              <label className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 flex items-center gap-2">
+              <label className="text-[11px] font-black uppercase tracking-[0.2em] text-[#5C5A55] flex items-center gap-2">
                 <Cpu className="w-3 h-3" />
                 Capabilities & Tools
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <div className={cn(
                   "p-4 rounded-2xl border flex items-center gap-3 transition-all",
-                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white/5 border-white/10 opacity-50"
+                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white border-[#E5E2DC] opacity-50"
                 )}>
                   <div className="w-8 h-8 rounded-xl bg-blue-500/20 flex items-center justify-center">
-                    <Globe className="w-4 h-4 text-blue-400" />
+                    <Globe className="w-4 h-4 text-blue-600" />
                   </div>
                   <div>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-white">Search</p>
-                    <p className="text-[8px] font-bold text-gray-500">Web Research</p>
+                    <p className="text-[11px] font-black uppercase tracking-widest text-[#1F1E1D]">Search</p>
+                    <p className="text-[11px] font-bold text-[#5C5A55]">Web Research</p>
                   </div>
                 </div>
                 <div className={cn(
                   "p-4 rounded-2xl border flex items-center gap-3 transition-all",
-                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white/5 border-white/10 opacity-50"
+                  selectedProvider === 'google' ? "bg-indigo-500/10 border-indigo-500/20" : "bg-white border-[#E5E2DC] opacity-50"
                 )}>
                   <div className="w-8 h-8 rounded-xl bg-purple-500/20 flex items-center justify-center">
-                    <Sparkles className="w-4 h-4 text-purple-400" />
+                    <Sparkles className="w-4 h-4 text-purple-600" />
                   </div>
                   <div>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-white">Image Gen</p>
-                    <p className="text-[8px] font-bold text-gray-500">Visuals</p>
+                    <p className="text-[11px] font-black uppercase tracking-widest text-[#1F1E1D]">Image Gen</p>
+                    <p className="text-[11px] font-bold text-[#5C5A55]">Visuals</p>
                   </div>
                 </div>
               </div>
             </div>
 
             <div className="space-y-4">
-              <label className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 flex items-center gap-2">
+              <label className="text-[11px] font-black uppercase tracking-[0.2em] text-[#5C5A55] flex items-center gap-2">
                 <Cpu className="w-3 h-3" />
                 Default Architecture
               </label>
@@ -485,30 +485,30 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     markModelChosen();
                     promote(selectedProvider, e.target.value);
                   }}
-                  className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold appearance-none focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
+                  className="w-full bg-white border border-[#E5E2DC] rounded-2xl px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold appearance-none focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                 >
                   {!modelsFor(selectedProvider).some(m => m.id === selectedModelId) && (
-                    <option value={selectedModelId} className="bg-[#1a1a1a] text-white">{selectedModelId}</option>
+                    <option value={selectedModelId} className="bg-white text-[#1F1E1D]">{selectedModelId}</option>
                   )}
                   {modelsFor(selectedProvider).map((m, i) => (
-                    <option key={m.id} value={m.id} className="bg-[#1a1a1a] text-white">
+                    <option key={m.id} value={m.id} className="bg-white text-[#1F1E1D]">
                       {m.name}{selectedProvider === 'google' && liveGemini.length && i === 0 ? ' · newest' : ''}
                     </option>
                   ))}
                 </select>
-                <div className="absolute right-6 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
+                <div className="absolute right-6 top-1/2 -translate-y-1/2 pointer-events-none text-[#5C5A55]">
                   <ChevronRight className="w-4 h-4 rotate-90" />
                 </div>
               </div>
               {selectedProvider === 'google' && (
-                <p className="text-[11px] text-gray-500 leading-snug">
+                <p className="text-[13px] text-[#5C5A55] leading-snug">
                   {liveGemini.length
                     ? `${liveGemini.length} models your key can use, loaded live from Google, newest first.${modelTouched ? '' : ' The newest model that answers your key is used.'}`
                     : 'Add and test a Gemini key to load the live list of models your key can use.'}
                 </p>
               )}
               {selectedProvider === 'openrouter' && (
-                <p className="text-[11px] text-gray-500 leading-snug">
+                <p className="text-[13px] text-[#5C5A55] leading-snug">
                   {liveOpenRouter.length ? `${liveOpenRouter.length} free models loaded live from OpenRouter. ` : ''}
                   Only free models are listed and used, so OpenRouter never charges you. The free router picks a free model for each request; if a model hits its limit, the app tries other free models next.
                 </p>
@@ -516,7 +516,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
             </div>
           </div>
 
-          <div className="bg-white/5 border border-white/10 rounded-3xl sm:rounded-[2rem] p-4 sm:p-8 backdrop-blur-xl">
+          <div className="bg-white border border-[#E5E2DC] rounded-3xl sm:rounded-[2rem] p-4 sm:p-8 shadow-[0_1px_2px_rgba(31,30,29,0.04)]">
             <AIPriorityList
               items={orderList}
               custom={priority.length > 0}
@@ -531,17 +531,16 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
         </div>
 
         {/* Right Side: Multi-Key Input */}
-        <div className="lg:col-span-3 min-w-0 bg-white/5 border border-white/10 rounded-3xl sm:rounded-[3rem] p-4 sm:p-10 space-y-6 sm:space-y-8 backdrop-blur-xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/5 rounded-full -mr-48 -mt-48 blur-3xl pointer-events-none" />
-          
+        <div className="lg:col-span-3 min-w-0 bg-white border border-[#E5E2DC] rounded-3xl sm:rounded-[2.5rem] p-4 sm:p-10 space-y-6 sm:space-y-8 relative overflow-hidden shadow-[0_1px_2px_rgba(31,30,29,0.04)]">
+
           <div className="relative z-10 space-y-6 sm:space-y-8">
             <div className="space-y-3">
               <div>
-                <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight">API Key Management</h2>
-                <p className="text-xs text-gray-500 font-medium">One key per provider. If one runs out, requests switch to the next.</p>
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-tight">API Key Management</h2>
+                <p className="text-[13px] text-[#5C5A55] font-medium">One key per provider. If one runs out, requests switch to the next.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 whitespace-nowrap">
+                <div className="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black uppercase tracking-widest flex items-center gap-1.5">
                   <CheckCircle2 className="w-3 h-3" />
                   Smart Routing Enabled
                 </div>
@@ -549,10 +548,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   type="button"
                   onClick={() => setIgnoreSystemKeys(!ignoreSystemKeys)}
                   className={cn(
-                    "px-3 py-1.5 rounded-full border text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 whitespace-nowrap",
-                    ignoreSystemKeys 
-                      ? "bg-amber-500/10 border-amber-500/50 text-amber-500" 
-                      : "bg-white/5 border-white/10 text-gray-400 hover:border-white/20"
+                    "px-3 py-1.5 rounded-full border text-[11px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5",
+                    ignoreSystemKeys
+                      ? "bg-amber-500/10 border-amber-500/50 text-amber-700"
+                      : "bg-white border-[#E5E2DC] text-[#5C5A55] hover:border-[#D4D0C8]"
                   )}
                 >
                   <Shield className="w-3 h-3" />
@@ -570,11 +569,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                 const inputId = `api-key-${p.id}`;
 
                 return (
-                  <div key={p.id} className="bg-white/5 border border-white/10 rounded-2xl p-3 sm:p-4 space-y-3 hover:bg-white/[0.07] transition-colors">
+                  <div key={p.id} className="bg-[#FAF9F6] border border-[#E5E2DC] rounded-2xl p-3 sm:p-4 space-y-3 hover:border-[#D4D0C8] transition-colors">
                     {/* Row 1: provider + actions */}
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={inputId} className="flex items-center gap-2 sm:gap-3 min-w-0">
-                        <span className={cn("p-2 rounded-lg bg-white/5 shrink-0", p.color)}>
+                        <span className={cn("p-2 rounded-lg bg-white shrink-0", p.color)}>
                           <p.icon className="w-4 h-4" />
                         </span>
                         <span className="text-[13px] sm:text-sm font-black uppercase tracking-tighter sm:tracking-tight truncate">
@@ -583,7 +582,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                         </span>
                       </label>
                       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                        <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white whitespace-nowrap">
+                        <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[13px] font-bold text-indigo-700 hover:text-[#1F1E1D] whitespace-nowrap">
                           Get key <ExternalLink className="w-3 h-3" />
                         </a>
                         {testingKeys[p.id] ? (
@@ -595,12 +594,12 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                             type="button"
                             onClick={() => handleTestKey(p.id)}
                             disabled={!hasKey}
-                            className="flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 text-[10px] font-black uppercase tracking-widest text-gray-300 transition-all"
+                            className="flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-lg bg-white hover:bg-[#F4F3EE] disabled:opacity-40 text-[11px] font-black uppercase tracking-widest text-[#45433F] transition-all"
                             title="Test API key"
                           >
                             <span className={cn(
                               "w-2 h-2 rounded-full",
-                              result ? (result.valid ? "bg-green-500" : "bg-red-500") : hasKey ? "bg-emerald-500/60" : "bg-gray-600"
+                              result ? (result.valid ? "bg-green-500" : "bg-red-500") : hasKey ? "bg-emerald-500/60" : "bg-[#D4D0C8]"
                             )} />
                             Test
                           </button>
@@ -621,15 +620,15 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                         autoCorrect="off"
                         spellCheck={false}
                         className={cn(
-                          "w-full bg-black/30 border border-white/10 rounded-xl pl-4 pr-11 py-3 text-xs font-mono focus:outline-none focus:border-indigo-500/60 transition-all text-ellipsis",
-                          hasEnv && !keys[p.id] && "text-emerald-400/70 italic"
+                          "w-full bg-white border border-[#E5E2DC] rounded-xl pl-4 pr-11 py-3 text-[14px] font-mono focus:outline-none focus:border-indigo-500/60 transition-all text-ellipsis",
+                          hasEnv && !keys[p.id] && "text-emerald-700/80 italic"
                         )}
                       />
                       <button
                         type="button"
                         onClick={() => toggleShowKey(p.id)}
                         aria-label={showKeys[p.id] ? "Hide API Key" : "Show API Key"}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-gray-500 hover:text-white transition-colors"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#5C5A55] hover:text-[#1F1E1D] transition-colors"
                       >
                         {showKeys[p.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -650,11 +649,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                           <p
                             aria-live="polite"
                             className={cn(
-                              "text-[11px] leading-4 font-semibold break-words",
+                              "text-[13px] leading-4 font-semibold break-words",
                               !open && "line-clamp-2",
-                              !result && "text-gray-500",
-                              result?.valid && "text-green-400",
-                              result && !result.valid && "text-red-400"
+                              !result && "text-[#5C5A55]",
+                              result?.valid && "text-green-700",
+                              result && !result.valid && "text-red-600"
                             )}
                           >
                             {text}
@@ -663,7 +662,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                             <button
                               type="button"
                               onClick={() => setExpanded(prev => ({ ...prev, [p.id]: !open }))}
-                              className="mt-0.5 text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-white"
+                              className="mt-0.5 text-[11px] font-black uppercase tracking-widest text-[#5C5A55] hover:text-[#1F1E1D]"
                             >
                               {open ? 'Less' : 'Full reply'}
                             </button>
@@ -677,13 +676,13 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
             </div>
 
             <div className="p-4 sm:p-6 rounded-3xl bg-indigo-500/10 border border-indigo-500/20 flex items-start gap-3 sm:gap-4">
-              <AlertCircle className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
+              <AlertCircle className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
               <div className="space-y-2 min-w-0">
-                <h4 className="text-xs font-black uppercase tracking-widest text-indigo-400">Privacy &amp; auto-switching</h4>
-                <p className="text-[12px] text-gray-400 leading-relaxed">
-                  Keys are stored <span className="text-white font-bold">only on this device</span> and are sent only to the provider they belong to.
+                <h4 className="text-[13px] font-black uppercase tracking-widest text-indigo-600">Privacy &amp; auto-switching</h4>
+                <p className="text-[13px] text-[#5C5A55] leading-relaxed">
+                  Keys are stored <span className="text-[#1F1E1D] font-bold">only on this device</span> and are sent only to the provider they belong to.
                 </p>
-                <p className="text-[12px] text-gray-400 leading-relaxed">
+                <p className="text-[13px] text-[#5C5A55] leading-relaxed">
                   Models are used in your failover order, top first. If one runs out of tokens or credit, or a key stops working, the same request moves to the next model in the list.
                 </p>
               </div>
@@ -693,7 +692,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               <button
                 onClick={handleSubmit}
                 disabled={isValidating}
-                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black uppercase tracking-wider text-xs sm:text-sm whitespace-nowrap py-3.5 sm:py-4 px-4 rounded-2xl transition-all shadow-2xl hover:-translate-y-0.5 flex items-center justify-center gap-2 group"
+                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black uppercase tracking-wider text-[13px] sm:text-sm text-center py-3.5 sm:py-4 px-4 rounded-2xl transition-all shadow-[0_6px_16px_rgba(201,100,66,0.25)] hover:-translate-y-0.5 flex items-center justify-center gap-2 group"
               >
                 {isValidating ? (
                   <>
@@ -709,7 +708,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               </button>
 
               {hasSavedConfig && !isValidating && (
-                <button 
+                <button
                   onClick={() => {
                     const savedConfig = localStorage.getItem('edu_quest_ai_config');
                     const savedKeys = localStorage.getItem('edu_quest_all_keys');
@@ -726,15 +725,15 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                       onSelect(config, allKeys);
                     }
                   }}
-                  className="w-full bg-white/5 border border-white/10 text-white py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest whitespace-nowrap hover:bg-white/10 transition-all flex items-center justify-center gap-2"
+                  className="w-full bg-white border border-[#E5E2DC] text-[#1F1E1D] py-3 px-4 rounded-2xl font-black text-[13px] uppercase tracking-widest text-center hover:bg-[#F4F3EE] transition-all flex items-center justify-center gap-2"
                 >
-                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <Sparkles className="w-4 h-4 text-amber-700" />
                   Resume Previous Session
                 </button>
               )}
 
               {submitError && (
-                <p role="alert" className="text-[12px] leading-snug font-semibold text-red-400 px-1">{submitError}</p>
+                <p role="alert" className="text-[13px] leading-snug font-semibold text-red-600 px-1">{submitError}</p>
               )}
             </div>
           </div>

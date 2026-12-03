@@ -486,7 +486,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
       {/* ============================================================ */}
       {/* SUMMARY VIEW: KEY METRICS BANNER */}
       {/* ============================================================ */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-[2.5rem] p-6 md:p-8 text-white shadow-xl relative overflow-hidden border border-indigo-900/40">
+      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-[2rem] p-6 md:p-8 text-white shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full -mr-40 -mt-40 blur-3xl pointer-events-none"></div>
         <div className="absolute bottom-0 left-0 w-60 h-60 bg-blue-500/10 rounded-full -ml-30 -mb-30 blur-2xl pointer-events-none"></div>
 

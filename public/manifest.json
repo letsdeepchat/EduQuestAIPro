@@ -4,8 +4,8 @@
   "description": "AI-Powered Exam Preparation Platform",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#4f46e5",
+  "background_color": "#FAF9F6",
+  "theme_color": "#FAF9F6",
   "icons": [
     {
       "src": "https://picsum.photos/seed/edu/192/192",

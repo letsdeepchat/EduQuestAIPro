@@ -110,7 +110,7 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
         </div>
 
         {syllabus && (
-          <div className="bg-slate-900 rounded-[3rem] p-8 text-white shadow-2xl space-y-6 text-left relative overflow-hidden">
+          <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-[2rem] p-6 sm:p-8 text-white shadow-lg space-y-6 text-left relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full -mr-16 -mt-16 blur-2xl"></div>
             <h3 className="text-lg font-black uppercase tracking-widest text-indigo-400 border-b border-white/10 pb-4">Exam Insights</h3>
             
