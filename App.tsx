@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen from './components/SetupScreen';
-import Dashboard from './components/Dashboard';
+import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
+import { cacheSyllabus, getCachedSyllabus } from './services/syllabus';
 import Quiz from './components/Quiz';
 import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
@@ -11,7 +12,7 @@ import ModelSelector from './components/ModelSelector';
 import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
-import { clearCooldowns, fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
+import { clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
 import { 
   loadTopicProgressFromStorage, 
   saveTopicProgressToStorage, 
@@ -86,6 +87,8 @@ const App: React.FC = () => {
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [syllabus, setSyllabus] = useState<SyllabusData | null>(null);
+  const [researchedAt, setResearchedAt] = useState<number | undefined>();
+  const researchRequest = useRef(0);
   const [selectedTopic, setSelectedTopic] = useState<Topic | undefined>();
   const [isMockTest, setIsMockTest] = useState(false);
   const [lastResult, setLastResult] = useState<{ score: number; total: number } | null>(null);
@@ -187,7 +190,7 @@ const App: React.FC = () => {
 
   const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[]) => {
     setError(null);
-    setAiConfig(config);
+    setAiConfig(sanitizeAIConfig(config));
     setApiKeys(allKeys);
     const savedIgnore = safeGetItem('edu_quest_ignore_system_keys');
     if (savedIgnore) {
@@ -196,13 +199,15 @@ const App: React.FC = () => {
     setCurrentView(View.SETUP);
   };
 
-  const handleSetupComplete = async (userPrefs: UserPreferences) => {
+  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean } = {}) => {
     setError(null);
+    const requestId = ++researchRequest.current;
     const finalPrefs: UserPreferences = { 
       ...userPrefs, 
       aiConfig: aiConfig || undefined,
       apiKeys: apiKeys.length > 0 ? apiKeys : undefined,
-      ignoreSystemKeys
+      ignoreSystemKeys,
+      aiPriority: loadAIPriority(),
     };
     setPrefs(finalPrefs);
     
@@ -217,15 +222,26 @@ const App: React.FC = () => {
       }
     }
 
+    // Same exam researched in the last 7 days: show it at once (Refresh researches again).
+    const cached = options.refresh ? null : getCachedSyllabus(finalPrefs);
+    if (cached) {
+      setSyllabus(cached.data);
+      setResearchedAt(cached.at);
+      setCurrentView(View.DASHBOARD);
+      return;
+    }
+
+    setSyllabus(null);
     setCurrentView(View.LOADING);
     try {
       const data = await fetchDynamicSyllabus(finalPrefs);
-      if (!data || !data.sections || data.sections.length === 0) {
-        throw new Error("No syllabus sections were found for this criteria.");
-      }
+      if (requestId !== researchRequest.current) return;
+      cacheSyllabus(finalPrefs, data);
       setSyllabus(data);
+      setResearchedAt(Date.now());
       setCurrentView(View.DASHBOARD);
     } catch (err: any) {
+      if (requestId !== researchRequest.current) return;
       console.error("Research failed:", err);
       const errorMessage = formatError(err);
       
@@ -288,7 +304,7 @@ const App: React.FC = () => {
 
       if (savedConfig) {
         try {
-          const config: AIConfig = JSON.parse(savedConfig);
+          const config: AIConfig = sanitizeAIConfig(JSON.parse(savedConfig));
           
           if (config.model === 'gemini-2.5-flash-latest') {
             config.model = 'gemini-3-flash-preview';
@@ -485,21 +501,8 @@ const App: React.FC = () => {
           />
         )}
 
-        {currentView === View.LOADING && (
-          <div className="flex flex-col items-center justify-center p-12 space-y-6 text-center max-w-lg mx-auto min-h-[60vh]">
-            <div className="relative">
-              <div className="w-24 h-24 border-8 border-indigo-100 border-t-indigo-600 rounded-full animate-spin"></div>
-              <div className="absolute inset-0 flex items-center justify-center font-black text-xs text-indigo-600">
-                AI
-              </div>
-            </div>
-            <div className="space-y-2">
-              <h2 className="text-2xl font-black text-gray-900 tracking-tight">Researching Official Syllabus</h2>
-              <p className="text-gray-500 text-sm font-medium leading-relaxed">
-                Grounding curriculum with real-time academic guidelines and high-yield topics...
-              </p>
-            </div>
-          </div>
+        {currentView === View.LOADING && prefs && (
+          <ResearchSyllabusView syllabus={null} prefs={prefs} />
         )}
 
         {currentView === View.DASHBOARD && syllabus && prefs && (
@@ -509,14 +512,16 @@ const App: React.FC = () => {
               <LoadingSkeleton type="topic" count={3} />
             </div>
           ) : (
-            <Dashboard 
+            <ResearchSyllabusView
               syllabus={syllabus}
-              topicProgress={topicProgress}
               prefs={prefs}
-              onStartPractice={handleStartPractice} 
-              onStartMock={handleStartMock} 
+              topicProgress={topicProgress}
+              researchedAt={researchedAt}
+              onStartPractice={handleStartPractice}
+              onStartMock={handleStartMock}
               onStartInterview={() => setCurrentView(View.INTERVIEW)}
               onOpenHistory={() => setCurrentView(View.HISTORY)}
+              onRefresh={() => { clearCooldowns(); handleSetupComplete(prefs, { refresh: true }); }}
             />
           )
         )}

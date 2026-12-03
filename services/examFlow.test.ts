@@ -3,8 +3,11 @@ import {
   normalizeQuestion, normalizeQuestionBatch, withTimeout, AIRequestTimeoutError, AIAbortedError,
   withProviderFailover, getProviderChain, resetKeyStates, setFallbackSpacingForTests, validateKey,
   rankOpenRouterModels, openRouterFallbackModels, clearCooldowns, getBestKey, quotaCooldown,
+  isOpenRouterFreeModel, sanitizeAIConfig, getCachedOpenRouterModels,
+  loadAIPriority, saveAIPriority, buildAutomaticChain,
 } from './aiService';
-import { planExam, parseDurationMinutes, BATCH_SIZE } from './examPlan';
+import { normalizeSyllabus, getCachedSyllabus, cacheSyllabus } from './syllabus';
+import { planExam, parseDurationMinutes, BATCH_SIZE, STARTER_SIZE } from './examPlan';
 import { startQuestionStream } from './questionStream';
 import type { AIKeyEntry, Question, UserPreferences } from '../types';
 
@@ -153,6 +156,7 @@ describe('OpenRouter', () => {
     const res = await validateKey('openrouter', ' sk-or-v1-abc ');
     expect(res.valid).toBe(true);
     expect(res.note).toMatch(/3 of 50/);
+    expect(res.note).toMatch(/Only free models/);
     expect(fetchMock.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/key');
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer sk-or-v1-abc');
   });
@@ -164,7 +168,7 @@ describe('OpenRouter', () => {
     expect(res.kind).toBe('auth');
   });
 
-  it('ranks the free router first, then free chat models, and skips non-chat models', () => {
+  it('lists only free models: the free router first, then :free chat models; paid and non-chat models are dropped', () => {
     const ranked = rankOpenRouterModels([
       { id: 'openai/gpt-5.5', name: 'GPT', pricing: { prompt: '0.00001', completion: '0.00003' }, context_length: 400000 },
       { id: 'small/free-model:free', name: 'Small', pricing: { prompt: '0', completion: '0' }, context_length: 32000 },
@@ -172,7 +176,33 @@ describe('OpenRouter', () => {
       { id: 'openrouter/free', name: 'Free router', pricing: { prompt: '-1', completion: '-1' } },
       { id: 'acme/embed-v1', name: 'Embed', pricing: { prompt: '0', completion: '0' } },
     ]);
-    expect(ranked.map(m => m.id)).toEqual(['openrouter/free', 'big/free-model:free', 'small/free-model:free', 'openai/gpt-5.5']);
+    expect(ranked.map(m => m.id)).toEqual(['openrouter/free', 'big/free-model:free', 'small/free-model:free']);
+  });
+
+  it('never calls a paid OpenRouter model, even if one was saved earlier', () => {
+    resetKeyStates();
+    expect(isOpenRouterFreeModel('openai/gpt-6-sol')).toBe(false);
+    expect(isOpenRouterFreeModel('openrouter/auto')).toBe(false);
+    expect(isOpenRouterFreeModel('google/gemma-4-31b-it:free')).toBe(true);
+    expect(sanitizeAIConfig({ provider: 'openrouter' as const, model: 'openai/gpt-6-sol' }).model).toBe('openrouter/free');
+    expect(sanitizeAIConfig({ provider: 'openai' as const, model: 'gpt-5-mini' }).model).toBe('gpt-5-mini');
+    const chain = getProviderChain(prefs([key('openrouter', 'or')], 'openrouter', 'openai/gpt-6-sol'));
+    expect(chain.length).toBeGreaterThan(0);
+    expect(chain.every(c => isOpenRouterFreeModel(c.model))).toBe(true);
+  });
+
+  it('drops paid models from an older cached model list', () => {
+    localStorage.setItem('edu_quest_openrouter_models', JSON.stringify({ at: 1, models: [
+      { id: 'openrouter/free', name: 'Free', free: true }, { id: 'openai/gpt-6-sol', name: 'Sol', free: false }, { id: 'x/y:free', name: 'Y', free: true },
+    ] }));
+    expect(getCachedOpenRouterModels().map(m => m.id)).toEqual(['openrouter/free', 'x/y:free']);
+  });
+
+  it("pauses every OpenRouter free model when the account's free limit is hit", () => {
+    const daily = quotaCooldown('openrouter', 'x/y:free', httpError(429, 'Rate limit exceeded: free-models-per-day'));
+    expect(daily.scope).toBe('*');
+    expect(daily.ms).toBeGreaterThan(0);
+    expect(quotaCooldown('openrouter', 'x/y:free', httpError(429, 'Rate limit exceeded: free-models-per-min')).ms).toBe(60000);
   });
 
   it('only ever falls back to free OpenRouter models', () => {
@@ -191,20 +221,26 @@ describe('planExam', () => {
     expect(parseDurationMinutes(undefined)).toBeUndefined();
   });
 
-  it('practice is 10 questions in two small batches', () => {
-    const plan = planExam(false);
+  it('practice is 10 questions on one chapter: a small starter batch, then the rest', () => {
+    const plan = planExam(false, null, 'Algebra');
     expect(plan.total).toBe(10);
-    expect(plan.jobs.map(j => j.count)).toEqual([5, 5]);
+    expect(plan.sections).toEqual([{ name: 'Algebra', planned: 10 }]);
+    expect(plan.jobs.map(j => j.count)).toEqual([STARTER_SIZE, 5, 2]);
+    expect(plan.jobs[0].starter).toBe(true);
   });
 
-  it('mock tests follow the syllabus sections in batches of five', () => {
+  it('mock tests ask for starter questions in every section first, then fill each section', () => {
     const plan = planExam(true, {
       title: 'T', examInfo: '', duration: '1 hour',
       sections: [{ name: 'Maths', icon: '', description: '', topics: [], questionCount: 12 }, { name: 'GK', icon: '', description: '', topics: [], questionCount: 3 }],
     });
     expect(plan.total).toBe(15);
     expect(plan.durationSeconds).toBe(3600);
-    expect(plan.jobs).toEqual([{ section: 'Maths', count: 5 }, { section: 'Maths', count: 5 }, { section: 'Maths', count: 2 }, { section: 'GK', count: 3 }]);
+    expect(plan.sections).toEqual([{ name: 'Maths', planned: 12 }, { name: 'GK', planned: 3 }]);
+    expect(plan.jobs).toEqual([
+      { section: 'Maths', count: 3, starter: true }, { section: 'GK', count: 3, starter: true },
+      { section: 'Maths', count: 5 }, { section: 'Maths', count: 4 },
+    ]);
     expect(plan.jobs.every(j => j.count <= BATCH_SIZE)).toBe(true);
   });
 
@@ -222,45 +258,70 @@ describe('question stream', () => {
   const deferred = <T,>() => { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
   const flush = () => new Promise(r => setTimeout(r, 0));
 
-  it('shows the first batch to finish at once and appends the rest in paper order', async () => {
-    const calls = [deferred<Question[]>(), deferred<Question[]>(), deferred<Question[]>()];
-    let n = 0;
-    const got: string[][] = [];
-    startQuestionStream({ jobs: [{ count: 2 }, { count: 2 }, { count: 2 }], generate: () => calls[n++].promise, concurrency: 2 }, {
-      onQuestions: batch => got.push(batch.map(q => q.text)),
-      onFatal: () => { throw new Error('should not fail'); },
-    });
-    expect(n).toBe(2); // two in flight
-    calls[1].resolve(makeQ('second', 2));
+  it('writes starter questions for every section at once, then two batches at a time', async () => {
+    const started: string[] = [];
+    const calls: { job: any; d: ReturnType<typeof deferred<Question[]>> }[] = [];
+    startQuestionStream({
+      jobs: [
+        { section: 'A', count: 3, starter: true }, { section: 'B', count: 3, starter: true }, { section: 'C', count: 3, starter: true },
+        { section: 'A', count: 5 }, { section: 'B', count: 5 }, { section: 'C', count: 5 },
+      ],
+      generate: job => { started.push(`${job.section}${job.starter ? '*' : ''}`); const d = deferred<Question[]>(); calls.push({ job, d }); return d.promise; },
+      concurrency: 2, starterConcurrency: 4,
+    }, { onQuestions: () => {}, onFatal: () => {} });
+    expect(started).toEqual(['A*', 'B*', 'C*']); // all sections at once, background waits
+    calls[0].d.resolve(makeQ('a', 3));
+    calls[1].d.resolve(makeQ('b', 3));
     await flush();
-    expect(got).toEqual([['second question 0', 'second question 1']]);
-    expect(n).toBe(3);
-    calls[2].resolve(makeQ('third', 2));
-    await flush();
-    expect(got).toHaveLength(1); // third waits for the first
-    calls[0].resolve(makeQ('first', 2));
-    await flush();
-    expect(got[1]).toEqual(['first question 0', 'first question 1', 'third question 0', 'third question 1']);
+    expect(started).toEqual(['A*', 'B*', 'C*', 'A']); // 1 starter still running + 1 background
   });
 
-  it('gives each question a unique id and the planned section', async () => {
-    const got: Question[] = [];
-    startQuestionStream({ jobs: [{ count: 2, section: 'GK' }], generate: async () => makeQ('a', 2), idPrefix: 'p' }, {
-      onQuestions: b => got.push(...b), onFatal: () => {},
+  it('shows each batch as soon as it is ready, tagged with its section', async () => {
+    const calls = [deferred<Question[]>(), deferred<Question[]>()];
+    let n = 0;
+    const got: Question[][] = [];
+    startQuestionStream({ jobs: [{ section: 'A', count: 2, starter: true }, { section: 'B', count: 2, starter: true }], generate: () => calls[n++].promise, idPrefix: 'p' }, {
+      onQuestions: b => got.push(b), onFatal: () => {},
     });
+    calls[1].resolve(makeQ('b', 2));
     await flush();
-    expect(got.map(q => q.id)).toEqual(['p-0-0', 'p-0-1']);
-    expect(got.every(q => q.section === 'GK')).toBe(true);
+    expect(got).toHaveLength(1);
+    expect(got[0].map(q => q.section)).toEqual(['B', 'B']);
+    expect(got[0].map(q => q.id)).toEqual(['p-1-0', 'p-1-1']);
+    calls[0].resolve(makeQ('a', 2));
+    await flush();
+    expect(got[1].map(q => q.section)).toEqual(['A', 'A']);
+  });
+
+  it('writes the section the student is in next', async () => {
+    const started: string[] = [];
+    const stream = startQuestionStream({
+      jobs: [{ section: 'A', count: 5 }, { section: 'B', count: 5 }, { section: 'C', count: 5 }],
+      generate: async job => { started.push(job.section); return makeQ(job.section + started.length, 5); },
+      concurrency: 1,
+    }, { onQuestions: () => {}, onFatal: () => {} });
+    stream.prioritize('C');
+    await flush(); await flush(); await flush();
+    expect(started).toEqual(['A', 'C', 'B']);
+  });
+
+  it('tops up a batch that came back short', async () => {
+    const counts: number[] = [];
+    startQuestionStream({ jobs: [{ section: 'A', count: 5 }], generate: async job => { counts.push(job.count); return makeQ(`t${counts.length}`, counts.length === 1 ? 3 : job.count); } }, {
+      onQuestions: () => {}, onFatal: () => {},
+    });
+    await flush(); await flush();
+    expect(counts).toEqual([5, 2]);
   });
 
   it('reports a failure only when nothing at all could be written', async () => {
     const onFatal = vi.fn();
     const generate = vi.fn().mockRejectedValue(httpError(429, 'quota'));
-    startQuestionStream({ jobs: [{ count: 5 }, { count: 5 }, { count: 5 }], generate, concurrency: 2 }, { onQuestions: () => {}, onFatal });
-    await flush(); await flush();
+    startQuestionStream({ jobs: [{ section: 'A', count: 3, starter: true }, { section: 'B', count: 3, starter: true }, { section: 'A', count: 5 }], generate, concurrency: 2 }, { onQuestions: () => {}, onFatal });
+    for (let i = 0; i < 6; i++) await flush();
     expect(onFatal).toHaveBeenCalledTimes(1);
     expect(onFatal.mock.calls[0][0].message).toBe('quota');
-    expect(generate).toHaveBeenCalledTimes(2); // no third request once both failed
+    expect(generate.mock.calls.length).toBeLessThanOrEqual(4); // each starter once more, never the background batch
   });
 
   it('retries background batches a bounded number of times, then offers Retry', async () => {
@@ -271,25 +332,114 @@ describe('question stream', () => {
       if (call === 1) return makeQ('first', 2);
       throw httpError(503, 'busy');
     });
-    const stream = startQuestionStream({ jobs: [{ count: 2 }, { count: 2 }], generate, concurrency: 1, backoffMs: [1, 1] }, {
+    const stream = startQuestionStream({ jobs: [{ section: 'A', count: 2 }, { section: 'A', count: 2 }], generate, concurrency: 1, backoffMs: [1, 1] }, {
       onQuestions: () => {}, onProgress: p => progress.push(p), onFatal: () => {},
     });
     await new Promise(r => setTimeout(r, 30));
     expect(generate).toHaveBeenCalledTimes(4); // 1 + three tries for the background batch
-    expect(progress[progress.length - 1]).toEqual({ pending: 0, failed: 2 });
+    expect(progress[progress.length - 1]).toMatchObject({ pending: 0, failed: 2, bySection: { A: { pending: 0, failed: 2 } } });
     generate.mockResolvedValue(makeQ('again', 2));
     stream.retryFailed();
     await flush(); await flush();
-    expect(progress[progress.length - 1]).toEqual({ pending: 0, failed: 0 });
+    expect(progress[progress.length - 1]).toMatchObject({ pending: 0, failed: 0 });
   });
 
   it('stops all work when cancelled', async () => {
     const onQuestions = vi.fn();
     const d = deferred<Question[]>();
-    const stream = startQuestionStream({ jobs: [{ count: 2 }], generate: () => d.promise }, { onQuestions, onFatal: () => {} });
+    const stream = startQuestionStream({ jobs: [{ section: 'A', count: 2 }], generate: () => d.promise }, { onQuestions, onFatal: () => {} });
     stream.cancel();
     d.resolve(makeQ('late', 2));
     await flush();
     expect(onQuestions).not.toHaveBeenCalled();
+  });
+});
+
+describe('syllabus data', () => {
+  afterEach(() => localStorage.clear());
+  const prefsS = { language: 'English', className: '12', examType: 'JEE', subject: 'Physics' } as UserPreferences;
+
+  it('cleans the AI reply into the shape the syllabus view renders', () => {
+    const s = normalizeSyllabus({
+      title: 'JEE 2026', examInfo: { summary: 'New pattern' }, totalQuestions: 75,
+      sections: [
+        { name: 'Physics', icon: 'https://x/icon.png', questionCount: '25 questions', topics: [{ id: 't1', name: 'Kinematics' }, { name: 'Optics' }] },
+        { name: 'Maths', icon: '📐', topics: [{ id: 't1', name: 'Calculus' }] },
+        { name: '' },
+      ],
+      sources: [{ title: 'NTA', uri: 'https://nta.ac.in' }, { title: 'bad', uri: 'javascript:alert(1)' }],
+    });
+    expect(s.examInfo).toBe('New pattern');
+    expect(s.totalQuestions).toBe('75');
+    expect(s.sections.map(x => x.name)).toEqual(['Physics', 'Maths']);
+    expect(s.sections[0].icon).toBe('📘');
+    expect(s.sections[0].questionCount).toBe(25);
+    expect(s.sections[0].topics.map(t => t.section)).toEqual(['Physics', 'Physics']);
+    const ids = s.sections.flatMap(x => x.topics.map(t => t.id));
+    expect(new Set(ids).size).toBe(ids.length); // duplicate ids made unique
+    expect(s.sources).toEqual([{ title: 'NTA', uri: 'https://nta.ac.in' }]);
+    expect(() => normalizeSyllabus({ title: 'x', sections: [] })).toThrow();
+  });
+
+  it('reopens the same exam from the device cache', () => {
+    expect(getCachedSyllabus(prefsS)).toBeNull();
+    cacheSyllabus(prefsS, normalizeSyllabus({ title: 'JEE', sections: [{ name: 'Physics', topics: [{ name: 'Waves' }] }] }));
+    expect(getCachedSyllabus(prefsS)?.data.title).toBe('JEE');
+    expect(getCachedSyllabus({ ...prefsS, subject: 'Chemistry' })).toBeNull();
+  });
+});
+
+describe('failover order set in AI Core', () => {
+  afterEach(() => { localStorage.clear(); resetKeyStates(); });
+  const ids = (p: UserPreferences) => getProviderChain(p).map(c => `${c.provider}:${c.model}`);
+
+  it('follows the student\'s order exactly; removed models are never used', () => {
+    resetKeyStates();
+    const p = { ...prefs([key('google', 'g'), key('anthropic', 'a'), key('openai', 'o')]), aiPriority: [
+      { provider: 'anthropic' as const, model: 'claude-haiku-5-5' },
+      { provider: 'google' as const, model: 'gemini-2.5-flash' },
+    ] };
+    expect(ids(p)).toEqual(['anthropic:claude-haiku-5-5', 'google:gemini-2.5-flash']);
+  });
+
+  it('moves down the student\'s order when the top model runs out of tokens', async () => {
+    resetKeyStates();
+    const p = { ...prefs([key('google', 'g'), key('openrouter', 'or')]), aiPriority: [
+      { provider: 'openrouter' as const, model: 'openrouter/free' },
+      { provider: 'google' as const, model: 'gemini-2.5-flash' },
+    ] };
+    const seen: string[] = [];
+    const out = await withProviderFailover(p, async q => {
+      seen.push(q.aiConfig!.model);
+      if (q.aiConfig!.provider === 'openrouter') throw httpError(429, 'Rate limit exceeded: free-models-per-day');
+      return 'ok';
+    });
+    expect(out).toBe('ok');
+    expect(seen).toEqual(['openrouter/free', 'gemini-2.5-flash']);
+  });
+
+  it('skips listed models without a key and swaps paid OpenRouter models for the free router', () => {
+    resetKeyStates();
+    const p = { ...prefs([key('openrouter', 'or')]), aiPriority: [
+      { provider: 'anthropic' as const, model: 'claude-opus-5-5' },
+      { provider: 'openrouter' as const, model: 'openai/gpt-6-sol' },
+    ] };
+    expect(ids(p)).toEqual(['openrouter:openrouter/free']);
+  });
+
+  it('uses the automatic order when no listed provider has a key', () => {
+    resetKeyStates();
+    const p = { ...prefs([key('google', 'g')], 'google', 'gemini-2.5-flash'), aiPriority: [{ provider: 'openai' as const, model: 'gpt-5' }] };
+    expect(ids(p)[0]).toBe('google:gemini-2.5-flash');
+    expect(buildAutomaticChain({ provider: 'google', model: 'gemini-2.5-flash' })[0]).toEqual({ provider: 'google', model: 'gemini-2.5-flash' });
+  });
+
+  it('saves and loads the order on the device', () => {
+    expect(loadAIPriority()).toBeUndefined();
+    saveAIPriority([{ provider: 'openrouter', model: 'openai/gpt-6-sol' }, { provider: 'google', model: 'gemini-2.5-flash', apiKey: 'secret' }]);
+    expect(localStorage.getItem('edu_quest_ai_priority')).not.toContain('secret');
+    expect(loadAIPriority()).toEqual([{ provider: 'openrouter', model: 'openrouter/free' }, { provider: 'google', model: 'gemini-2.5-flash' }]);
+    saveAIPriority(null);
+    expect(loadAIPriority()).toBeUndefined();
   });
 });

@@ -46,6 +46,8 @@ export interface UserPreferences {
   apiKeys?: AIKeyEntry[];
   progress?: TopicProgress[];
   ignoreSystemKeys?: boolean;
+  /** Student's own failover order (AI Core). Tried top to bottom before the automatic fallbacks. */
+  aiPriority?: AIConfig[];
 }
 
 export interface Topic {

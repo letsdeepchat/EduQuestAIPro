@@ -5,6 +5,7 @@ import { OptionList } from './OptionList';
 import { QuestionCard } from './QuestionCard';
 import { ExamPaperView } from './ExamPaperView';
 import { explanationFlavour } from './ReasoningExplanationDrawer';
+import { layoutPaper } from './paperLayout';
 import type { Question, UserPreferences } from '../../types';
 
 const q = (over: Partial<Question> = {}): Question => ({
@@ -85,7 +86,7 @@ describe('ExamPaperView', () => {
   const setup = (over: Partial<React.ComponentProps<typeof ExamPaperView>> = {}) => {
     const onSubmit = vi.fn();
     const utils = render(
-      <ExamPaperView title="Mock" mode="exam" questions={paper} pending={0} failed={0} onRetryFailed={() => {}}
+      <ExamPaperView title="Mock" mode="exam" sections={[{ name: '', planned: 2 }]} questions={paper} pending={0} failed={0} onRetryFailed={() => {}}
         durationSeconds={600} prefs={prefs} onSubmit={onSubmit} onExit={() => {}} {...over} />,
     );
     return { onSubmit, ...utils };
@@ -128,7 +129,7 @@ describe('ExamPaperView', () => {
   });
 
   it('waits on the last loaded question while more are being written', () => {
-    setup({ pending: 5 });
+    setup({ pending: 5, sections: [{ name: '', planned: 7 }] });
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
     expect(screen.getByText('Q 2/7')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Loading/ })).toBeDisabled();
@@ -140,5 +141,44 @@ describe('ExamPaperView', () => {
     act(() => { vi.advanceTimersByTime(3000); });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
+  });
+});
+
+describe('sections', () => {
+  const A1 = q({ id: 'a1', text: 'Algebra one?', section: 'Maths' });
+  const A2 = q({ id: 'a2', text: 'Algebra two?', section: 'Maths' });
+  const B1 = q({ id: 'b1', text: 'Capital of France?', section: 'GK' });
+  const plan = [{ name: 'Maths', planned: 3 }, { name: 'GK', planned: 2 }];
+
+  it('gives every section a fixed range of numbers', () => {
+    const paper = layoutPaper(plan, [B1, A1]);
+    expect(paper.total).toBe(5);
+    expect(paper.entries.map(e => `${e.question.id}:${e.number}`)).toEqual(['a1:1', 'b1:4']);
+  });
+
+  it('switches sections from the tabs, even before a section has questions', () => {
+    const props = {
+      title: 'Mock', mode: 'exam' as const, sections: plan, pending: 2, failed: 0, onRetryFailed: () => {},
+      durationSeconds: 600, prefs, onSubmit: () => {}, onExit: () => {},
+    };
+    const { rerender } = render(<ExamPaperView {...props} questions={[A1, A2]} bySection={{ GK: { pending: 2, failed: 0 } }} />);
+    expect(screen.getByRole('tab', { name: /Maths/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Q 1/5')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /GK/ }));
+    expect(screen.getByText(/Writing GK questions/)).toBeInTheDocument();
+    // GK questions arrive: the waiting tab shows them straight away, numbered from 4.
+    rerender(<ExamPaperView {...props} questions={[A1, A2, B1]} bySection={{ GK: { pending: 1, failed: 0 } }} />);
+    expect(screen.getByText('Capital of France?')).toBeInTheDocument();
+    expect(screen.getByText('Q 4/5')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Maths/ }));
+    expect(screen.getByText('Algebra one?')).toBeInTheDocument();
+  });
+
+  it('tells the loader which section the student is in', () => {
+    const onSectionFocus = vi.fn();
+    render(<ExamPaperView title="Mock" mode="exam" sections={plan} questions={[A1, B1]} pending={2} failed={0} onRetryFailed={() => {}}
+      onSectionFocus={onSectionFocus} durationSeconds={600} prefs={prefs} onSubmit={() => {}} onExit={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: /GK/ }));
+    expect(onSectionFocus).toHaveBeenLastCalledWith('GK');
   });
 });

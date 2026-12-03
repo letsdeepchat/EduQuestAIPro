@@ -1,13 +1,14 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { Question } from '../../types';
 import { BatchJob } from '../../services/examPlan';
-import { QuestionStream, StreamContext, startQuestionStream } from '../../services/questionStream';
+import { QuestionStream, SectionProgress, StreamContext, startQuestionStream } from '../../services/questionStream';
 
 export interface QuestionStreamState {
   phase: 'loading' | 'ready' | 'error';
   questions: Question[];
   pending: number;
   failed: number;
+  bySection: Record<string, SectionProgress>;
   error?: unknown;
 }
 
@@ -21,14 +22,14 @@ export function useQuestionStream(
   jobs: BatchJob[],
   generate: (job: BatchJob, ctx: StreamContext) => Promise<Question[]>,
   runKey: number,
-): QuestionStreamState & { retryFailed: () => void } {
-  const [state, setState] = useState<QuestionStreamState>({ phase: 'loading', questions: [], pending: 0, failed: 0 });
+): QuestionStreamState & { retryFailed: () => void; prioritize: (section: string) => void } {
+  const [state, setState] = useState<QuestionStreamState>({ phase: 'loading', questions: [], pending: 0, failed: 0, bySection: {} });
   const streamRef = useRef<QuestionStream | null>(null);
   const generateRef = useRef(generate);
   generateRef.current = generate;
 
   useEffect(() => {
-    setState({ phase: 'loading', questions: [], pending: jobs.reduce((a, j) => a + j.count, 0), failed: 0 });
+    setState({ phase: 'loading', questions: [], pending: jobs.reduce((a, j) => a + j.count, 0), failed: 0, bySection: {} });
     const stream = startQuestionStream(
       { jobs, generate: (job, ctx) => generateRef.current(job, ctx), idPrefix: `r${runKey}-${Date.now().toString(36)}` },
       {
@@ -36,7 +37,7 @@ export function useQuestionStream(
           const apply = () => setState(prev => ({ ...prev, phase: 'ready', questions: [...prev.questions, ...batch] }));
           if (isFirst) apply(); else startTransition(apply);
         },
-        onProgress: ({ pending, failed }) => startTransition(() => setState(prev => (prev.pending === pending && prev.failed === failed ? prev : { ...prev, pending, failed }))),
+        onProgress: ({ pending, failed, bySection }) => startTransition(() => setState(prev => ({ ...prev, pending, failed, bySection }))),
         onFatal: error => setState(prev => ({ ...prev, phase: 'error', error, pending: 0 })),
       },
     );
@@ -45,5 +46,6 @@ export function useQuestionStream(
   }, [jobs, runKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const retryFailed = useCallback(() => streamRef.current?.retryFailed(), []);
-  return { ...state, retryFailed };
+  const prioritize = useCallback((section: string) => streamRef.current?.prioritize(section), []);
+  return { ...state, retryFailed, prioritize };
 }

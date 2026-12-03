@@ -1,18 +1,22 @@
 import { Question } from '../types';
 import { AIAbortedError } from './aiService';
-import { BatchJob, BATCH_CONCURRENCY, FIRST_BATCH_TIMEOUT_MS, BACKGROUND_BATCH_TIMEOUT_MS } from './examPlan';
+import { BatchJob, BATCH_CONCURRENCY, STARTER_CONCURRENCY, FIRST_BATCH_TIMEOUT_MS, BACKGROUND_BATCH_TIMEOUT_MS } from './examPlan';
 
 /**
- * Writes an exam in small batches, a few at a time, and hands questions to the
- * screen in paper order as soon as they are ready. The first batch decides how
- * fast the student can start; the rest arrive in the background.
+ * Writes an exam in small batches and hands each batch to the screen the
+ * moment it is ready.
  *
- * - Batches run in parallel (BATCH_CONCURRENCY). The first one to finish is
- *   shown at once; after that they are released in paper order and only ever
- *   appended, so nothing moves under the student.
+ * - Starter batches (a few questions for every section) run first and in
+ *   parallel (STARTER_CONCURRENCY), so every section can be opened at once.
+ *   The rest run BATCH_CONCURRENCY at a time, favouring the section the
+ *   student is in (prioritize).
+ * - Questions carry their section; the screen places them by section, so a
+ *   batch can arrive in any order without moving anything already shown.
+ * - A batch that comes back short (invalid or repeated questions) is topped up
+ *   once with a small extra request.
  * - Before anything is on screen a failed batch is not retried in place (the
- *   provider/model failover inside it already tried everything); it is moved to
- *   the end of the queue. If nothing could be written at all, onFatal fires.
+ *   provider/model failover inside it already tried everything); it goes back
+ *   to the front of the queue. If nothing can be written at all, onFatal fires.
  * - Background batches are retried with growing pauses, then reported as failed
  *   so the screen can offer Retry (retryFailed) instead of looping forever.
  * - cancel() stops everything, e.g. when the student leaves the exam.
@@ -25,11 +29,14 @@ export interface StreamContext {
   timeoutMs: number;
 }
 
+export interface SectionProgress { pending: number; failed: number }
+
 export interface StreamProgress {
   /** Questions still queued or being written. */
   pending: number;
   /** Questions that could not be written (offer Retry). */
   failed: number;
+  bySection: Record<string, SectionProgress>;
 }
 
 export interface StreamCallbacks {
@@ -42,6 +49,7 @@ export interface StreamOptions {
   jobs: BatchJob[];
   generate: (job: BatchJob, ctx: StreamContext) => Promise<Question[]>;
   concurrency?: number;
+  starterConcurrency?: number;
   firstTimeoutMs?: number;
   backgroundTimeoutMs?: number;
   /** Pauses before background retries; its length sets the retry count. */
@@ -52,10 +60,13 @@ export interface StreamOptions {
 
 export interface QuestionStream {
   retryFailed: () => void;
+  /** Write this section's remaining questions next. */
+  prioritize: (section: string) => void;
   cancel: () => void;
 }
 
 type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'moved';
+interface Job extends BatchJob { topUp?: boolean; requeued?: boolean }
 
 // Stem first: several questions can share one comprehension passage.
 const stemKey = (q: Question) => `${q.text} ${q.assertion || ''} ${q.passage || ''}`.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -73,75 +84,69 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
   const controller = new AbortController();
   const { signal } = controller;
   const concurrency = Math.max(1, opts.concurrency ?? BATCH_CONCURRENCY);
+  const starterConcurrency = Math.max(concurrency, opts.starterConcurrency ?? STARTER_CONCURRENCY);
   const backoff = opts.backoffMs ?? [15000, 40000];
   const prefix = opts.idPrefix ?? Date.now().toString(36);
 
-  const jobs: BatchJob[] = opts.jobs.map(j => ({ ...j }));
+  const jobs: Job[] = opts.jobs.map(j => ({ ...j }));
   const status: JobStatus[] = jobs.map(() => 'queued');
-  const results: Question[][] = [];
   const queue: number[] = jobs.map((_, i) => i);
   const seen = new Set<string>();
   const written: string[] = [];
-  let released = 0;
   let running = 0;
-  let anyReleased = false;
+  let emittedAny = false;
   let lastError: unknown;
   let finished = false;
+  let preferred: string | null = null;
+
+  const add = (job: Job, front = false) => {
+    jobs.push(job);
+    status.push('queued');
+    if (front) queue.unshift(jobs.length - 1); else queue.push(jobs.length - 1);
+  };
 
   const progress = () => {
+    const bySection: Record<string, SectionProgress> = {};
     let pending = 0;
     let failed = 0;
     jobs.forEach((j, i) => {
-      if (status[i] === 'queued' || status[i] === 'running') pending += j.count;
-      else if (status[i] === 'failed') failed += j.count;
+      const s = (bySection[j.section] ??= { pending: 0, failed: 0 });
+      if (status[i] === 'queued' || status[i] === 'running') { pending += j.count; s.pending += j.count; }
+      else if (status[i] === 'failed') { failed += j.count; s.failed += j.count; }
     });
-    cb.onProgress?.({ pending, failed });
+    cb.onProgress?.({ pending, failed, bySection });
   };
 
-  const emitted = new Set<number>();
-  const release = () => {
+  const emit = (i: number, batch: Question[]) => {
+    const job = jobs[i];
     const fresh: Question[] = [];
-    const take = (i: number) => {
-      emitted.add(i);
-      for (const q of results[i] || []) {
-        const key = stemKey(q);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        fresh.push(q);
-      }
-    };
-    // First screen: show whichever batch finished first, don't wait for batch 1.
-    if (!anyReleased) {
-      const firstDone = status.findIndex(s => s === 'done');
-      if (firstDone >= 0) take(firstDone);
-    }
-    while (released < jobs.length && (status[released] === 'done' || status[released] === 'failed' || status[released] === 'moved')) {
-      if (!emitted.has(released)) take(released);
-      released++;
-    }
+    batch.slice(0, job.count).forEach((q, k) => {
+      const key = stemKey(q);
+      if (seen.has(key)) return;
+      seen.add(key);
+      written.push(q.text);
+      fresh.push({ ...q, id: `${prefix}-${i}-${k}`, section: job.section });
+    });
     if (fresh.length) {
-      const first = !anyReleased;
-      anyReleased = true;
+      const first = !emittedAny;
+      emittedAny = true;
       cb.onQuestions(fresh, first);
     }
+    // Short batch: ask once more for the missing questions of this section.
+    if (fresh.length < job.count && !job.topUp) add({ section: job.section, count: job.count - fresh.length, topUp: true, starter: job.starter });
   };
 
   const runJob = async (i: number) => {
     const job = jobs[i];
-    const background = anyReleased;
+    const background = emittedAny;
     const attempts = background ? 1 + backoff.length : 1;
-    const timeoutMs = background ? (opts.backgroundTimeoutMs ?? BACKGROUND_BATCH_TIMEOUT_MS) : (opts.firstTimeoutMs ?? FIRST_BATCH_TIMEOUT_MS);
+    const timeoutMs = job.starter || !background ? (opts.firstTimeoutMs ?? FIRST_BATCH_TIMEOUT_MS) : (opts.backgroundTimeoutMs ?? BACKGROUND_BATCH_TIMEOUT_MS);
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const batch = await opts.generate(job, { signal, avoid: written.slice(-40), timeoutMs });
         if (signal.aborted) return;
-        results[i] = batch.slice(0, job.count).map((q, k) => ({
-          ...q,
-          id: `${prefix}-${i}-${k}`,
-          section: job.section || q.section,
-        }));
-        results[i].forEach(q => written.push(q.text));
         status[i] = 'done';
+        emit(i, batch);
         return;
       } catch (err) {
         if (isAbort(err, signal)) return;
@@ -151,32 +156,39 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
         }
       }
     }
-    if (!anyReleased) {
-      // Nothing on screen yet: try these questions again at the end instead.
+    if (!emittedAny && !job.requeued) {
+      // Nothing on screen yet: try these questions once more, first in line.
       status[i] = 'moved';
-      if (!(job as any).moved) {
-        jobs.push({ ...job, moved: true } as BatchJob);
-        status.push('queued');
-        queue.push(jobs.length - 1);
-      }
+      add({ ...job, requeued: true }, true);
     } else {
       status[i] = 'failed';
     }
   };
 
+  const nextIndex = (): number | undefined => {
+    if (!queue.length) return undefined;
+    // Starters always go first; after that, the section the student is in.
+    let pick = queue.findIndex(i => jobs[i].starter);
+    if (pick < 0 && preferred !== null) pick = queue.findIndex(i => jobs[i].section === preferred);
+    if (pick < 0) pick = 0;
+    return queue.splice(pick, 1)[0];
+  };
+
   const pump = () => {
     if (finished || signal.aborted) return;
     // Until the first questions are out, don't start more work after a failure.
-    const blocked = !anyReleased && status.some(s => s === 'moved');
-    while (running < concurrency && queue.length && !blocked) {
-      const i = queue.shift()!;
+    if (!emittedAny && status.includes('moved') && running > 0) return;
+    while (queue.length) {
+      const peekStarter = queue.some(i => jobs[i].starter);
+      if (running >= (peekStarter ? starterConcurrency : concurrency)) break;
+      const i = nextIndex()!;
       status[i] = 'running';
       running++;
       runJob(i).finally(() => {
         running--;
         if (signal.aborted) return;
-        release();
-        if (!anyReleased && running === 0 && !status.some(s => s === 'done')) {
+        // Nothing written and the second try failed too (or nothing left to try): give up.
+        if (!emittedAny && running === 0 && !status.includes('done') && (!queue.length || status.includes('failed'))) {
           finished = true;
           controller.abort();
           cb.onFatal(lastError ?? new Error('No questions could be written.'));
@@ -197,13 +209,12 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
       jobs.forEach((j, i) => {
         if (status[i] !== 'failed') return;
         status[i] = 'moved';
-        jobs.push({ section: j.section, count: j.count });
-        status.push('queued');
-        queue.push(jobs.length - 1);
+        add({ section: j.section, count: j.count, topUp: j.topUp });
       });
       progress();
       pump();
     },
+    prioritize: (section: string) => { preferred = section; },
     cancel: () => { finished = true; controller.abort(); },
   };
 }

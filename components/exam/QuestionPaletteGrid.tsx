@@ -1,10 +1,10 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo } from 'react';
 import { X } from 'lucide-react';
-import { Question } from '../../types';
+import { PaperSection } from './paperLayout';
 
 export type PaletteStatus = 'current' | 'answered' | 'marked' | 'answered-marked' | 'visited' | 'new';
 
-export const paletteStatus = (id: string, isCurrent: boolean, answered: boolean, marked: boolean, visited: boolean): PaletteStatus => {
+export const paletteStatus = (isCurrent: boolean, answered: boolean, marked: boolean, visited: boolean): PaletteStatus => {
   if (isCurrent) return 'current';
   if (marked) return answered ? 'answered-marked' : 'marked';
   if (answered) return 'answered';
@@ -30,33 +30,22 @@ const LEGEND: [PaletteStatus, string][] = [
 interface QuestionPaletteGridProps {
   open: boolean;
   onClose: () => void;
-  questions: Question[];
+  sections: PaperSection[];
   answers: Record<string, number>;
   marked: Record<string, true>;
   visited: Record<string, true>;
-  currentIndex: number;
-  /** Planned total; slots not written yet are shown greyed out. */
+  currentId: string | null;
+  /** Sections still being written; their empty slots pulse. */
+  loadingBySection: Record<string, boolean>;
   total: number;
-  onJump: (index: number) => void;
+  onJump: (id: string) => void;
   onSubmit: () => void;
 }
 
 /** Bottom sheet with every question number, grouped by section. */
-export const QuestionPaletteGrid = memo(({ open, onClose, questions, answers, marked, visited, currentIndex, total, onJump, onSubmit }: QuestionPaletteGridProps) => {
-  const groups = useMemo(() => {
-    const out: { name: string; items: number[] }[] = [];
-    questions.forEach((q, i) => {
-      const name = q.section || '';
-      const last = out[out.length - 1];
-      if (last && last.name === name) last.items.push(i);
-      else out.push({ name, items: [i] });
-    });
-    return out;
-  }, [questions]);
-
+export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, marked, visited, currentId, loadingBySection, total, onJump, onSubmit }: QuestionPaletteGridProps) => {
   if (!open) return null;
-  const pending = Math.max(0, total - questions.length);
-  const answeredCount = questions.filter(q => answers[q.id] !== undefined).length;
+  const answeredCount = sections.reduce((n, s) => n + s.questions.filter(q => answers[q.id] !== undefined).length, 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="All questions">
@@ -79,38 +68,40 @@ export const QuestionPaletteGrid = memo(({ open, onClose, questions, answers, ma
           ))}
         </div>
         <div className="flex-1 overflow-y-auto px-5 pb-4">
-          {groups.map((g, gi) => (
-            <div key={`${g.name}-${gi}`} className="mb-4">
-              {g.name && <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">{g.name}</p>}
-              <div className="grid grid-cols-6 gap-2 sm:grid-cols-10">
-                {g.items.map(i => {
-                  const q = questions[i];
-                  const st = paletteStatus(q.id, i === currentIndex, answers[q.id] !== undefined, !!marked[q.id], !!visited[q.id]);
-                  return (
-                    <button
-                      key={q.id}
-                      type="button"
-                      onClick={() => onJump(i)}
-                      aria-label={`Question ${i + 1}`}
-                      aria-current={i === currentIndex ? 'true' : undefined}
-                      className={`flex aspect-square items-center justify-center rounded-xl text-[13px] font-semibold ${CELL[st]}`}
+          {sections.map(s => {
+            const empty = Math.max(0, s.planned - s.questions.length);
+            return (
+              <div key={s.name || 'paper'} className="mb-4">
+                {s.name && <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">{s.name}</p>}
+                <div className="grid grid-cols-6 gap-2 sm:grid-cols-10">
+                  {s.questions.map((q, i) => {
+                    const st = paletteStatus(q.id === currentId, answers[q.id] !== undefined, !!marked[q.id], !!visited[q.id]);
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => onJump(q.id)}
+                        aria-label={`Question ${s.offset + i + 1}`}
+                        aria-current={q.id === currentId ? 'true' : undefined}
+                        className={`flex aspect-square items-center justify-center rounded-xl text-[13px] font-semibold ${CELL[st]}`}
+                      >
+                        {s.offset + i + 1}
+                      </button>
+                    );
+                  })}
+                  {Array.from({ length: Math.min(empty, 60) }, (_, k) => (
+                    <span
+                      key={`e${k}`}
+                      aria-label={`Question ${s.offset + s.questions.length + k + 1} ${loadingBySection[s.name] ? 'loading' : 'not available'}`}
+                      className={`flex aspect-square items-center justify-center rounded-xl border border-dashed border-slate-200 text-[12px] text-slate-300 ${loadingBySection[s.name] ? 'animate-pulse' : ''}`}
                     >
-                      {i + 1}
-                    </button>
-                  );
-                })}
+                      {s.offset + s.questions.length + k + 1}
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-          {pending > 0 && (
-            <div className="grid grid-cols-6 gap-2 sm:grid-cols-10" aria-label={`${pending} questions still loading`}>
-              {Array.from({ length: Math.min(pending, 60) }, (_, k) => (
-                <span key={k} className="flex aspect-square animate-pulse items-center justify-center rounded-xl border border-dashed border-slate-200 text-[12px] text-slate-300">
-                  {questions.length + k + 1}
-                </span>
-              ))}
-            </div>
-          )}
+            );
+          })}
         </div>
         <div className="border-t border-slate-100 px-5 py-3">
           <button type="button" onClick={onSubmit} className="h-12 w-full rounded-2xl bg-slate-900 text-[15px] font-semibold text-white active:bg-slate-800">

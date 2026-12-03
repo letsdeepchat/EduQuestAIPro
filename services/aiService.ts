@@ -1,5 +1,6 @@
 
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { normalizeSyllabus } from './syllabus';
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { Mistral } from "@mistralai/mistralai";
@@ -73,6 +74,14 @@ export const quotaCooldown = (provider: AIProvider, model: string | undefined, e
   const scope = model || ANY_MODEL;
   // OpenRouter: an empty balance only blocks paid models; :free models keep working.
   if (provider === 'openrouter' && getErrorStatus(err) === 402) return { scope, ms: Infinity };
+  // OpenRouter's own free-model limits (per minute / per day) cover every free model on the key.
+  if (provider === 'openrouter' && /free-models-per-(min|day)/i.test(text)) {
+    const resetAt = Number(err?.headers?.['x-ratelimit-reset'] ?? (typeof err?.headers?.get === 'function' ? err.headers.get('x-ratelimit-reset') : NaN));
+    const midnight = new Date();
+    midnight.setUTCHours(24, 0, 0, 0);
+    const fallback = /per-day/i.test(text) ? midnight.getTime() - Date.now() : 60 * 1000;
+    return { scope: ANY_MODEL, ms: Number.isFinite(resetAt) && resetAt > Date.now() ? Math.min(resetAt - Date.now(), 24 * 60 * 60 * 1000) : fallback };
+  }
   // Paid providers: an empty balance blocks every model until the student tops up.
   if (provider !== 'google' && provider !== 'openrouter' && (getErrorStatus(err) === 402 || /credit balance|insufficient_quota|billing|exceeded your current quota/i.test(text))) {
     return { scope: ANY_MODEL, ms: Infinity };
@@ -488,13 +497,29 @@ export const OPENROUTER_FREE_MODELS = [
   'google/gemma-4-26b-a4b-it:free',
 ];
 
+/**
+ * EduQuestAI only uses OpenRouter's free models: the free router and ":free"
+ * variants. Paid models are never listed, saved or called.
+ */
+export const OPENROUTER_FREE_ROUTER = 'openrouter/free';
+export const isOpenRouterFreeModel = (id?: string | null): boolean =>
+  !!id && (id === OPENROUTER_FREE_ROUTER || /:free$/.test(id));
+
+/** Swaps a paid OpenRouter model for the free router; other providers are left alone. */
+export const sanitizeAIConfig = <T extends { provider: AIProvider; model: string } | null | undefined>(config: T): T => {
+  if (config && config.provider === 'openrouter' && !isOpenRouterFreeModel(config.model)) {
+    return { ...config, model: OPENROUTER_FREE_ROUTER } as T;
+  }
+  return config;
+};
+
 // Embeddings, rerankers, classifiers and tool-call-only models can't write an exam.
 const OPENROUTER_NON_CHAT_RE = /embed|rerank|decider|toolcall|guard|moderation|tts|whisper|image|audio/i;
 
-/** Chat models from GET /models: OpenRouter's free router first, then free models (largest context first), then paid. */
+/** Free chat models from GET /models: the free router first, then ":free" models, largest context first. Paid models are dropped. */
 export const rankOpenRouterModels = (data: any[]): OpenRouterModelInfo[] => {
   const models = (data || [])
-    .filter(m => typeof m?.id === 'string' && !OPENROUTER_NON_CHAT_RE.test(m.id))
+    .filter(m => typeof m?.id === 'string' && isOpenRouterFreeModel(m.id) && !OPENROUTER_NON_CHAT_RE.test(m.id))
     .filter(m => !m.architecture?.output_modalities || m.architecture.output_modalities.includes('text'))
     .map(m => {
       const prompt = Number(m.pricing?.prompt);
@@ -517,7 +542,7 @@ export const getCachedOpenRouterModels = (): OpenRouterModelInfo[] => {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(OPENROUTER_MODELS_CACHE) : null;
     const parsed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed?.models) ? parsed.models : [];
+    return Array.isArray(parsed?.models) ? parsed.models.filter((m: OpenRouterModelInfo) => isOpenRouterFreeModel(m?.id)) : [];
   } catch {
     return [];
   }
@@ -526,7 +551,8 @@ export const getCachedOpenRouterModels = (): OpenRouterModelInfo[] => {
 /** Loads OpenRouter's model catalogue (no key needed) and caches it. */
 export const listOpenRouterModels = async (): Promise<OpenRouterModelInfo[]> => {
   try {
-    const res = await fetchWithTimeout(`${OPENROUTER_API}/models`, { method: 'GET' });
+    // max_price=0 asks OpenRouter for free models only; the list is filtered again here.
+    const res = await fetchWithTimeout(`${OPENROUTER_API}/models?max_price=0`, { method: 'GET' });
     if (!res.ok) return [];
     const body = await readJson(res);
     const models = rankOpenRouterModels(body?.data || []);
@@ -541,9 +567,9 @@ export const listOpenRouterModels = async (): Promise<OpenRouterModelInfo[]> => 
 
 /** OpenRouter models to try after the chosen one: free ones only, so a fallback never costs money. */
 export const openRouterFallbackModels = (): string[] => {
-  const live = getCachedOpenRouterModels().filter(m => m.free).map(m => m.id);
+  const live = getCachedOpenRouterModels().map(m => m.id);
   const list = live.length ? live : OPENROUTER_FREE_MODELS;
-  return Array.from(new Set(['openrouter/free', ...list])).slice(0, 4);
+  return Array.from(new Set([OPENROUTER_FREE_ROUTER, ...list])).filter(isOpenRouterFreeModel).slice(0, 4);
 };
 
 /** GET /key: authenticates the key and reports today's free-model allowance. */
@@ -559,9 +585,9 @@ const checkOpenRouterKey = async (key: string): Promise<KeyCheckResult> => {
     const parts = ['Key works.'];
     if (free && Number.isFinite(Number(free.limit))) {
       parts.push(`Free-model requests today: ${free.used ?? 0} of ${free.limit} used.`);
-      if (Number(free.remaining) === 0) parts.push('The daily free allowance is used up; paid models still work if the account has credit.');
+      if (Number(free.remaining) === 0) parts.push("Today's free allowance is used up; it resets at midnight UTC.");
     }
-    if (d.limit_remaining !== undefined && d.limit_remaining !== null) parts.push(`Credit left on this key: $${Number(d.limit_remaining).toFixed(2)}.`);
+    parts.push('Only free models are used.');
     listOpenRouterModels().catch(() => {});
     return { valid: true, note: parts.join(' ') };
   } catch (err: any) {
@@ -653,11 +679,33 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences, model?:
   return undefined;
 };
 
+/** True when the provider has a key the provider has not rejected, paused or not. */
+export const hasConfiguredKey = (provider: AIProvider, prefs: Pick<UserPreferences, 'apiKeys' | 'ignoreSystemKeys'>): boolean => {
+  if (prefs.apiKeys?.some(k => k.provider === provider && k.key && !getKeyState(k.key).isInvalid)) return true;
+  if (prefs.ignoreSystemKeys) return false;
+  const env = provider === 'google' ? getEnvValue('GEMINI_API_KEY') || getEnvValue('API_KEY')
+    : provider === 'openrouter' ? getEnvValue('OPENROUTER_API_KEY')
+    : provider === 'anthropic' ? getEnvValue('ANTHROPIC_API_KEY')
+    : provider === 'openai' ? getEnvValue('OPENAI_API_KEY') : undefined;
+  return !!env && !getKeyState(env).isInvalid;
+};
+
+/**
+ * When a model ran out of tokens or hit a rate limit on this key, the time
+ * (epoch ms) it can be used again; undefined when it is available.
+ */
+export const getModelPauseUntil = (key: string | undefined, model: string): number | undefined => {
+  if (!key || !keyStates.has(key)) return undefined;
+  const until = keyStates.get(key)!.exhaustedUntil;
+  const t = Math.max(until[ANY_MODEL] || 0, until[model] || 0);
+  return t > Date.now() ? t : undefined;
+};
+
 /** True when a key is stored for any provider, whatever its quota state. */
 export const hasAnyStoredKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = false): boolean => {
   if (apiKeys.some(k => k.key && k.key.trim())) return true;
   if (ignoreSystemKeys) return false;
-  return !!(getEnvValue('GEMINI_API_KEY') || getEnvValue('API_KEY') || getEnvValue('OPENAI_API_KEY') || getEnvValue('ANTHROPIC_API_KEY'));
+  return !!(getEnvValue('GEMINI_API_KEY') || getEnvValue('API_KEY') || getEnvValue('OPENAI_API_KEY') || getEnvValue('ANTHROPIC_API_KEY') || getEnvValue('OPENROUTER_API_KEY'));
 };
 
 /**
@@ -666,7 +714,7 @@ export const hasAnyStoredKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = f
  * no env keys, so this is false on first launch.
  */
 export const hasAnyUsableKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = false): boolean => {
-  const providers: AIProvider[] = ['google', 'openai', 'anthropic', 'meta', 'mistral', 'deepseek'];
+  const providers: AIProvider[] = ['google', 'openrouter', 'openai', 'anthropic', 'meta', 'mistral', 'deepseek'];
   const prefs = { apiKeys, ignoreSystemKeys } as UserPreferences;
   return providers.some(p => !!getBestKey(p, prefs));
 };
@@ -832,7 +880,7 @@ const isGroundingRefusal = (err: any): boolean => {
 /** Structured-output config for a request without tools. */
 const plainJsonConfig = <T extends { tools?: unknown }>(model: string, cfg: T) => {
   const { tools: _t, ...rest } = cfg;
-  return geminiVersion(model) >= 3 ? { ...rest, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } } : rest;
+  return geminiVersion(model) >= 3 ? { ...rest, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : rest;
 };
 
 /**
@@ -872,7 +920,7 @@ async function geminiGenerate(
  * prompt (parsed by extractJSON).
  */
 const groundedConfig = <T extends { tools?: unknown; responseMimeType?: string; responseSchema?: unknown }>(model: string, cfg: T) => {
-  if (geminiVersion(model) >= 3) return { ...cfg, thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } };
+  if (geminiVersion(model) >= 3) return { ...cfg, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
   const { responseMimeType: _m, responseSchema: _s, ...rest } = cfg;
   return rest;
 };
@@ -889,19 +937,72 @@ export const DEFAULT_MODELS: Record<AIProvider, string> = {
 
 export const NO_KEYS_MESSAGE = 'No AI key found. Add a Google Gemini, OpenRouter, Claude or OpenAI key in AI Core settings.';
 
-export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
-  const primary = prefs.aiConfig;
+/**
+ * The automatic order: the primary model, then the other free Gemini and
+ * OpenRouter models, then each provider's default model (Gemini, OpenRouter,
+ * Claude, OpenAI). Keys are not checked here.
+ */
+export const buildAutomaticChain = (primary?: AIConfig | null): AIConfig[] => {
   const chain: AIConfig[] = [];
   const add = (c: AIConfig) => {
     if (!chain.some(x => x.provider === c.provider && x.model === c.model)) chain.push(c);
   };
   const providers = Array.from(new Set<AIProvider>([...(primary ? [primary.provider] : []), ...FAILOVER_ORDER]));
   for (const provider of providers) {
-    add(provider === primary?.provider ? primary : { provider, model: DEFAULT_MODELS[provider] });
+    add(provider === primary?.provider ? sanitizeAIConfig(primary) : { provider, model: DEFAULT_MODELS[provider] });
     if (provider === 'google') geminiFallbackModels().forEach(model => add({ provider, model }));
     if (provider === 'openrouter') openRouterFallbackModels().forEach(model => add({ provider, model }));
   }
-  return chain.filter(c => !!getBestKey(c.provider, prefs, c.model));
+  return chain;
+};
+
+const cleanChain = (list: AIConfig[]): AIConfig[] => {
+  const chain: AIConfig[] = [];
+  for (const c of list) {
+    if (!c || !c.provider || !c.model) continue;
+    const clean = sanitizeAIConfig({ provider: c.provider, model: c.model, ...(c.baseURL ? { baseURL: c.baseURL } : {}) });
+    if (!chain.some(x => x.provider === clean.provider && x.model === clean.model)) chain.push(clean);
+  }
+  return chain;
+};
+
+/**
+ * Models to try, in order. With a priority list from AI Core, exactly that
+ * list is used, top to bottom (a model the student removed is never called).
+ * If none of its providers has a key, or no list is set, the automatic order
+ * is used. Models whose key is missing or paused are skipped; paid OpenRouter
+ * models are swapped for the free router.
+ */
+export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
+  const custom = cleanChain(prefs.aiPriority || []);
+  const base = custom.some(c => hasConfiguredKey(c.provider, prefs)) ? custom : cleanChain(buildAutomaticChain(prefs.aiConfig));
+  return base.filter(c => !!getBestKey(c.provider, prefs, c.model));
+};
+
+// --- Student's priority order (AI Core) -----------------------------------------
+
+const AI_PRIORITY_KEY = 'edu_quest_ai_priority';
+
+/** The saved priority list, or undefined when the automatic order is used. */
+export const loadAIPriority = (): AIConfig[] | undefined => {
+  try {
+    const list = JSON.parse(localStorage.getItem(AI_PRIORITY_KEY) || 'null');
+    if (!Array.isArray(list)) return undefined;
+    const clean = list
+      .filter((c: any) => c && typeof c.provider === 'string' && typeof c.model === 'string' && c.model)
+      .map((c: any) => sanitizeAIConfig({ provider: c.provider as AIProvider, model: c.model as string }));
+    return clean.length ? clean : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Saves the student's order; null goes back to the automatic order. */
+export const saveAIPriority = (list: AIConfig[] | null) => {
+  try {
+    if (list && list.length) localStorage.setItem(AI_PRIORITY_KEY, JSON.stringify(list.map(c => sanitizeAIConfig({ provider: c.provider, model: c.model }))));
+    else localStorage.removeItem(AI_PRIORITY_KEY);
+  } catch { /* storage unavailable */ }
 };
 
 /** "This model isn't available here" replies (OpenRouter uses 400/404 for these). */
@@ -1272,6 +1373,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
                     name: { type: Type.STRING },
                     icon: { type: Type.STRING },
                     description: { type: Type.STRING },
+                    questionCount: { type: Type.INTEGER },
                     topics: {
                       type: Type.ARRAY,
                       items: {
@@ -1459,8 +1561,23 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
   }
 }
 
+/** Time limit per model for syllabus research before moving on to the next one. */
+export const SYLLABUS_TIMEOUT_MS = 90000;
+
+/**
+ * Researches the syllabus and returns it in the fixed shape the syllabus view
+ * renders. Each model gets SYLLABUS_TIMEOUT_MS; a slow or empty reply moves on
+ * to the next model or provider.
+ */
 export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<SyllabusData> {
-  return withProviderFailover(prefs, fetchDynamicSyllabusOnce);
+  return withProviderFailover(prefs, async (p) => {
+    const raw = await withTimeout(fetchDynamicSyllabusOnce(p), SYLLABUS_TIMEOUT_MS);
+    try {
+      return normalizeSyllabus(raw);
+    } catch (err: any) {
+      throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
+    }
+  });
 }
 
 // --- Question generation -------------------------------------------------------

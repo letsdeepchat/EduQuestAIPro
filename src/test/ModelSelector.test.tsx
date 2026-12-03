@@ -100,7 +100,7 @@ describe('ModelSelector', () => {
 
   it('defaults Gemini to a free-tier model, not the paid Pro preview', () => {
     render(<ModelSelector onSelect={() => {}} />);
-    const modelSelect = screen.getByRole('combobox') as HTMLSelectElement;
+    const modelSelect = screen.getByRole('combobox', { name: 'Primary model' }) as HTMLSelectElement;
     expect(modelSelect.value).toBe('gemini-3-flash-preview');
   });
 
@@ -129,10 +129,56 @@ describe('ModelSelector', () => {
     expect(anthropicButton).toHaveClass('bg-indigo-500/10');
     
     // Check if model is selected in the dropdown
-    const modelSelect = screen.getByRole('combobox') as HTMLSelectElement;
+    const modelSelect = screen.getByRole('combobox', { name: 'Primary model' }) as HTMLSelectElement;
     expect(modelSelect.value).toBe('claude-sonnet-5-5');
     
     // Check if key is loaded
     expect(screen.getByDisplayValue('ant-test-key')).toBeInTheDocument();
+  });
+
+  it('lets the student set the failover order; the top model becomes the primary and the order is saved', async () => {
+    const onSelect = vi.fn();
+    render(<ModelSelector onSelect={onSelect} />);
+    const order = () => Array.from(screen.getByRole('list', { name: 'Failover order' }).querySelectorAll('li')).map(li => li.textContent || '');
+    // Automatic order: Gemini first.
+    expect(order()[0]).toMatch(/Gemini 3 Flash/);
+    expect(screen.queryByRole('button', { name: /Automatic/ })).toBeNull();
+    // Move Claude Opus up until it is first.
+    for (let i = 0; i < 20 && !/Claude Opus 5\.5/.test(order()[0]); i++) {
+      fireEvent.click(screen.getByRole('button', { name: 'Move Claude Opus 5.5 up' }));
+    }
+    expect(order()[0]).toMatch(/Claude Opus 5\.5.*used first/);
+    expect((screen.getByRole('combobox', { name: 'Primary model' }) as HTMLSelectElement).value).toBe('claude-opus-5-5');
+    // Remove OpenAI's default model: it will never be used.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove GPT-5 mini' }));
+    expect(order().some(t => /GPT-5 mini/.test(t))).toBe(false);
+    // Rows without a key say they are skipped.
+    expect(order()[0]).toMatch(/no key, skipped/);
+
+    fireEvent.change(screen.getAllByPlaceholderText(/Paste your/i)[0], { target: { value: 'AIzaFreeKey' } });
+    fireEvent.change(screen.getByPlaceholderText(/Paste your Anthropic|Paste your Claude/i), { target: { value: 'sk-ant-key' } });
+    fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
+    await waitFor(() => expect(onSelect).toHaveBeenCalled());
+    expect(onSelect.mock.calls[0][0]).toEqual(expect.objectContaining({ provider: 'anthropic', model: 'claude-opus-5-5' }));
+    const saved = JSON.parse(localStorage.getItem('edu_quest_ai_priority') || '[]');
+    expect(saved[0]).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5' });
+    expect(saved.some((c: any) => c.model === 'gpt-5-mini')).toBe(false);
+
+    // Back to automatic: nothing saved.
+    fireEvent.click(screen.getByRole('button', { name: /Automatic/ }));
+    fireEvent.click(screen.getByText(/Initialize Intelligence Core|Update Intelligence Core/i));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(2));
+    expect(localStorage.getItem('edu_quest_ai_priority')).toBeNull();
+  });
+
+  it('adds a model to the end of the order', () => {
+    render(<ModelSelector onSelect={() => {}} />);
+    const items = () => screen.getByRole('list', { name: 'Failover order' }).querySelectorAll('li');
+    const before = items().length;
+    fireEvent.change(screen.getByRole('combobox', { name: 'Provider to add' }), { target: { value: 'anthropic' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Model to add' }), { target: { value: 'claude-haiku-5-5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add model to the order' }));
+    expect(items()).toHaveLength(before + 1);
+    expect(items()[before].textContent).toMatch(/Claude Haiku 5\.5/);
   });
 });

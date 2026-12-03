@@ -26,19 +26,28 @@ A specialized dashboard for managing AI configurations and API keys.
 - **Optimization Section:** Explains how to maximize free daily token usage.
 - **System Secret Detection:** Indicates when a system-level secret key is being used.
 
-### 4. `Dashboard.tsx`
-The main hub for students to view their syllabus and start practice sessions.
-- **Syllabus Display:** Shows the generated syllabus organized into sections and topics.
-- **Progress Tracking:** Allows students to mark topics as "Mastered."
-- **Action Buttons:** Provides buttons to start a "Practice Quiz" or an "Interview Session."
-- **Loading State:** Displays a detailed loading screen with reassuring messages while the syllabus is being researched and generated.
+### 4. `components/syllabus/ResearchSyllabusView.tsx`
+The syllabus screen, built from fixed cards and filled from JSON
+(`services/syllabus.ts` cleans the AI reply into a fixed shape).
+- **Instant layout:** while research runs, the same cards show placeholders,
+  then fill in place (no layout shift).
+- **Cards:** `ExamOverviewCard` (title, summary, Start Mock Test, History,
+  Refresh), `ExamPatternCard` (questions, marks, duration, negative marking,
+  pattern, cutoff and rank trends), `MarksBreakdownCard` (questions per section),
+  `SectionModuleList` (collapsible sections with a Practice button per chapter),
+  study plan, progress chart (loaded only when there is progress) and sources.
+- **Cache:** a syllabus researched for the same exam in the last 7 days opens
+  at once from the device; Refresh researches again.
 
 ### 5. `Quiz.tsx` and `components/exam/`
 The AI returns question data only (JSON); the layout is a fixed set of components.
-- **`Quiz.tsx`:** plans the paper (`services/examPlan.ts`), streams questions in
-  batches of five, two at a time (`services/questionStream.ts`), and shows the
-  loading, error or exam view. The first batch to finish is shown at once; later
-  batches are appended in paper order as low-priority updates.
+- **`Quiz.tsx`:** plans the paper (`services/examPlan.ts`) and streams questions
+  (`services/questionStream.ts`): three starter questions for every section in
+  parallel, then batches of five, two at a time, for the section the student is
+  in first. Each section owns a fixed range of question numbers
+  (`paperLayout.ts`), so batches can arrive in any order.
+- **`SectionTabs`:** one tab per section, usable from the start; a section whose
+  questions are still being written shows a short placeholder.
 - **`ExamPaperView`:** the exam screen: top bar, one question, bottom navigation
   (Previous, Mark for Review, Next / Submit), palette and submit check.
 - **`ExamTimerHeader`:** title, subject badge, `Q n/N`, countdown (the only part

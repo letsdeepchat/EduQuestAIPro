@@ -1,8 +1,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
-import { resetKeyStates, validateKey, getCachedGeminiModels, listGeminiModels, getCachedOpenRouterModels, listOpenRouterModels, type GeminiModelInfo, type OpenRouterModelInfo, type KeyCheckResult } from '../services/aiService';
+import { resetKeyStates, validateKey, getCachedGeminiModels, listGeminiModels, getCachedOpenRouterModels, listOpenRouterModels, isOpenRouterFreeModel, OPENROUTER_FREE_ROUTER, buildAutomaticChain, loadAIPriority, saveAIPriority, type GeminiModelInfo, type OpenRouterModelInfo, type KeyCheckResult } from '../services/aiService';
 import FreeKeyGuide from './FreeKeyGuide';
+import AIPriorityList from './AIPriorityList';
 import { Cpu, Globe, Shield, Shuffle, Sparkles, Zap, ChevronRight, Eye, EyeOff, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -52,8 +53,7 @@ const PROVIDERS: {
     models: [
       { id: 'openrouter/free', name: 'Free router (picks a free model)', desc: 'OpenRouter picks a free model for each request and only falls back to other free models.' },
       { id: 'google/gemma-4-31b-it:free', name: 'Gemma 4 31B (free)', desc: 'Free model, 262K context.' },
-      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra 550B (free)', desc: 'Free model built for multi-step reasoning, 1M context.' },
-      { id: 'openrouter/auto', name: 'Auto router (paid models)', desc: 'OpenRouter picks a paid model; uses your OpenRouter credit.' }
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra 550B (free)', desc: 'Free model built for multi-step reasoning, 1M context.' }
     ]
   },
   {
@@ -152,11 +152,12 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
   const modelsFor = (id: AIProvider) => {
     if (id === 'openrouter' && liveOpenRouter.length) {
-      const free = liveOpenRouter.filter(m => m.free).slice(0, 40);
-      const paid = liveOpenRouter.filter(m => !m.free).slice(0, 40);
-      return [...free, ...paid].map(m => ({
+      // Free models only: paid OpenRouter models are never offered.
+      const free = liveOpenRouter.filter(m => isOpenRouterFreeModel(m.id)).slice(0, 60);
+      const list = free.some(m => m.id === OPENROUTER_FREE_ROUTER) ? free : [{ id: OPENROUTER_FREE_ROUTER, name: 'Free router', free: true }, ...free];
+      return list.map(m => ({
         id: m.id,
-        name: m.id === 'openrouter/free' ? 'Free router (picks a free model)' : `${m.name}${m.free ? ' (free)' : ''}`,
+        name: m.id === OPENROUTER_FREE_ROUTER ? 'Free router (picks a free model)' : `${m.name.replace(/\s*\(free\)\s*$/i, '')} (free)`,
         desc: m.id,
       }));
     }
@@ -174,6 +175,45 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     }
   };
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
+  // The student's failover order; empty = automatic order.
+  const [priority, setPriority] = useState<AIConfig[]>(() => loadAIPriority() || []);
+  const orderList: AIConfig[] = priority.length
+    ? priority
+    : buildAutomaticChain({ provider: selectedProvider, model: selectedModelId });
+
+  const markModelChosen = () => {
+    setModelTouched(true);
+    try { localStorage.setItem('edu_quest_model_user_chosen', 'true'); } catch { /* ignore */ }
+  };
+
+  /** A new order from the list: its top model becomes the primary model. */
+  const applyOrder = (list: AIConfig[]) => {
+    const clean = list.map(c => ({ provider: c.provider, model: c.model }));
+    if (!clean.length) return;
+    setPriority(clean);
+    setSelectedProvider(clean[0].provider);
+    setSelectedModelId(clean[0].model);
+    if (clean[0].provider === 'google') markModelChosen();
+  };
+
+  /** A primary picked above moves to the top of the student's own order. */
+  const promote = (provider: AIProvider, model: string) => {
+    if (!priority.length) return;
+    setPriority(prev => [{ provider, model }, ...prev.filter(c => !(c.provider === provider && c.model === model))]);
+  };
+
+  const modelLabel = (provider: AIProvider, model: string): string => {
+    if (provider === 'openrouter' && model === OPENROUTER_FREE_ROUTER) return 'Free router';
+    if (provider === 'google') {
+      const live = liveGemini.find(m => m.id === model);
+      if (live && live.displayName && live.displayName !== live.id) return live.displayName;
+    }
+    if (provider === 'openrouter') {
+      const live = liveOpenRouter.find(m => m.id === model);
+      if (live) return `${live.name.replace(/\s*\(free\)\s*$/i, '')} (free)`;
+    }
+    return PROVIDERS.find(p => p.id === provider)?.models.find(m => m.id === model)?.name || model;
+  };
 
   useEffect(() => {
     const savedConfig = localStorage.getItem('edu_quest_ai_config');
@@ -227,7 +267,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
           const known = provider.id === 'google' ? [...getCachedGeminiModels().map(m => m.id), ...provider.models.map(m => m.id)]
             : provider.id === 'openrouter' ? [...getCachedOpenRouterModels().map(m => m.id), ...provider.models.map(m => m.id)]
             : provider.models.map(m => m.id);
-          setSelectedModelId(known.includes(config.model) ? config.model : (provider.id === 'google' && getCachedGeminiModels()[0]?.id) || provider.models[0].id);
+          const savedModel = provider.id === 'openrouter' && !isOpenRouterFreeModel(config.model) ? OPENROUTER_FREE_ROUTER : config.model;
+          setSelectedModelId(known.includes(savedModel) ? savedModel : (provider.id === 'google' && getCachedGeminiModels()[0]?.id) || provider.models[0].id);
           setHasSavedConfig(true);
         }
       } catch (e) {
@@ -326,6 +367,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     // Give previously exhausted/invalid keys a fresh start.
     resetKeyStates();
 
+    if (config.provider === 'openrouter' && !isOpenRouterFreeModel(config.model)) config.model = OPENROUTER_FREE_ROUTER;
+    // The student's own order starts with the primary model; automatic otherwise.
+    saveAIPriority(priority.length
+      ? [{ provider: config.provider, model: config.model }, ...priority.filter(c => !(c.provider === config.provider && c.model === config.model))]
+      : null);
     localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
     localStorage.setItem('edu_quest_all_keys', JSON.stringify(trimmedKeys));
     localStorage.setItem('edu_quest_ignore_system_keys', ignoreSystemKeys.toString());
@@ -369,8 +415,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   <button
                     key={p.id}
                     onClick={() => {
+                      const model = priority.find(c => c.provider === p.id)?.model || modelsFor(p.id)[0]?.id || p.models[0].id;
                       setSelectedProvider(p.id);
-                      setSelectedModelId(modelsFor(p.id)[0]?.id || p.models[0].id);
+                      setSelectedModelId(model);
+                      promote(p.id, model);
                     }}
                     aria-label={`Select ${p.name} as primary provider`}
                     className={cn(
@@ -430,11 +478,12 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               </label>
               <div className="relative">
                 <select
+                  aria-label="Primary model"
                   value={selectedModelId}
                   onChange={(e) => {
                     setSelectedModelId(e.target.value);
-                    setModelTouched(true);
-                    try { localStorage.setItem('edu_quest_model_user_chosen', 'true'); } catch { /* ignore */ }
+                    markModelChosen();
+                    promote(selectedProvider, e.target.value);
                   }}
                   className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold appearance-none focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                 >
@@ -460,11 +509,24 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               )}
               {selectedProvider === 'openrouter' && (
                 <p className="text-[11px] text-gray-500 leading-snug">
-                  {liveOpenRouter.length ? `${liveOpenRouter.filter(m => m.free).length} free models loaded live from OpenRouter. ` : ''}
-                  The free router picks a free model for each request. Models marked (free) cost nothing; others use your OpenRouter credit. If a model hits its limit, the app tries other free models next.
+                  {liveOpenRouter.length ? `${liveOpenRouter.length} free models loaded live from OpenRouter. ` : ''}
+                  Only free models are listed and used, so OpenRouter never charges you. The free router picks a free model for each request; if a model hits its limit, the app tries other free models next.
                 </p>
               )}
             </div>
+          </div>
+
+          <div className="bg-white/5 border border-white/10 rounded-3xl sm:rounded-[2rem] p-4 sm:p-8 backdrop-blur-xl">
+            <AIPriorityList
+              items={orderList}
+              custom={priority.length > 0}
+              providers={PROVIDERS}
+              modelsFor={modelsFor}
+              labelFor={modelLabel}
+              keyFor={p => (keys[p] || '').trim() || (ignoreSystemKeys ? undefined : getEnvKey(p)) || undefined}
+              onChange={applyOrder}
+              onReset={() => setPriority([])}
+            />
           </div>
         </div>
 
@@ -622,7 +684,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                   Keys are stored <span className="text-white font-bold">only on this device</span> and are sent only to the provider they belong to.
                 </p>
                 <p className="text-[12px] text-gray-400 leading-relaxed">
-                  Your primary provider is used first. If it runs out of tokens or credit, or a key stops working, the same request is retried on the next provider you added (Gemini, then Claude, then OpenAI).
+                  Models are used in your failover order, top first. If one runs out of tokens or credit, or a key stops working, the same request moves to the next model in the list.
                 </p>
               </div>
             </div>

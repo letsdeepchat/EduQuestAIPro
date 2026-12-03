@@ -1,10 +1,14 @@
 import { SyllabusData } from '../types';
 
-/** Questions per AI request. Small batches come back in seconds. */
+/** Questions per background AI request. Small batches come back in seconds. */
 export const BATCH_SIZE = 5;
-/** Requests in flight at once: fast, but under free-tier per-minute limits. */
+/** Starter questions written for every section before anything else. */
+export const STARTER_SIZE = 3;
+/** Starter requests in flight at once, so every section is ready almost together. */
+export const STARTER_CONCURRENCY = 4;
+/** Background requests in flight at once: fast, but under free-tier per-minute limits. */
 export const BATCH_CONCURRENCY = 2;
-/** Time limit for each model while writing the first questions. */
+/** Time limit for each model while writing starter questions. */
 export const FIRST_BATCH_TIMEOUT_MS = 40000;
 /** Time limit for each model while writing the rest in the background. */
 export const BACKGROUND_BATCH_TIMEOUT_MS = 90000;
@@ -17,14 +21,23 @@ const MOCK_MAX_WITH_SECTIONS = 150;
 const MOCK_MAX = 100;
 
 export interface BatchJob {
-  /** Section the questions belong to (mock tests). */
-  section?: string;
+  /** Section the questions belong to ('' for a paper without sections). */
+  section: string;
   count: number;
+  /** One of the first, small batches that make every section usable at once. */
+  starter?: boolean;
+}
+
+export interface PlanSection {
+  name: string;
+  /** Questions planned for this section; fixes the question numbers. */
+  planned: number;
 }
 
 export interface ExamPlan {
   total: number;
   durationSeconds: number;
+  sections: PlanSection[];
   jobs: BatchJob[];
 }
 
@@ -44,34 +57,50 @@ export const parseDurationMinutes = (text?: string): number | undefined => {
   return Math.round(Math.min(300, Math.max(5, minutes)));
 };
 
-const chunk = (count: number, section?: string): BatchJob[] => {
-  const jobs: BatchJob[] = [];
-  for (let left = count; left > 0; left -= BATCH_SIZE) jobs.push({ section, count: Math.min(BATCH_SIZE, left) });
-  return jobs;
+/**
+ * Starter batch for every section first (so any section can be opened right
+ * away), then the rest of each section in batches of BATCH_SIZE.
+ */
+export const planJobs = (sections: PlanSection[]): BatchJob[] => {
+  const starters = sections.map(s => ({ section: s.name, count: Math.min(STARTER_SIZE, s.planned), starter: true }));
+  const rest = sections.flatMap(s => {
+    const jobs: BatchJob[] = [];
+    for (let left = s.planned - Math.min(STARTER_SIZE, s.planned); left > 0; left -= BATCH_SIZE) {
+      jobs.push({ section: s.name, count: Math.min(BATCH_SIZE, left) });
+    }
+    return jobs;
+  });
+  return [...starters.filter(j => j.count > 0), ...rest];
 };
+
+const build = (sections: PlanSection[], durationSeconds: number): ExamPlan => ({
+  total: sections.reduce((a, s) => a + s.planned, 0),
+  durationSeconds,
+  sections,
+  jobs: planJobs(sections),
+});
 
 /**
  * How many questions, how long, and which batches to ask for. Mock tests follow
  * the syllabus sections (capped so a paper stays practical); practice is 10
- * questions in 15 minutes.
+ * questions on one chapter in 15 minutes.
  */
-export const planExam = (isMock: boolean, syllabus?: SyllabusData | null): ExamPlan => {
-  if (!isMock) return { total: PRACTICE_QUESTIONS, durationSeconds: PRACTICE_SECONDS, jobs: chunk(PRACTICE_QUESTIONS) };
+export const planExam = (isMock: boolean, syllabus?: SyllabusData | null, practiceSection = ''): ExamPlan => {
+  if (!isMock) return build([{ name: practiceSection, planned: PRACTICE_QUESTIONS }], PRACTICE_SECONDS);
 
   let durationSeconds = (parseDurationMinutes(syllabus?.duration) ?? MOCK_DEFAULT_SECONDS / 60) * 60;
   const sections = (syllabus?.sections || []).filter(s => s && s.name);
 
   if (sections.length) {
-    let dist = sections.map(s => ({ name: s.name, count: Math.max(1, Number(s.questionCount) || Math.floor(MOCK_DEFAULT_QUESTIONS / sections.length)) }));
-    const raw = dist.reduce((a, s) => a + s.count, 0);
+    let dist = sections.map(s => ({ name: s.name, planned: Math.max(1, Number(s.questionCount) || Math.floor(MOCK_DEFAULT_QUESTIONS / sections.length)) }));
+    const raw = dist.reduce((a, s) => a + s.planned, 0);
     if (raw > MOCK_MAX_WITH_SECTIONS) {
       const scale = MOCK_MAX_WITH_SECTIONS / raw;
-      dist = dist.map(s => ({ ...s, count: Math.max(1, Math.floor(s.count * scale)) }));
+      dist = dist.map(s => ({ ...s, planned: Math.max(1, Math.floor(s.planned * scale)) }));
       // Fewer questions than the real paper: keep the same time per question.
       durationSeconds = Math.max(5 * 60, Math.round(durationSeconds * scale));
     }
-    const jobs = dist.flatMap(s => chunk(s.count, s.name));
-    return { total: dist.reduce((a, s) => a + s.count, 0), durationSeconds, jobs };
+    return build(dist, durationSeconds);
   }
 
   const stated = parseInt(String(syllabus?.totalQuestions || '').match(/\d+/)?.[0] || '', 10);
@@ -80,5 +109,5 @@ export const planExam = (isMock: boolean, syllabus?: SyllabusData | null): ExamP
     durationSeconds = Math.max(5 * 60, Math.round(durationSeconds * (MOCK_MAX / total)));
     total = MOCK_MAX;
   }
-  return { total, durationSeconds, jobs: chunk(total) };
+  return build([{ name: '', planned: total }], durationSeconds);
 };

@@ -32,7 +32,7 @@ const KEY_PROVIDERS = [
       'Paste it into the OpenRouter row below.',
       'Pick "Free router" or any model marked (free).',
     ],
-    note: 'Free models: 20 requests a minute and 50 a day (1,000 a day after buying 10 credits). Paid models use your OpenRouter credit.',
+    note: 'Only free models are used: 20 requests a minute and 50 a day (1,000 a day after buying 10 credits). No paid models, no charges.',
   },
   {
     name: 'Anthropic Claude',

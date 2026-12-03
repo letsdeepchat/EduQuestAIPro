@@ -19,13 +19,13 @@ interface QuizProps {
 }
 
 /**
- * Exam container: plans the paper, streams questions in small batches (the
- * first ones in seconds, the rest in the background) and shows them in the
- * pre-built exam components.
+ * Exam container: plans the paper, writes a few starter questions for every
+ * section in parallel, fills the rest in the background (the section the
+ * student is in first) and shows everything in the pre-built exam components.
  */
 const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onComplete, onCancel, onOpenSettings }) => {
   const [runKey, setRunKey] = useState(0);
-  const plan = useMemo(() => planExam(isMock, syllabus), [isMock, syllabus]);
+  const plan = useMemo(() => planExam(isMock, syllabus, topic?.section || ''), [isMock, syllabus, topic?.section]);
 
   const targetTopic: Topic = useMemo(() => topic || {
     id: 'full-mock',
@@ -35,10 +35,11 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
   }, [topic, syllabus?.title, prefs.examType]);
 
   const generate = useCallback((job: BatchJob, ctx: StreamContext) =>
-    generateQuestions(targetTopic, prefs, job.count, syllabus, job.section, ctx), [targetTopic, prefs, syllabus]);
+    generateQuestions(targetTopic, prefs, job.count, syllabus, isMock && job.section ? job.section : undefined, ctx),
+  [targetTopic, prefs, syllabus, isMock]);
 
   const stream = useQuestionStream(plan.jobs, generate, runKey);
-  const { retryFailed: streamRetryFailed, questions } = stream;
+  const { retryFailed: streamRetryFailed, prioritize, questions } = stream;
 
   const retry = useCallback(() => {
     clearCooldowns();
@@ -68,10 +69,13 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
       title={title}
       subject={topic?.section || prefs.subject}
       mode={isMock ? 'exam' : 'practice'}
+      sections={plan.sections}
       questions={questions}
       pending={stream.pending}
       failed={stream.failed}
+      bySection={stream.bySection}
       onRetryFailed={retryFailed}
+      onSectionFocus={prioritize}
       durationSeconds={plan.durationSeconds}
       prefs={prefs}
       onSubmit={submit}

@@ -1,0 +1,106 @@
+import { SyllabusData, Topic, UserPreferences } from '../types';
+
+/**
+ * Syllabus data helpers: the AI's JSON is cleaned into a fixed shape before it
+ * reaches the pre-built syllabus view, and finished research is cached on the
+ * device so reopening the same exam is instant.
+ */
+
+const text = (v: unknown): string => {
+  if (v == null) return '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(text).filter(Boolean).join('; ');
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.summary === 'string') return o.summary.trim();
+    if (typeof o.text === 'string') return o.text.trim();
+    return Object.values(o).map(text).filter(Boolean).join('; ');
+  }
+  return '';
+};
+
+const isEmoji = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 8 && !/[a-z0-9:/.]/i.test(v);
+
+const count = (v: unknown): number | undefined => {
+  const n = typeof v === 'number' ? v : parseInt(String(v ?? '').match(/\d+/)?.[0] || '', 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(500, Math.round(n)) : undefined;
+};
+
+/** Turns whatever the model returned into a SyllabusData the view can render as is. */
+export const normalizeSyllabus = (raw: any): SyllabusData => {
+  const usedIds = new Set<string>();
+  const sections = (Array.isArray(raw?.sections) ? raw.sections : [])
+    .filter((s: any) => s && text(s.name))
+    .map((s: any, si: number) => {
+      const name = text(s.name);
+      const topics: Topic[] = (Array.isArray(s.topics) ? s.topics : [])
+        .filter((t: any) => t && text(t.name))
+        .map((t: any, ti: number) => {
+          let id = text(t.id) || `s${si + 1}-t${ti + 1}`;
+          if (usedIds.has(id)) id = `${id}-${si + 1}-${ti + 1}`;
+          usedIds.add(id);
+          return { id, name: text(t.name), description: text(t.description), section: name };
+        });
+      return { name, icon: isEmoji(s.icon) ? s.icon.trim() : '📘', description: text(s.description), questionCount: count(s.questionCount), topics };
+    });
+  if (!sections.length) throw new Error('The AI reply had no syllabus sections.');
+  const sources = (Array.isArray(raw?.sources) ? raw.sources : [])
+    .filter((x: any) => x && typeof x.uri === 'string' && /^https?:\/\//.test(x.uri))
+    .map((x: any) => ({ title: text(x.title) || new URL(x.uri).hostname, uri: x.uri as string }));
+  return {
+    title: text(raw?.title) || 'Exam syllabus',
+    examInfo: text(raw?.examInfo),
+    studyPlan: text(raw?.studyPlan) || undefined,
+    totalMarks: text(raw?.totalMarks) || undefined,
+    totalQuestions: text(raw?.totalQuestions) || undefined,
+    duration: text(raw?.duration) || undefined,
+    negativeMarking: text(raw?.negativeMarking) || undefined,
+    cutoff: text(raw?.cutoff) || undefined,
+    examPattern: text(raw?.examPattern) || undefined,
+    rankAnalysis: text(raw?.rankAnalysis) || undefined,
+    hasInterview: !!raw?.hasInterview,
+    sections,
+    sources: sources.filter((x: { uri: string }, i: number, all: { uri: string }[]) => all.findIndex(y => y.uri === x.uri) === i).slice(0, 12),
+  };
+};
+
+// --- Cache ----------------------------------------------------------------------
+
+const CACHE_KEY = 'edu_quest_syllabus_cache';
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CACHE_MAX = 8;
+
+interface CacheEntry { at: number; data: SyllabusData }
+
+export const syllabusCacheKey = (p: Pick<UserPreferences, 'examType' | 'className' | 'state' | 'subject' | 'language'>) =>
+  [p.examType, p.className, p.state, p.subject, p.language].map(v => String(v || '').trim().toLowerCase()).join('|');
+
+const readCache = (): Record<string, CacheEntry> => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+/** A syllabus researched for the same exam in the last 7 days, if any. */
+export const getCachedSyllabus = (prefs: UserPreferences): { data: SyllabusData; at: number } | null => {
+  const entry = readCache()[syllabusCacheKey(prefs)];
+  if (!entry || !entry.data || Date.now() - entry.at > CACHE_TTL_MS) return null;
+  try {
+    return { data: normalizeSyllabus(entry.data), at: entry.at };
+  } catch {
+    return null;
+  }
+};
+
+export const cacheSyllabus = (prefs: UserPreferences, data: SyllabusData) => {
+  try {
+    const all = readCache();
+    all[syllabusCacheKey(prefs)] = { at: Date.now(), data };
+    const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX);
+    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch { /* storage full or unavailable: research again next time */ }
+};

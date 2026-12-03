@@ -13,8 +13,9 @@ APK; native-only behaviour lives in `lib/native.ts`.
 - **Bring your own keys, up to four providers; one is enough.** On first launch the
   app opens the *AI Core* screen with a key guide for **Google Gemini** (free tier,
   no card, recommended primary: search-grounded syllabi), **OpenRouter** (free
-  models via `openrouter/free` and `:free` ids: 20 requests/min, 50/day, 1,000/day
-  after buying 10 credits; paid models use OpenRouter credit), **Anthropic Claude**
+  models only: `openrouter/free` and `:free` ids; paid models are never listed,
+  saved or called; 20 requests/min, 50/day, 1,000/day after buying 10 credits),
+  **Anthropic Claude**
   and **OpenAI**. Claude and OpenAI keys need prepaid API credit. Keys are stored
   only on the device.
 - **Automatic provider switching.** `withProviderFailover()` in `services/aiService.ts`
@@ -26,6 +27,13 @@ APK; native-only behaviour lives in `lib/native.ts`.
   model pauses only that model (Retry clears the pauses). Key
   rotation within a provider (`callAI`) still runs first. The interview chat is
   stateless (full transcript each turn), so it can switch provider mid-interview.
+- **Failover order (AI Core).** Students can set their own order of providers
+  and models (move up or down, remove, add). Every request goes to the top model
+  until its tokens or free limit run out, then down the list, so the student
+  chooses whose tokens are used first. A removed model is never called. The top
+  model is also the primary model. "Automatic" goes back to the default order.
+  Saved on the device in `edu_quest_ai_priority` (`loadAIPriority` /
+  `saveAIPriority` in `services/aiService.ts`).
 - Progress, attempt history and analytics are stored on-device, so no account
   is required.
 
