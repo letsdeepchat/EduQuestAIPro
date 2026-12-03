@@ -134,6 +134,46 @@ Create a keystore once with
 `keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias eduquest`
 and keep it safe: Play Store updates must be signed with the same key.
 
+## Pre-built screens (1.0.9)
+
+Every screen is assembled from fixed components; AI replies are data only.
+
+| Screen | Components | What the AI sends |
+| --- | --- | --- |
+| Syllabus dashboard | `components/syllabus/` | syllabus JSON |
+| Exam / practice | `components/exam/` | question JSON |
+| Result | `components/result/` | exam facts (marks, negative marking, cutoff, rank analysis) as text fields |
+| Review & Solutions | `components/review/` | nothing new: the saved paper and answers |
+| AI Interview | `components/interview/` | one JSON turn: `feedback` (score, summary, strengths, improve), `remark`, `question`, `topic`, `guidance`, `closing` (`services/interview.ts`) |
+
+The interview parser also accepts a fenced or plain-text reply, so a model that
+ignores the format still produces a usable question.
+
+Phone widths: the layout column stretches every screen to its width (a centred
+`mx-auto` child of a flex column was otherwise sized to its widest row, which
+pushed Review & Solutions and the interview past the right edge in 1.0.7–1.0.8).
+Rows wrap or shrink (`min-w-0`), two-column grids use `minmax(0, 1fr)`. Checked
+at 320, 360 and 412 px.
+
+## Interviewer voice
+
+`services/voiceEngine.ts` speaks each reply sentence by sentence.
+
+- **Natural**: Gemini text-to-speech with the student's Gemini key
+  (`services/geminiSpeech.ts`): `gemini-3.8-flash-lite-tts` via the Interactions
+  API first, then `gemini-3.8-flash-tts`, `gemini-3.1-flash-tts-preview`, and the
+  older `gemini-2.5-flash-preview-tts` via `generateContent`. The next sentence
+  is fetched while the current one plays. The first route that works is
+  remembered. On quota or network failure the device voice takes over for 10 minutes.
+- **Device**: the best voice for the language (Indian English for English):
+  natural / neural / online voices first, legacy robotic ones (eSpeak, desktop
+  SAPI voices, novelty voices) last, at 0.97x. In the Android shell the native
+  side picks the highest-quality installed voice for the locale.
+- Header waveform: pause / resume while speaking, stop listening, or replay the
+  question when idle. Speaker: mute. Tapping the mic or typing pauses the
+  interviewer. Hands-free mode opens the mic after each question and sends what
+  was heard.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`
@@ -149,5 +189,6 @@ and keep it safe: Play Store updates must be signed with the same key.
 - Cloud exam history and Google sign-in are web-only for now (native Google
   sign-in needs a SHA-1-registered Android OAuth client in the Firebase project).
   The global percentile still works because it reads Firestore without sign-in.
-- Gemini's high-quality TTS and image generation need a paid tier; the app falls
-  back to the phone's TTS voice and text-only questions.
+- Image generation needs a paid Gemini tier; questions fall back to text only.
+- The natural interviewer voice uses the student's Gemini text-to-speech quota;
+  when it runs out the phone's best voice is used instead.

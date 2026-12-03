@@ -108,7 +108,7 @@ function installNotificationPolyfill() {
 }
 
 /** speechSynthesis / SpeechSynthesisUtterance backed by Android TTS. */
-function installSpeechSynthesisPolyfill() {
+export function installSpeechSynthesisPolyfill() {
   class NativeUtterance {
     text: string;
     lang = 'en-US';
@@ -120,15 +120,24 @@ function installSpeechSynthesisPolyfill() {
     constructor(text = '') { this.text = text; }
   }
 
+  // Like the browser, utterances queue behind the one being spoken; the
+  // Android side picks the most natural installed voice for the language.
+  let pending = 0;
+  let generation = 0;
   const synth = {
     speaking: false,
     speak(u: NativeUtterance) {
+      const queueStrategy = pending > 0 ? 1 : 0;
+      const gen = generation;
+      pending++;
       synth.speaking = true;
-      TextToSpeech.speak({ text: u.text, lang: u.lang, rate: u.rate, pitch: u.pitch, volume: u.volume })
-        .then(() => { synth.speaking = false; u.onend?.(); })
-        .catch(err => { synth.speaking = false; u.onerror?.(err); u.onend?.(); });
+      // Utterances flushed by cancel() settle later; they must not count against new ones.
+      const settle = () => { if (gen === generation) { pending = Math.max(0, pending - 1); synth.speaking = pending > 0; } };
+      TextToSpeech.speak({ text: u.text, lang: u.lang, rate: u.rate, pitch: u.pitch, volume: u.volume, queueStrategy } as any)
+        .then(() => { settle(); u.onend?.(); })
+        .catch(err => { settle(); u.onerror?.(err); u.onend?.(); });
     },
-    cancel() { synth.speaking = false; TextToSpeech.stop().catch(() => {}); },
+    cancel() { generation++; pending = 0; synth.speaking = false; TextToSpeech.stop().catch(() => {}); },
     pause() {},
     resume() {},
     getVoices() { return []; },

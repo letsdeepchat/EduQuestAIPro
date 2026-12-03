@@ -1,32 +1,13 @@
-import React, { useRef, useState, useMemo, useEffect } from 'react';
-import { savePdf } from '../lib/native';
-import { Question, AttemptRecord } from '../types';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
-import { QuestionCard } from './exam/QuestionCard';
-import { 
-  CheckCircle2, 
-  XCircle, 
-  HelpCircle, 
-  Clock, 
-  TrendingUp, 
-  TrendingDown, 
-  Minus, 
-  Trophy, 
-  ChevronLeft, 
-  ChevronRight, 
-  Download, 
-  ArrowLeft, 
-  Filter, 
-  Layers, 
-  Sparkles, 
-  List, 
-  AlertCircle,
-  BookOpen,
-  FastForward,
-  RotateCcw
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { Question } from '../types';
+import {
+  ReviewEmpty, ReviewFilters, ReviewHeader, ReviewListItem, ReviewPalette, ReviewPrintSheet, ReviewQuestionPanel, ReviewSummary,
+} from './review/ReviewCards';
+import {
+  ReviewFilter, ReviewViewMode, accuracyOf, attemptTrend, filterIndices, nextMistakeIndex, reviewStats, sectionsOf,
+} from './review/reviewModel';
+import { downloadReviewPdf } from './review/reviewPdf';
 
 interface ReviewScreenProps {
   questions: Question[];
@@ -42,925 +23,162 @@ interface ReviewScreenProps {
   onBack: () => void;
 }
 
-type FilterTab = 'all' | 'incorrect' | 'correct' | 'unanswered';
-type ViewMode = 'stepped' | 'list';
-
-const ReviewScreen: React.FC<ReviewScreenProps> = ({ 
-  questions, 
-  userAnswers, 
-  score, 
-  total, 
+/**
+ * Review & Solutions. All layout lives in the pre-built pieces under
+ * components/review; this screen only holds the state (filter, section,
+ * current question, view mode) and the PDF export.
+ */
+const ReviewScreen: React.FC<ReviewScreenProps> = ({
+  questions,
+  userAnswers,
+  score,
+  total,
   timeSpentSeconds = 0,
   topicName,
   examType,
   attemptNumber,
   previousBestPercentage,
   previousAttemptPercentage,
-  onBack 
+  onBack,
 }) => {
   const printRef = useRef<HTMLDivElement>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  const [filterTab, setFilterTab] = useState<FilterTab>('all');
-  const [selectedSection, setSelectedSection] = useState<string>('all');
-  
-  // Default to stepped view if questions >= 4 to keep clean, or user can toggle
-  const [viewMode, setViewMode] = useState<ViewMode>(questions?.length >= 4 ? 'stepped' : 'stepped');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [exporting, setExporting] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [section, setSection] = useState('all');
+  const [viewMode, setViewMode] = useState<ReviewViewMode>('stepped');
 
-  // Metrics Calculations
-  const accuracyPercentage = Math.round((score / total) * 100);
+  const accuracy = accuracyOf(score, total);
+  const stats = useMemo(() => reviewStats(questions, userAnswers), [questions, userAnswers]);
+  const sections = useMemo(() => sectionsOf(questions), [questions]);
+  const shown = useMemo(() => filterIndices(questions, userAnswers, filter, section), [questions, userAnswers, filter, section]);
+  const shownSet = useMemo(() => new Set(shown), [shown]);
+  const trend = useMemo(() => attemptTrend(accuracy, attemptNumber, previousAttemptPercentage), [accuracy, attemptNumber, previousAttemptPercentage]);
 
-  const stats = useMemo(() => {
-    let correct = 0;
-    let incorrect = 0;
-    let unanswered = 0;
-
-    questions.forEach((q, idx) => {
-      const userAns = userAnswers[idx];
-      if (userAns === null || userAns === undefined) {
-        unanswered++;
-      } else if (userAns === q.correctAnswer) {
-        correct++;
-      } else {
-        incorrect++;
-      }
-    });
-
-    return { correct, incorrect, unanswered };
-  }, [questions, userAnswers]);
-
-  // Section list
-  const sections = useMemo(() => {
-    const list = Array.from(new Set(questions.map(q => q.section || 'General')));
-    return list;
-  }, [questions]);
-
-  // Filtered Question Indices
-  const filteredIndices = useMemo(() => {
-    return questions.map((q, idx) => idx).filter(idx => {
-      const q = questions[idx];
-      const ans = userAnswers[idx];
-      
-      // Section check
-      if (selectedSection !== 'all' && (q.section || 'General') !== selectedSection) {
-        return false;
-      }
-
-      // Tab filter check
-      if (filterTab === 'correct') {
-        return ans !== null && ans !== undefined && ans === q.correctAnswer;
-      }
-      if (filterTab === 'incorrect') {
-        return ans !== null && ans !== undefined && ans !== q.correctAnswer;
-      }
-      if (filterTab === 'unanswered') {
-        return ans === null || ans === undefined;
-      }
-      return true;
-    });
-  }, [questions, userAnswers, filterTab, selectedSection]);
-
-  // Ensure current step index is within filtered range
+  // Keep the current question inside the filtered set.
   useEffect(() => {
-    if (filteredIndices.length > 0 && !filteredIndices.includes(currentStepIndex)) {
-      setCurrentStepIndex(filteredIndices[0]);
-    }
-  }, [filteredIndices, currentStepIndex]);
+    if (shown.length > 0 && !shownSet.has(current)) setCurrent(shown[0]);
+  }, [shown, shownSet, current]);
 
-  // Keyboard navigation for stepped mode
+  const position = shown.indexOf(current);
+  const canPrev = position > 0;
+  const canNext = position >= 0 && position < shown.length - 1;
+  const goPrev = useCallback(() => { if (canPrev) setCurrent(shown[position - 1]); }, [canPrev, shown, position]);
+  const goNext = useCallback(() => { if (canNext) setCurrent(shown[position + 1]); }, [canNext, shown, position]);
+
   useEffect(() => {
     if (viewMode !== 'stepped') return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') {
-        handleNextStep();
-      } else if (e.key === 'ArrowLeft') {
-        handlePrevStep();
-      }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') goPrev();
     };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewMode, goNext, goPrev]);
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewMode, currentStepIndex, filteredIndices]);
+  const showQuestion = useCallback((index: number) => {
+    setCurrent(index);
+    setViewMode('stepped');
+    requestAnimationFrame(() => panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  }, []);
 
-  // Step navigation helpers
-  const currentFilteredPos = filteredIndices.indexOf(currentStepIndex);
-  const canGoPrev = currentFilteredPos > 0;
-  const canGoNext = currentFilteredPos < filteredIndices.length - 1;
-
-  const handlePrevStep = () => {
-    if (canGoPrev) {
-      setCurrentStepIndex(filteredIndices[currentFilteredPos - 1]);
+  const jumpFromPalette = useCallback((index: number, outsideFilter: boolean) => {
+    if (outsideFilter) {
+      setFilter('all');
+      setSection('all');
     }
-  };
+    setCurrent(index);
+  }, []);
 
-  const handleNextStep = () => {
-    if (canGoNext) {
-      setCurrentStepIndex(filteredIndices[currentFilteredPos + 1]);
-    }
-  };
+  const nextMistake = useCallback(() => {
+    const index = nextMistakeIndex(questions, userAnswers, current);
+    if (index === null) return;
+    if (filter !== 'all' && filter !== 'incorrect') setFilter('all');
+    if (section !== 'all') setSection('all');
+    showQuestion(index);
+  }, [questions, userAnswers, current, filter, section, showQuestion]);
 
-  // Jump to next mistake
-  const handleJumpToNextMistake = () => {
-    const incorrectIndices = questions.map((q, idx) => idx).filter(idx => {
-      const ans = userAnswers[idx];
-      return ans !== null && ans !== undefined && ans !== questions[idx].correctAnswer;
-    });
-
-    if (incorrectIndices.length === 0) return;
-
-    const nextMistake = incorrectIndices.find(idx => idx > currentStepIndex);
-    if (nextMistake !== undefined) {
-      setCurrentStepIndex(nextMistake);
-      if (filterTab !== 'all' && filterTab !== 'incorrect') {
-        setFilterTab('all');
-      }
-    } else {
-      // Loop back to first mistake
-      setCurrentStepIndex(incorrectIndices[0]);
-      if (filterTab !== 'all' && filterTab !== 'incorrect') {
-        setFilterTab('all');
-      }
-    }
-  };
-
-  // Performance Trend Calculation
-  const trendData = useMemo(() => {
-    const currentAtt = attemptNumber || 1;
-    if (currentAtt <= 1 || previousAttemptPercentage === undefined) {
-      return {
-        label: 'Baseline Set',
-        subtext: `Attempt #1 • Initial performance benchmark`,
-        type: 'initial' as const,
-        diff: 0
-      };
-    }
-
-    const diff = accuracyPercentage - previousAttemptPercentage;
-    if (diff > 0) {
-      return {
-        label: `+${diff}% Improvement`,
-        subtext: `vs Attempt #${currentAtt - 1} (${previousAttemptPercentage}%)`,
-        type: 'improved' as const,
-        diff
-      };
-    } else if (diff < 0) {
-      return {
-        label: `${diff}% vs Previous`,
-        subtext: `Attempt #${currentAtt - 1} was ${previousAttemptPercentage}%`,
-        type: 'declined' as const,
-        diff
-      };
-    } else {
-      return {
-        label: 'Steady Performance',
-        subtext: `Matched Attempt #${currentAtt - 1} (${previousAttemptPercentage}%)`,
-        type: 'equal' as const,
-        diff: 0
-      };
-    }
-  }, [attemptNumber, accuracyPercentage, previousAttemptPercentage]);
-
-  // Format time helper
-  const formatTime = (secs: number) => {
-    if (!secs || secs <= 0) return 'N/A';
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    if (m === 0) return `${s}s`;
-    return `${m}m ${s > 0 ? `${s}s` : ''}`;
-  };
-
-  const avgTimePerQuestion = timeSpentSeconds > 0 && total > 0 
-    ? Math.round(timeSpentSeconds / total) 
-    : null;
-
-  // Fallback high-reliability text-based PDF generator
-  const generateTextFallbackPDF = async () => {
+  const download = useCallback(async () => {
+    setExporting(true);
     try {
-      const pdf = new jsPDF({
-        orientation: 'p',
-        unit: 'mm',
-        format: 'a4',
-      });
-      
-      let y = 15;
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(18);
-      pdf.text('EduQuestAI Solutions & Explanations Report', 15, y);
-      y += 8;
-      
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(11);
-      pdf.text(`Score: ${score} / ${total} (${accuracyPercentage}%) | Date: ${new Date().toLocaleDateString()}`, 15, y);
-      y += 6;
-      
-      if (topicName || examType) {
-        pdf.setFontSize(10);
-        pdf.text(`Curriculum: ${examType || ''} ${topicName ? `- ${topicName}` : ''}`, 15, y);
-        y += 6;
-      }
-
-      pdf.line(15, y, 195, y);
-      y += 10;
-      
-      questions.forEach((q, idx) => {
-        if (y > 265) {
-          pdf.addPage();
-          y = 15;
-        }
-        
-        pdf.setFont('helvetica', 'bold');
-        pdf.setFontSize(11);
-        
-        const questionText = q.text || q.question || "Question";
-        const textLines = pdf.splitTextToSize(`${idx + 1}. ${questionText}`, 180);
-        pdf.text(textLines, 15, y);
-        y += textLines.length * 5 + 3;
-        
-        const ansIdx = userAnswers[idx];
-        
-        pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(10);
-        
-        q.options.forEach((opt, optIdx) => {
-          let suffix = '';
-          if (optIdx === q.correctAnswer) suffix += ' (✓ Correct)';
-          if (optIdx === ansIdx && optIdx !== q.correctAnswer) suffix += ' (✗ Your Response)';
-          else if (optIdx === ansIdx) suffix += ' (Your Response)';
-          
-          const optLines = pdf.splitTextToSize(`${String.fromCharCode(65 + optIdx)}) ${opt}${suffix}`, 175);
-          
-          if (y > 265) {
-            pdf.addPage();
-            y = 15;
-          }
-          pdf.text(optLines, 20, y);
-          y += optLines.length * 5 + 1;
-        });
-        
-        if (q.explanation) {
-          y += 2;
-          if (y > 265) {
-            pdf.addPage();
-            y = 15;
-          }
-          pdf.setFont('helvetica', 'italic');
-          const expLines = pdf.splitTextToSize(`Explanation: ${q.explanation}`, 175);
-          pdf.text(expLines, 20, y);
-          y += expLines.length * 5 + 4;
-        }
-        
-        y += 4; // spacing between questions
-      });
-      
-      await savePdf(pdf, `EduQuestAI_Solutions_Report_${Date.now()}.pdf`);
-    } catch (fallbackError) {
-      console.error('Text fallback PDF generation failed:', fallbackError);
-      alert('Failed to generate PDF. Please use browser print (Ctrl+P / Cmd+P).');
-    }
-  };
-
-  const handleDownloadPDF = async () => {
-    if (!printRef.current) {
-      await generateTextFallbackPDF();
-      return;
-    }
-    setIsGenerating(true);
-    try {
-      window.scrollTo(0, 0);
-      
-      const canvas = await html2canvas(printRef.current, {
-        scale: 1.5,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        windowWidth: printRef.current.scrollWidth || 1024,
-        windowHeight: printRef.current.scrollHeight || 1000,
-        allowTaint: false,
-        imageTimeout: 10000
-      });
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.85);
-      
-      if (!imgData || imgData === 'data:,' || imgData.length < 100) {
-        throw new Error('Canvas capture returned empty image data');
-      }
-
-      const pdf = new jsPDF({
-        orientation: 'p',
-        unit: 'mm',
-        format: 'a4',
-        compress: true
-      });
-
-      const imgProps = pdf.getImageProperties(imgData);
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-      
-      let heightLeft = pdfHeight;
-      let position = 0;
-      const pageHeight = pdf.internal.pageSize.getHeight();
-
-      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
-      heightLeft -= pageHeight;
-
-      while (heightLeft > 0) {
-        position = heightLeft - pdfHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight, undefined, 'FAST');
-        heightLeft -= pageHeight;
-      }
-
-      await savePdf(pdf, `EduQuestAI_Solutions_${Date.now()}.pdf`);
-    } catch (error) {
-      console.warn('Screenshot-based PDF failed, falling back to text PDF generator:', error);
-      await generateTextFallbackPDF();
+      await downloadReviewPdf(printRef.current, { questions, answers: userAnswers, score, total, accuracy, examType, topicName });
     } finally {
-      setIsGenerating(false);
+      setExporting(false);
     }
-  };
+  }, [questions, userAnswers, score, total, accuracy, examType, topicName]);
 
-  if (!questions || questions.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-6 text-center">
-        <div className="w-20 h-20 rounded-3xl bg-amber-100 flex items-center justify-center">
-          <AlertCircle className="w-10 h-10 text-amber-600" />
-        </div>
-        <div className="space-y-2">
-          <h2 className="text-2xl font-black text-gray-900">No Review Data Found</h2>
-          <p className="text-gray-500 font-medium">We couldn't find any questions to review for this session.</p>
-        </div>
-        <button 
-          onClick={onBack}
-          className="bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-indigo-700 transition-all flex items-center gap-2 shadow-lg shadow-indigo-100"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to Results</span>
-        </button>
-      </div>
-    );
-  }
+  if (!questions || questions.length === 0) return <ReviewEmpty onBack={onBack} />;
 
-  const currentQuestion = questions[currentStepIndex];
-  const currentAnswer = userAnswers[currentStepIndex];
-  const isCurrentCorrect = currentAnswer === currentQuestion?.correctAnswer;
+  const question = questions[current];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-16">
-      
-      {/* Top Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
-        <div className="flex items-center gap-3">
-          <button 
-            onClick={onBack}
-            className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-2xl transition-colors border border-slate-200/60"
-            title="Return to Results"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-black text-gray-900 tracking-tight">Review & Solutions</h1>
-              <span className="bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-lg border border-indigo-100">
-                Detailed Analysis
-              </span>
-            </div>
-            <p className="text-xs text-gray-500 font-medium mt-0.5">
-              {examType || 'Exam Paper'} {topicName ? `• ${topicName}` : ''}
-            </p>
-          </div>
-        </div>
+    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 pb-16 sm:space-y-6">
+      <ReviewHeader
+        examType={examType}
+        topicName={topicName}
+        viewMode={viewMode}
+        onViewMode={setViewMode}
+        onBack={onBack}
+        onDownload={download}
+        exporting={exporting}
+      />
 
-        <div className="flex items-center gap-2.5 self-end sm:self-auto">
-          {/* View Mode Toggle */}
-          <div className="bg-slate-100 p-1 rounded-2xl flex items-center border border-slate-200/60">
-            <button
-              onClick={() => setViewMode('stepped')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                viewMode === 'stepped'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Step-by-Step</span>
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                viewMode === 'list'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>All Questions</span>
-            </button>
-          </div>
+      <ReviewSummary
+        accuracy={accuracy}
+        score={score}
+        total={total}
+        stats={stats}
+        timeSpentSeconds={timeSpentSeconds}
+        trend={trend}
+        previousBest={previousBestPercentage}
+        onNextMistake={nextMistake}
+      />
 
-          {/* Download PDF Button */}
-          <button 
-            onClick={handleDownloadPDF}
-            disabled={isGenerating}
-            className={`flex items-center gap-2 px-4 py-2 rounded-2xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm ${
-              isGenerating 
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed' 
-                : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-100 active:scale-95'
-            }`}
-          >
-            {isGenerating ? (
-              <>
-                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                <span>Exporting...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-3.5 h-3.5" />
-                <span>PDF Report</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
+      <ReviewFilters filter={filter} onFilter={setFilter} stats={stats} total={questions.length} sections={sections} section={section} onSection={setSection} />
 
-      {/* ============================================================ */}
-      {/* SUMMARY VIEW: KEY METRICS BANNER */}
-      {/* ============================================================ */}
-      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-[2rem] p-6 md:p-8 text-white shadow-lg relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full -mr-40 -mt-40 blur-3xl pointer-events-none"></div>
-        <div className="absolute bottom-0 left-0 w-60 h-60 bg-blue-500/10 rounded-full -ml-30 -mb-30 blur-2xl pointer-events-none"></div>
+      {shown.length === 0 && (
+        <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-[14px] text-slate-500">No questions match this filter.</p>
+      )}
 
-        <div className="relative z-10 space-y-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/10">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-indigo-300 text-[10px] font-black uppercase tracking-widest border border-white/10 mb-2">
-                <Sparkles className="w-3 h-3 text-indigo-400" />
-                <span>Session Summary Report</span>
-              </div>
-              <h2 className="text-2xl md:text-3xl font-black tracking-tight text-white">
-                Comprehensive Performance Breakdown
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {stats.incorrect > 0 && (
-                <button
-                  onClick={handleJumpToNextMistake}
-                  className="bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 px-3.5 py-2 rounded-2xl text-xs font-bold flex items-center gap-2 transition-all active:scale-95"
-                >
-                  <FastForward className="w-3.5 h-3.5 text-red-400" />
-                  <span>Review {stats.incorrect} {stats.incorrect === 1 ? 'Mistake' : 'Mistakes'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* 4 Metric Cards Grid */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-            
-            {/* 1. Accuracy Percentage */}
-            <div className="bg-white/5 backdrop-blur-md border border-white/10 p-4 md:p-5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between text-indigo-300">
-                <span className="text-[10px] font-black uppercase tracking-widest">Accuracy</span>
-                <Trophy className="w-4 h-4 text-amber-400" />
-              </div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl md:text-4xl font-black text-white">{accuracyPercentage}%</span>
-                <span className="text-xs text-indigo-200 font-bold">({score}/{total})</span>
-              </div>
-              <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div 
-                  className={`h-full rounded-full transition-all duration-700 ${
-                    accuracyPercentage >= 80 ? 'bg-emerald-400' : accuracyPercentage >= 50 ? 'bg-indigo-400' : 'bg-rose-400'
-                  }`}
-                  style={{ width: `${accuracyPercentage}%` }}
-                ></div>
-              </div>
-            </div>
-
-            {/* 2. Questions Breakdown */}
-            <div className="bg-white/5 backdrop-blur-md border border-white/10 p-4 md:p-5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between text-indigo-300">
-                <span className="text-[10px] font-black uppercase tracking-widest">Responses</span>
-                <BookOpen className="w-4 h-4 text-indigo-400" />
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <div className="flex items-center gap-1 text-xs font-bold text-emerald-300 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/20">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                  <span>{stats.correct}</span>
-                </div>
-                <div className="flex items-center gap-1 text-xs font-bold text-rose-300 bg-rose-500/10 px-2 py-1 rounded-lg border border-rose-500/20">
-                  <XCircle className="w-3 h-3 text-rose-400" />
-                  <span>{stats.incorrect}</span>
-                </div>
-                {stats.unanswered > 0 && (
-                  <div className="flex items-center gap-1 text-xs font-bold text-slate-300 bg-slate-500/10 px-2 py-1 rounded-lg border border-slate-500/20">
-                    <HelpCircle className="w-3 h-3 text-slate-400" />
-                    <span>{stats.unanswered}</span>
-                  </div>
-                )}
-              </div>
-              <p className="text-[10px] text-indigo-200 font-medium">
-                {stats.correct === total ? 'All questions answered correctly!' : `${stats.incorrect} needs conceptual revision`}
-              </p>
-            </div>
-
-            {/* 3. Total Time & Pace */}
-            <div className="bg-white/5 backdrop-blur-md border border-white/10 p-4 md:p-5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between text-indigo-300">
-                <span className="text-[10px] font-black uppercase tracking-widest">Time Spent</span>
-                <Clock className="w-4 h-4 text-cyan-400" />
-              </div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl md:text-3xl font-black text-white">
-                  {timeSpentSeconds > 0 ? formatTime(timeSpentSeconds) : 'Paced'}
-                </span>
-              </div>
-              <p className="text-[10px] text-indigo-200 font-medium">
-                {avgTimePerQuestion ? `Avg ~${avgTimePerQuestion}s / question` : 'Standard exam timing'}
-              </p>
-            </div>
-
-            {/* 4. Performance Trend Across Attempts */}
-            <div className="bg-white/5 backdrop-blur-md border border-white/10 p-4 md:p-5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between text-indigo-300">
-                <span className="text-[10px] font-black uppercase tracking-widest">Attempt Trend</span>
-                {trendData.type === 'improved' ? (
-                  <TrendingUp className="w-4 h-4 text-emerald-400" />
-                ) : trendData.type === 'declined' ? (
-                  <TrendingDown className="w-4 h-4 text-rose-400" />
-                ) : (
-                  <Minus className="w-4 h-4 text-indigo-400" />
-                )}
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className={`text-base md:text-lg font-black ${
-                  trendData.type === 'improved' ? 'text-emerald-300' : trendData.type === 'declined' ? 'text-rose-300' : 'text-white'
-                }`}>
-                  {trendData.label}
-                </span>
-              </div>
-              <p className="text-[10px] text-indigo-200 font-medium line-clamp-1">
-                {previousBestPercentage ? `Best: ${previousBestPercentage}% • ` : ''}{trendData.subtext}
-              </p>
-            </div>
-
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================================ */}
-      {/* TABBED FILTERS & SECTION SWITCHER */}
-      {/* ============================================================ */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-gray-200/80 shadow-sm">
-        
-        {/* Status Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => setFilterTab('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-              filterTab === 'all'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <span>All Questions</span>
-            <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${filterTab === 'all' ? 'bg-white/20' : 'bg-slate-200'}`}>
-              {total}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setFilterTab('incorrect')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-              filterTab === 'incorrect'
-                ? 'bg-rose-600 text-white shadow-sm shadow-rose-200'
-                : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-            }`}
-          >
-            <XCircle className="w-3.5 h-3.5" />
-            <span>Incorrect</span>
-            <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${filterTab === 'incorrect' ? 'bg-white/20' : 'bg-rose-200/80'}`}>
-              {stats.incorrect}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setFilterTab('correct')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-              filterTab === 'correct'
-                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-200'
-                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-            }`}
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Correct</span>
-            <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${filterTab === 'correct' ? 'bg-white/20' : 'bg-emerald-200/80'}`}>
-              {stats.correct}
-            </span>
-          </button>
-
-          {stats.unanswered > 0 && (
-            <button
-              onClick={() => setFilterTab('unanswered')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                filterTab === 'unanswered'
-                  ? 'bg-slate-600 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Unanswered</span>
-              <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${filterTab === 'unanswered' ? 'bg-white/20' : 'bg-slate-200'}`}>
-                {stats.unanswered}
-              </span>
-            </button>
-          )}
-        </div>
-
-        {/* Section Filter (if multiple sections exist) */}
-        {sections.length > 1 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-400">Section:</span>
-            <select
-              value={selectedSection}
-              onChange={(e) => setSelectedSection(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="all">All Sections ({sections.length})</option>
-              {sections.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-
-      {/* ============================================================ */}
-      {/* STEPPED NAVIGATION MODE (FOCUSED 1-QUESTION VIEW) */}
-      {/* ============================================================ */}
-      {viewMode === 'stepped' && (
+      {viewMode === 'stepped' && shown.length > 0 && question && (
         <div className="space-y-4">
-          
-          {/* Question Stepper Strip (Pills Palette) */}
-          <div className="bg-white p-4 rounded-3xl border border-gray-200/80 shadow-sm space-y-3">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-500 px-1">
-              <span>Question Palette ({filteredIndices.length} {filterTab !== 'all' ? filterTab : ''} questions)</span>
-              <span>Showing Q{currentStepIndex + 1} of {total}</span>
-            </div>
-
-            <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1 custom-scrollbar">
-              {questions.map((q, idx) => {
-                const userAns = userAnswers[idx];
-                const isCorrect = userAns === q.correctAnswer;
-                const isAnswered = userAns !== null && userAns !== undefined;
-                const isSelected = idx === currentStepIndex;
-                const isMatchingFilter = filteredIndices.includes(idx);
-
-                if (!isMatchingFilter) {
-                  return (
-                    <button
-                      key={q.id || idx}
-                      onClick={() => {
-                        setFilterTab('all');
-                        setSelectedSection('all');
-                        setCurrentStepIndex(idx);
-                      }}
-                      className="w-8 h-8 rounded-xl text-xs font-bold opacity-30 bg-slate-100 text-slate-400 hover:opacity-100 transition-opacity"
-                      title={`Q${idx + 1} (Filtered out by current tab)`}
-                    >
-                      {idx + 1}
-                    </button>
-                  );
-                }
-
-                let btnStyle = "w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition-all ";
-                if (isSelected) {
-                  btnStyle += "ring-2 ring-indigo-600 ring-offset-2 scale-110 shadow-md ";
-                }
-
-                if (!isAnswered) {
-                  btnStyle += isSelected ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200";
-                } else if (isCorrect) {
-                  btnStyle += isSelected ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100";
-                } else {
-                  btnStyle += isSelected ? "bg-rose-600 text-white" : "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100";
-                }
-
-                return (
-                  <button
-                    key={q.id || idx}
-                    onClick={() => setCurrentStepIndex(idx)}
-                    className={btnStyle}
-                    title={`Question ${idx + 1}: ${isAnswered ? (isCorrect ? 'Correct' : 'Incorrect') : 'Unanswered'}`}
-                  >
-                    {idx + 1}
-                  </button>
-                );
-              })}
-            </div>
+          <ReviewPalette questions={questions} answers={userAnswers} visible={shownSet} current={current} shownCount={shown.length} filter={filter} onJump={jumpFromPalette} />
+          <div ref={panelRef} className="scroll-mt-3">
+            <ReviewQuestionPanel
+              index={current}
+              question={question}
+              answer={userAnswers[current] ?? null}
+              position={Math.max(0, position)}
+              count={shown.length}
+              filter={filter}
+              canPrev={canPrev}
+              canNext={canNext}
+              onPrev={goPrev}
+              onNext={goNext}
+            />
           </div>
-
-          {/* Stepped Single Question View */}
-          {currentQuestion && (
-            <div className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-gray-200/80 space-y-6 animate-in fade-in duration-300">
-              
-              {/* Question Meta & Status Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-100">
-                <div className="flex items-center gap-3">
-                  <span className="bg-indigo-600 text-white w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm shadow-md shadow-indigo-100">
-                    {currentStepIndex + 1}
-                  </span>
-                  <div>
-                    <span className="text-xs font-black uppercase tracking-wider text-slate-400">
-                      {currentQuestion.section || 'General Section'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Status Badge */}
-                {currentAnswer !== null && currentAnswer !== undefined ? (
-                  isCurrentCorrect ? (
-                    <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>Correct (+1)</span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1.5 bg-rose-50 text-rose-700 border border-rose-200 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider">
-                      <XCircle className="w-4 h-4 text-rose-600" />
-                      <span>Incorrect (0)</span>
-                    </div>
-                  )
-                ) : (
-                  <div className="flex items-center gap-1.5 bg-slate-100 text-slate-700 border border-slate-200 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider">
-                    <HelpCircle className="w-4 h-4 text-slate-500" />
-                    <span>Unanswered</span>
-                  </div>
-                )}
-              </div>
-
-              <QuestionCard question={currentQuestion} mode="review" selected={currentAnswer} />
-
-              {/* Stepper Navigation Footer */}
-              <div className="flex items-center justify-between pt-4 border-t border-gray-100">
-                <button
-                  onClick={handlePrevStep}
-                  disabled={!canGoPrev}
-                  className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition-all ${
-                    canGoPrev 
-                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' 
-                      : 'bg-slate-50 text-slate-300 cursor-not-allowed'
-                  }`}
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>Previous</span>
-                </button>
-
-                <span className="text-xs font-bold text-slate-400">
-                  {currentFilteredPos + 1} of {filteredIndices.length} {filterTab !== 'all' ? `in ${filterTab}` : ''}
-                </span>
-
-                <button
-                  onClick={handleNextStep}
-                  disabled={!canGoNext}
-                  className={`px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition-all ${
-                    canGoNext 
-                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-100' 
-                      : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  <span>Next Question</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-
-            </div>
-          )}
         </div>
       )}
 
-      {/* ============================================================ */}
-      {/* ALL QUESTIONS LIST VIEW (CONTINUOUS PAPER LAYOUT) */}
-      {/* ============================================================ */}
       {viewMode === 'list' && (
-        <div className="space-y-6">
-          {filteredIndices.map(idx => {
-            const q = questions[idx];
-            const userAnswer = userAnswers[idx];
-            const isCorrect = userAnswer === q.correctAnswer;
-            
-            return (
-              <div key={q.id || idx} className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-gray-200/80 space-y-6">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="bg-indigo-50 text-indigo-700 w-8 h-8 rounded-xl flex items-center justify-center font-black text-sm shrink-0 border border-indigo-100">
-                      {idx + 1}
-                    </span>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">
-                      {q.section || 'General'}
-                    </span>
-                  </div>
-
-                  {userAnswer !== null && userAnswer !== undefined ? (
-                    isCorrect ? (
-                      <span className="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap">
-                        Correct
-                      </span>
-                    ) : (
-                      <span className="bg-rose-100 text-rose-800 px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap">
-                        Incorrect
-                      </span>
-                    )
-                  ) : (
-                    <span className="bg-gray-100 text-gray-700 px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap">
-                      Unanswered
-                    </span>
-                  )}
-                </div>
-
-                <QuestionCard question={q} mode="review" selected={userAnswer} />
-              </div>
-            );
-          })}
+        <div className="space-y-4 sm:space-y-6">
+          {shown.map(i => <ReviewListItem key={questions[i].id || i} index={i} question={questions[i]} answer={userAnswers[i] ?? null} />)}
         </div>
       )}
 
-      {/* Bottom Action Return Button */}
-      <div className="flex justify-center pt-6">
-        <button 
+      <div className="flex justify-center pt-2 sm:pt-6">
+        <button
+          type="button"
           onClick={onBack}
-          className="bg-indigo-600 text-white px-10 py-3.5 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-700 shadow-xl shadow-indigo-100 hover:-translate-y-0.5 active:scale-95 transition-all flex items-center gap-2"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-6 py-3.5 text-center text-xs font-black uppercase tracking-wider text-white shadow-lg active:bg-indigo-700 sm:w-auto sm:px-10"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Return to Results Dashboard</span>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to dashboard
         </button>
       </div>
 
-      {/* ============================================================ */}
-      {/* HIDDEN PRINT CONTAINER (ALWAYS CONTAINS ALL QUESTIONS FOR PDF) */}
-      {/* ============================================================ */}
-      <div className="absolute left-[-9999px] top-0 overflow-hidden" aria-hidden="true">
-        <div ref={printRef} className="w-[800px] bg-white p-8 space-y-6 text-gray-900">
-          <div className="flex justify-between items-end border-b-2 border-indigo-600 pb-4 mb-6">
-            <div>
-              <h1 className="text-3xl font-black text-indigo-700 tracking-tight">EduQuestAI Solutions Report</h1>
-              <p className="text-xs text-gray-500 font-bold mt-1">
-                {examType || 'Exam Paper'} {topicName ? `• ${topicName}` : ''}
-              </p>
-            </div>
-            <div className="text-right">
-              <span className="text-lg font-black text-indigo-600">{score} / {total} ({accuracyPercentage}%)</span>
-              <p className="text-[10px] text-gray-400 uppercase tracking-widest mt-0.5">
-                Generated {new Date().toLocaleDateString()}
-              </p>
-            </div>
-          </div>
-
-          {questions.map((q, idx) => {
-            const userAnswer = userAnswers[idx];
-            const isCorrect = userAnswer === q.correctAnswer;
-            
-            return (
-              <div key={q.id || idx} className="p-4 border border-gray-200 rounded-2xl space-y-3 bg-white">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-2">
-                    <span className="font-bold text-indigo-600 text-sm">{idx + 1}.</span>
-                    <h3 className="text-sm font-bold text-gray-900 leading-snug">
-                      {q.text || q.question || ""}
-                    </h3>
-                  </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    userAnswer === null ? 'bg-gray-100 text-gray-600' : isCorrect ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                  }`}>
-                    {userAnswer === null ? 'Unanswered' : isCorrect ? 'Correct' : 'Incorrect'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {q.options.map((option, optIdx) => (
-                    <div 
-                      key={optIdx} 
-                      className={`p-2 rounded-lg border ${
-                        optIdx === q.correctAnswer ? 'border-green-500 bg-green-50 text-green-900 font-bold' :
-                        optIdx === userAnswer ? 'border-red-500 bg-red-50 text-red-900' : 'border-gray-100 bg-gray-50 text-gray-700'
-                      }`}
-                    >
-                      {String.fromCharCode(65 + optIdx)}) {option}
-                    </div>
-                  ))}
-                </div>
-
-                {q.explanation && (
-                  <div className="p-2.5 bg-amber-50 border-l-2 border-amber-400 text-xs text-amber-900 rounded">
-                    <span className="font-bold">Explanation: </span>{q.explanation}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
+      <ReviewPrintSheet ref={printRef} questions={questions} answers={userAnswers} score={score} total={total} accuracy={accuracy} examType={examType} topicName={topicName} />
     </div>
   );
 };

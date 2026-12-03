@@ -144,6 +144,8 @@ public class MainActivity extends Activity {
             @Override public void onStart(String id) { }
             @Override public void onDone(String id) { finishTts(id, true, null); }
             @Override public void onError(String id) { finishTts(id, false, "Text-to-speech failed"); }
+            // tts.stop() (pause, mute, a new question) ends queued sentences here, not in onDone.
+            @Override public void onStop(String id, boolean interrupted) { finishTts(id, true, null); }
         });
 
         if (savedInstanceState == null) {
@@ -556,16 +558,61 @@ public class MainActivity extends Activity {
         resolve(call, new JSONObject().put("notifications", ids), false);
     }
 
+    private String ttsLang = null;
+
     private void speak(JSONObject call, JSONObject o) {
         if (tts == null || !ttsReady) { reject(call, "Text-to-speech is not ready"); return; }
-        tts.setLanguage(Locale.forLanguageTag(o.optString("lang", "en-US")));
+        String lang = o.optString("lang", "en-US");
+        if (!lang.equals(ttsLang)) {
+            useBestVoice(Locale.forLanguageTag(lang));
+            ttsLang = lang;
+        }
         tts.setSpeechRate((float) o.optDouble("rate", 1.0));
         tts.setPitch((float) o.optDouble("pitch", 1.0));
         String id = UUID.randomUUID().toString();
         pendingTts.put(id, call);
         Bundle params = new Bundle();
         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (float) o.optDouble("volume", 1.0));
-        tts.speak(o.optString("text"), TextToSpeech.QUEUE_FLUSH, params, id);
+        int queue = o.optInt("queueStrategy", 0) == 1 ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
+        if (tts.speak(o.optString("text"), queue, params, id) != TextToSpeech.SUCCESS) {
+            finishTts(id, false, "Text-to-speech failed");
+        }
+    }
+
+    /**
+     * The most natural installed voice for the language: highest quality
+     * (neural voices report HIGH or VERY_HIGH), same country first, offline
+     * voices before network ones so speech never waits on the connection.
+     */
+    private void useBestVoice(Locale want) {
+        try {
+            android.speech.tts.Voice best = null;
+            int bestScore = Integer.MIN_VALUE;
+            java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+            if (voices != null) {
+                for (android.speech.tts.Voice v : voices) {
+                    Locale l = v.getLocale();
+                    if (l == null || !l.getLanguage().equals(want.getLanguage())) continue;
+                    java.util.Set<String> f = v.getFeatures();
+                    if (f != null && f.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
+                    int score = v.getQuality();
+                    if (!want.getCountry().isEmpty() && want.getCountry().equalsIgnoreCase(l.getCountry())) score += 200;
+                    else if ("en".equals(want.getLanguage()) && "GB".equalsIgnoreCase(l.getCountry())) score += 60;
+                    else if ("en".equals(want.getLanguage()) && "US".equalsIgnoreCase(l.getCountry())) score += 50;
+                    if (v.isNetworkConnectionRequired()) score -= 40;
+                    score -= v.getLatency() / 20;
+                    if (score > bestScore) { bestScore = score; best = v; }
+                }
+            }
+            if (best != null && tts.setVoice(best) == TextToSpeech.SUCCESS) {
+                Log.i(TAG, "TTS voice " + best.getName() + " q=" + best.getQuality());
+                return;
+            }
+            if (tts.setLanguage(want) < 0) tts.setLanguage(Locale.US);
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not choose a voice", t);
+            try { tts.setLanguage(want); } catch (Throwable ignored) { }
+        }
     }
 
     private void finishTts(String id, boolean ok, String error) {

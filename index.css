@@ -183,6 +183,8 @@
 
 /* Base: crisp text, warm canvas, and no sideways scrolling on phones. */
 *, *::before, *::after { box-sizing: border-box; }
+/* Long words and URLs wrap instead of pushing a card past the screen edge. */
+h1, h2, h3, h4, h5, h6, p, li, dd, dt, blockquote, figcaption, label, td, th { overflow-wrap: break-word; }
 html, body, #root {
   width: 100%;
   max-width: 100vw;
@@ -224,8 +226,15 @@ img, svg, video, canvas { max-width: 100%; }
   to { opacity: 1; transform: translateY(0); }
 }
 .tip-in { animation: tipIn 0.35s ease-out both; }
+
+/* Interview waveform: bars rise and fall while the interviewer speaks or the mic listens */
+@keyframes waveBar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.wave-bar { animation: waveBar 0.9s ease-in-out infinite; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) {
-  .tip-in { animation: none; }
+  .tip-in, .wave-bar { animation: none; }
 }
 
 /* Exam loading bar */
