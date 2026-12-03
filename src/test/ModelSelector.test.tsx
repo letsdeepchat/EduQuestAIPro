@@ -30,10 +30,8 @@ describe('ModelSelector', () => {
     if (openaiButton) fireEvent.click(openaiButton);
     
     // Enter API Key in the OpenAI input
-    const keyInputs = screen.getAllByPlaceholderText(/Paste your/i);
-    // Providers are listed Gemini, Claude, OpenAI: OpenAI is index 2.
     // Pasted keys often carry spaces or a trailing newline: they must be stripped.
-    fireEvent.change(keyInputs[2], { target: { value: '  sk-test-key\n' } });
+    fireEvent.change(screen.getByPlaceholderText(/Paste your OpenAI/i), { target: { value: '  sk-test-key\n' } });
     
     // Submit
     const submitButton = screen.getByText(/Initialize Intelligence Core/i);
@@ -64,9 +62,12 @@ describe('ModelSelector', () => {
     fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
     await waitFor(() => expect(onSelect).toHaveBeenCalled());
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    // The public OpenRouter model catalogue is loaded on open (no key sent).
+    const urls = fetchMock.mock.calls.map(c => String(c[0]));
+    const keyChecks = urls.filter(u => !u.startsWith('https://openrouter.ai/api/v1/models'));
     // Gemini: one models.list call; empty list here, so no model to test-call.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/generativelanguage\.googleapis\.com\/v1beta\/models\?/);
+    expect(keyChecks).toHaveLength(1);
+    expect(keyChecks[0]).toMatch(/generativelanguage\.googleapis\.com\/v1beta\/models\?/);
     const [config, keys] = onSelect.mock.calls[0];
     expect(config.provider).toBe('google');
     expect(keys).toEqual([expect.objectContaining({ provider: 'google', key: 'AIzaFreeKey' })]);
@@ -79,9 +80,8 @@ describe('ModelSelector', () => {
         : okResponse()));
     const onSelect = vi.fn();
     render(<ModelSelector onSelect={onSelect} />);
-    const inputs = screen.getAllByPlaceholderText(/Paste your/i);
-    fireEvent.change(inputs[0], { target: { value: 'AIzaFreeKey' } });
-    fireEvent.change(inputs[1], { target: { value: 'sk-ant-bad' } });
+    fireEvent.change(screen.getByPlaceholderText(/Paste your Google Gemini/i), { target: { value: 'AIzaFreeKey' } });
+    fireEvent.change(screen.getByPlaceholderText(/Paste your Anthropic/i), { target: { value: 'sk-ant-bad' } });
     fireEvent.click(screen.getByText(/Initialize Intelligence Core/i));
     await waitFor(() => expect(onSelect).toHaveBeenCalled());
     expect(onSelect.mock.calls[0][1].map((k: any) => k.provider)).toEqual(['google']);

@@ -33,13 +33,26 @@ The main hub for students to view their syllabus and start practice sessions.
 - **Action Buttons:** Provides buttons to start a "Practice Quiz" or an "Interview Session."
 - **Loading State:** Displays a detailed loading screen with reassuring messages while the syllabus is being researched and generated.
 
-### 5. `Quiz.tsx`
-A dynamic question engine that generates and evaluates practice tests.
-- **Question Generation:** Calls `generateQuestions` to create topic-specific questions.
-- **Section Switching:** Allows students to switch between different exam sections (e.g., GK, Math, Reasoning).
-- **Question Palette:** A real-time status tracker for all questions in the quiz.
-- **Smart Timer:** Provides visual feedback on time management per question.
-- **Visual Aids:** Displays AI-generated images for each question.
+### 5. `Quiz.tsx` and `components/exam/`
+The AI returns question data only (JSON); the layout is a fixed set of components.
+- **`Quiz.tsx`:** plans the paper (`services/examPlan.ts`), streams questions in
+  batches of five, two at a time (`services/questionStream.ts`), and shows the
+  loading, error or exam view. The first batch to finish is shown at once; later
+  batches are appended in paper order as low-priority updates.
+- **`ExamPaperView`:** the exam screen: top bar, one question, bottom navigation
+  (Previous, Mark for Review, Next / Submit), palette and submit check.
+- **`ExamTimerHeader`:** title, subject badge, `Q n/N`, countdown (the only part
+  that re-renders every second) and the palette button.
+- **`QuestionCard`:** MCQ, numerical, assertion-reason, passage and step-by-step
+  questions; also used by `ReviewScreen`.
+- **`OptionList`:** A–D rows with selected / correct / wrong states.
+- **`ReasoningExplanationDrawer`:** collapsible solution labelled by subject
+  (working for maths, steps for reasoning, explanation for science and GK).
+- **`DiagramAssetSlot`:** draws a figure only when a question needs one, after
+  the text is on screen; shows the figure description if it can't be drawn.
+- **`QuestionPaletteGrid`** and **`ScoreSummaryView`:** all questions by section,
+  and the answered / unanswered / marked summary before submitting.
+- **`mathText`:** turns LaTeX the model slips in into readable Unicode maths.
 
 ### 6. `InterviewSession.tsx`
 A real-time chat interface with voice support for mock interviews.

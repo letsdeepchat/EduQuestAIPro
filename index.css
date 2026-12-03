@@ -19,6 +19,12 @@
   background: #cbd5e1;
 }
 
+/* Exam loading bar */
+@keyframes examLoading {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
 /* Ensure smooth transitions */
 .transition-all {
   transition-property: all;

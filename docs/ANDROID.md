@@ -10,16 +10,20 @@ APK; native-only behaviour lives in `lib/native.ts`.
   which ignores `.env` entirely. CI also greps the bundle for provider key
   patterns and fails if one is found. (An APK can be unzipped in seconds, so a
   baked-in key would be scraped and its quota drained by strangers.)
-- **Bring your own keys, up to three providers.** On first launch the app opens
-  the *AI Core* screen with a key guide for **Google Gemini** (free tier, no card,
-  recommended primary: search-grounded syllabi), **Anthropic Claude** (Opus 5.5 /
-  Sonnet 5.5 / Haiku 5.5) and **OpenAI** (GPT-5 mini / GPT-5 / GPT-4.1 mini).
-  Claude and OpenAI keys need prepaid API credit. Keys are stored only on the device.
+- **Bring your own keys, up to four providers; one is enough.** On first launch the
+  app opens the *AI Core* screen with a key guide for **Google Gemini** (free tier,
+  no card, recommended primary: search-grounded syllabi), **OpenRouter** (free
+  models via `openrouter/free` and `:free` ids: 20 requests/min, 50/day, 1,000/day
+  after buying 10 credits; paid models use OpenRouter credit), **Anthropic Claude**
+  and **OpenAI**. Claude and OpenAI keys need prepaid API credit. Keys are stored
+  only on the device.
 - **Automatic provider switching.** `withProviderFailover()` in `services/aiService.ts`
   runs every syllabus, question and interview request on the primary provider
   first; if it fails (quota or credit exhausted, invalid key, refusal, bad
   output), the same request is retried on the next provider that has a key, in
-  the order Gemini, Claude, OpenAI, using that provider's default model. Key
+  the order Gemini, OpenRouter, Claude, OpenAI. Inside Gemini and OpenRouter it
+  first tries other free models; a quota, rate limit, timeout or unavailable
+  model pauses only that model (Retry clears the pauses). Key
   rotation within a provider (`callAI`) still runs first. The interview chat is
   stateless (full transcript each turn), so it can switch provider mid-interview.
 - Progress, attempt history and analytics are stored on-device, so no account

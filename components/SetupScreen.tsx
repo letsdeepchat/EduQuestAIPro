@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { savedKeySearchGroundingOffReason } from '../services/aiService';
 import { UserPreferences, ExamCategory } from '../types';
-import { Globe, BookOpen, Search, Sparkles, Zap, AlertTriangle, X, ArrowRight, Settings, Command } from 'lucide-react';
+import { Globe, BookOpen, Search, Sparkles, Zap, AlertTriangle, X, ArrowRight, Settings, Command, RotateCcw } from 'lucide-react';
 
 interface SetupScreenProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -9,6 +9,8 @@ interface SetupScreenProps {
   /** Last research error, shown on the dashboard instead of leaving it. */
   errorMessage?: string | null;
   onDismissError?: () => void;
+  /** Clears paused models and runs the research again. */
+  onRetry?: () => void;
   /** Previous choices, restored after a failed research run. */
   initialValues?: UserPreferences;
 }
@@ -104,7 +106,7 @@ const SUGGESTIONS = [
 
 const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === name);
 
-const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, initialValues }) => {
+const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, onRetry, initialValues }) => {
   const [prefs, setPrefs] = useState<UserPreferences>(() => {
     const base: UserPreferences = { language: 'English', className: 'Class 3', examType: 'SOF IMO (Math)', subject: undefined };
     if (!initialValues) return base;
@@ -234,11 +236,18 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
                 </button>
               )}
             </div>
-            {onChangeAI && (
-              <button type="button" onClick={onChangeAI} className="ml-6 inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-700 hover:text-red-900">
-                <Settings className="w-3.5 h-3.5" /> Open AI Core settings
-              </button>
-            )}
+            <div className="ml-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {onRetry && (
+                <button type="button" onClick={onRetry} className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-white hover:bg-red-700">
+                  <RotateCcw className="w-3.5 h-3.5" /> Retry
+                </button>
+              )}
+              {onChangeAI && (
+                <button type="button" onClick={onChangeAI} className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-700 hover:text-red-900">
+                  <Settings className="w-3.5 h-3.5" /> Open AI Core settings
+                </button>
+              )}
+            </div>
           </div>
         )}
 

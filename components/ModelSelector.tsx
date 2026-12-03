@@ -1,9 +1,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { AIConfig, AIProvider, AIKeyEntry } from '../types';
-import { resetKeyStates, validateKey, getCachedGeminiModels, listGeminiModels, type GeminiModelInfo, type KeyCheckResult } from '../services/aiService';
+import { resetKeyStates, validateKey, getCachedGeminiModels, listGeminiModels, getCachedOpenRouterModels, listOpenRouterModels, type GeminiModelInfo, type OpenRouterModelInfo, type KeyCheckResult } from '../services/aiService';
 import FreeKeyGuide from './FreeKeyGuide';
-import { Cpu, Globe, Shield, Sparkles, Zap, ChevronRight, Eye, EyeOff, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
+import { Cpu, Globe, Shield, Shuffle, Sparkles, Zap, ChevronRight, Eye, EyeOff, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -39,6 +39,21 @@ const PROVIDERS: {
       { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'Stable model with a generous free tier.' },
       { id: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite', desc: 'Lightest and fastest, highest free-tier limits.' },
       { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', desc: 'Most capable. Needs a paid (billing-enabled) key.' }
+    ]
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    shortName: 'OpenRouter',
+    icon: Shuffle,
+    color: 'text-violet-400',
+    keyUrl: 'https://openrouter.ai/settings/keys',
+    envVar: 'OPENROUTER_API_KEY',
+    models: [
+      { id: 'openrouter/free', name: 'Free router (picks a free model)', desc: 'OpenRouter picks a free model for each request and only falls back to other free models.' },
+      { id: 'google/gemma-4-31b-it:free', name: 'Gemma 4 31B (free)', desc: 'Free model, 262K context.' },
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra 550B (free)', desc: 'Free model built for multi-step reasoning, 1M context.' },
+      { id: 'openrouter/auto', name: 'Auto router (paid models)', desc: 'OpenRouter picks a paid model; uses your OpenRouter credit.' }
     ]
   },
   {
@@ -80,6 +95,7 @@ const getEnvKey = (provider: AIProvider): string | undefined => {
     }
     if (provider === 'openai') return process.env.OPENAI_API_KEY;
     if (provider === 'anthropic') return process.env.ANTHROPIC_API_KEY;
+    if (provider === 'openrouter') return process.env.OPENROUTER_API_KEY;
     if (provider === 'mistral') return process.env.MISTRAL_API_KEY;
     if (provider === 'deepseek') return process.env.DEEPSEEK_API_KEY;
     if (provider === 'meta') return process.env.GROQ_API_KEY || process.env.META_API_KEY;
@@ -93,6 +109,7 @@ const getEnvKey = (provider: AIProvider): string | undefined => {
         google: proc.env.GEMINI_API_KEY || proc.env.GOOGLE_MAPS_PLATFORM_KEY || proc.env.API_KEY,
         openai: proc.env.OPENAI_API_KEY,
         anthropic: proc.env.ANTHROPIC_API_KEY,
+        openrouter: proc.env.OPENROUTER_API_KEY,
         mistral: proc.env.MISTRAL_API_KEY,
         deepseek: proc.env.DEEPSEEK_API_KEY,
         meta: proc.env.GROQ_API_KEY || proc.env.META_API_KEY
@@ -112,6 +129,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     google: '',
     openai: '',
     anthropic: '',
+    openrouter: '',
     meta: '',
     mistral: '',
     deepseek: ''
@@ -125,12 +143,23 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // Gemini models this key can use, fetched live from Google (newest first).
   const [liveGemini, setLiveGemini] = useState<GeminiModelInfo[]>(() => getCachedGeminiModels());
+  // OpenRouter's public model catalogue (free models first).
+  const [liveOpenRouter, setLiveOpenRouter] = useState<OpenRouterModelInfo[]>(() => getCachedOpenRouterModels());
   // Until the student picks a model themselves, Gemini follows the newest one that works.
   const [modelTouched, setModelTouched] = useState<boolean>(() => {
     try { return localStorage.getItem('edu_quest_model_user_chosen') === 'true'; } catch { return false; }
   });
 
   const modelsFor = (id: AIProvider) => {
+    if (id === 'openrouter' && liveOpenRouter.length) {
+      const free = liveOpenRouter.filter(m => m.free).slice(0, 40);
+      const paid = liveOpenRouter.filter(m => !m.free).slice(0, 40);
+      return [...free, ...paid].map(m => ({
+        id: m.id,
+        name: m.id === 'openrouter/free' ? 'Free router (picks a free model)' : `${m.name}${m.free ? ' (free)' : ''}`,
+        desc: m.id,
+      }));
+    }
     if (id === 'google' && liveGemini.length) {
       return liveGemini.map(m => ({ id: m.id, name: m.displayName === m.id ? m.id : `${m.displayName} (${m.id})`, desc: m.description || '' }));
     }
@@ -180,6 +209,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
 
     setKeys(initialKeys);
 
+    listOpenRouterModels().then(models => { if (models.length) setLiveOpenRouter(models); });
+
     if (initialKeys.google) {
       listGeminiModels(initialKeys.google).then(({ models }) => {
         if (!models?.length) return;
@@ -193,7 +224,9 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
         const provider = PROVIDERS.find(p => p.id === config.provider);
         if (provider) {
           setSelectedProvider(provider.id);
-          const known = provider.id === 'google' ? [...getCachedGeminiModels().map(m => m.id), ...provider.models.map(m => m.id)] : provider.models.map(m => m.id);
+          const known = provider.id === 'google' ? [...getCachedGeminiModels().map(m => m.id), ...provider.models.map(m => m.id)]
+            : provider.id === 'openrouter' ? [...getCachedOpenRouterModels().map(m => m.id), ...provider.models.map(m => m.id)]
+            : provider.models.map(m => m.id);
           setSelectedModelId(known.includes(config.model) ? config.model : (provider.id === 'google' && getCachedGeminiModels()[0]?.id) || provider.models[0].id);
           setHasSavedConfig(true);
         }
@@ -319,7 +352,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
               Configure <span className="text-indigo-500">AI Core</span>
             </h1>
             <p className="text-gray-400 text-base sm:text-lg font-medium leading-relaxed">
-              Add keys for Gemini, Claude and OpenAI. When one runs out of tokens or credits, the app automatically switches to the next one.
+              Add keys for Gemini, OpenRouter, Claude or OpenAI. One key is enough. When a model runs out of tokens or hits a limit, the app switches to the next model or provider.
             </p>
           </div>
 
@@ -425,6 +458,12 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                     : 'Add and test a Gemini key to load the live list of models your key can use.'}
                 </p>
               )}
+              {selectedProvider === 'openrouter' && (
+                <p className="text-[11px] text-gray-500 leading-snug">
+                  {liveOpenRouter.length ? `${liveOpenRouter.filter(m => m.free).length} free models loaded live from OpenRouter. ` : ''}
+                  The free router picks a free model for each request. Models marked (free) cost nothing; others use your OpenRouter credit. If a model hits its limit, the app tries other free models next.
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -471,17 +510,17 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                 return (
                   <div key={p.id} className="bg-white/5 border border-white/10 rounded-2xl p-3 sm:p-4 space-y-3 hover:bg-white/[0.07] transition-colors">
                     {/* Row 1: provider + actions */}
-                    <div className="flex items-center justify-between gap-3">
-                      <label htmlFor={inputId} className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={inputId} className="flex items-center gap-2 sm:gap-3 min-w-0">
                         <span className={cn("p-2 rounded-lg bg-white/5 shrink-0", p.color)}>
                           <p.icon className="w-4 h-4" />
                         </span>
-                        <span className="text-sm font-black uppercase tracking-tight truncate">
+                        <span className="text-[13px] sm:text-sm font-black uppercase tracking-tighter sm:tracking-tight truncate">
                           <span className="sm:hidden">{p.shortName}</span>
                           <span className="hidden sm:inline">{p.name}</span>
                         </span>
                       </label>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                         <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white whitespace-nowrap">
                           Get key <ExternalLink className="w-3 h-3" />
                         </a>
@@ -494,7 +533,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
                             type="button"
                             onClick={() => handleTestKey(p.id)}
                             disabled={!hasKey}
-                            className="flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 text-[10px] font-black uppercase tracking-widest text-gray-300 transition-all"
+                            className="flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 text-[10px] font-black uppercase tracking-widest text-gray-300 transition-all"
                             title="Test API key"
                           >
                             <span className={cn(

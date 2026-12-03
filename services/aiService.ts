@@ -3,7 +3,7 @@ import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { Mistral } from "@mistralai/mistralai";
-import { Question, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from "../types";
+import { Question, QuestionKind, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from "../types";
 
 // --- API Key Management Logic ---
 
@@ -30,6 +30,11 @@ const keyStates = new Map<string, KeyState>();
 
 export const resetKeyStates = () => {
   keyStates.clear();
+};
+
+/** Lift every quota pause (used by Retry). Keys the provider rejected stay rejected. */
+export const clearCooldowns = () => {
+  keyStates.forEach(state => { state.exhaustedUntil = {}; });
 };
 
 const getKeyState = (key: string): KeyState => {
@@ -65,11 +70,16 @@ const markKeyInvalid = (key: string) => {
  */
 export const quotaCooldown = (provider: AIProvider, model: string | undefined, err: any): { scope: string; ms: number } => {
   const text = String(err?.message || err || '');
+  const scope = model || ANY_MODEL;
+  // OpenRouter: an empty balance only blocks paid models; :free models keep working.
+  if (provider === 'openrouter' && getErrorStatus(err) === 402) return { scope, ms: Infinity };
   // Paid providers: an empty balance blocks every model until the student tops up.
-  if (provider !== 'google' && (getErrorStatus(err) === 402 || /credit balance|insufficient_quota|billing|exceeded your current quota/i.test(text))) {
+  if (provider !== 'google' && provider !== 'openrouter' && (getErrorStatus(err) === 402 || /credit balance|insufficient_quota|billing|exceeded your current quota/i.test(text))) {
     return { scope: ANY_MODEL, ms: Infinity };
   }
-  const scope = model || ANY_MODEL;
+  // OpenRouter sends X-RateLimit-Reset (epoch ms) with its own 429s.
+  const reset = Number(err?.headers?.['x-ratelimit-reset'] ?? (typeof err?.headers?.get === 'function' ? err.headers.get('x-ratelimit-reset') : NaN));
+  if (Number.isFinite(reset) && reset > Date.now()) return { scope, ms: Math.min(reset - Date.now(), 24 * 60 * 60 * 1000) };
   // Gemini "limit: 0": this model has no free tier at all (e.g. Pro previews).
   if (/limit:\s*0\b/.test(text)) return { scope, ms: Infinity };
   if (/per\s*day|perday|daily/i.test(text)) return { scope, ms: 60 * 60 * 1000 };
@@ -91,6 +101,7 @@ const getEnvValue = (key: string): string | undefined => {
     if (key === 'API_KEY') return process.env.API_KEY;
     if (key === 'OPENAI_API_KEY') return process.env.OPENAI_API_KEY;
     if (key === 'ANTHROPIC_API_KEY') return process.env.ANTHROPIC_API_KEY;
+    if (key === 'OPENROUTER_API_KEY') return process.env.OPENROUTER_API_KEY;
     if (key === 'MISTRAL_API_KEY') return process.env.MISTRAL_API_KEY;
     if (key === 'DEEPSEEK_API_KEY') return process.env.DEEPSEEK_API_KEY;
     if (key === 'GROQ_API_KEY') return process.env.GROQ_API_KEY;
@@ -458,6 +469,106 @@ const checkGeminiKey = async (key: string, model?: string): Promise<KeyCheckResu
   };
 };
 
+// --- OpenRouter ---------------------------------------------------------------
+
+const OPENROUTER_API = 'https://openrouter.ai/api/v1';
+const OPENROUTER_MODELS_CACHE = 'edu_quest_openrouter_models';
+
+export interface OpenRouterModelInfo { id: string; name: string; free: boolean; context?: number }
+
+/**
+ * Free chat models known to be on OpenRouter (Dec 2026). openrouter/free is
+ * OpenRouter's own router: it picks a free model per request and only falls
+ * back to other free models. Used until the live list has been loaded.
+ */
+export const OPENROUTER_FREE_MODELS = [
+  'openrouter/free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'google/gemma-4-26b-a4b-it:free',
+];
+
+// Embeddings, rerankers, classifiers and tool-call-only models can't write an exam.
+const OPENROUTER_NON_CHAT_RE = /embed|rerank|decider|toolcall|guard|moderation|tts|whisper|image|audio/i;
+
+/** Chat models from GET /models: OpenRouter's free router first, then free models (largest context first), then paid. */
+export const rankOpenRouterModels = (data: any[]): OpenRouterModelInfo[] => {
+  const models = (data || [])
+    .filter(m => typeof m?.id === 'string' && !OPENROUTER_NON_CHAT_RE.test(m.id))
+    .filter(m => !m.architecture?.output_modalities || m.architecture.output_modalities.includes('text'))
+    .map(m => {
+      const prompt = Number(m.pricing?.prompt);
+      const completion = Number(m.pricing?.completion);
+      return {
+        id: m.id as string,
+        name: (m.name || m.id) as string,
+        free: m.id === 'openrouter/free' || m.id.endsWith(':free') || (prompt === 0 && completion === 0),
+        context: Number(m.context_length) || undefined,
+        router: prompt < 0,
+      };
+    });
+  const rank = (m: { id: string; free: boolean; router: boolean }) => (m.id === 'openrouter/free' ? 0 : m.free ? 1 : m.router ? 3 : 2);
+  return models
+    .sort((a, b) => rank(a) - rank(b) || (b.context || 0) - (a.context || 0) || a.id.localeCompare(b.id))
+    .map(({ router: _r, ...m }) => m);
+};
+
+export const getCachedOpenRouterModels = (): OpenRouterModelInfo[] => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(OPENROUTER_MODELS_CACHE) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed?.models) ? parsed.models : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Loads OpenRouter's model catalogue (no key needed) and caches it. */
+export const listOpenRouterModels = async (): Promise<OpenRouterModelInfo[]> => {
+  try {
+    const res = await fetchWithTimeout(`${OPENROUTER_API}/models`, { method: 'GET' });
+    if (!res.ok) return [];
+    const body = await readJson(res);
+    const models = rankOpenRouterModels(body?.data || []);
+    if (models.length) {
+      try { localStorage.setItem(OPENROUTER_MODELS_CACHE, JSON.stringify({ at: Date.now(), models })); } catch { /* ignore */ }
+    }
+    return models;
+  } catch {
+    return [];
+  }
+};
+
+/** OpenRouter models to try after the chosen one: free ones only, so a fallback never costs money. */
+export const openRouterFallbackModels = (): string[] => {
+  const live = getCachedOpenRouterModels().filter(m => m.free).map(m => m.id);
+  const list = live.length ? live : OPENROUTER_FREE_MODELS;
+  return Array.from(new Set(['openrouter/free', ...list])).slice(0, 4);
+};
+
+/** GET /key: authenticates the key and reports today's free-model allowance. */
+const checkOpenRouterKey = async (key: string): Promise<KeyCheckResult> => {
+  try {
+    const res = await fetchWithTimeout(`${OPENROUTER_API}/key`, { method: 'GET', headers: { Authorization: `Bearer ${key}` } });
+    const body = await readJson(res);
+    if (!res.ok) {
+      return { valid: false, error: describeKeyCheckFailure(res.status, body), kind: classifyError({ status: res.status, message: providerMessageFrom(body) }) };
+    }
+    const d = body?.data || {};
+    const free = d.free_model_daily_requests;
+    const parts = ['Key works.'];
+    if (free && Number.isFinite(Number(free.limit))) {
+      parts.push(`Free-model requests today: ${free.used ?? 0} of ${free.limit} used.`);
+      if (Number(free.remaining) === 0) parts.push('The daily free allowance is used up; paid models still work if the account has credit.');
+    }
+    if (d.limit_remaining !== undefined && d.limit_remaining !== null) parts.push(`Credit left on this key: $${Number(d.limit_remaining).toFixed(2)}.`);
+    listOpenRouterModels().catch(() => {});
+    return { valid: true, note: parts.join(' ') };
+  } catch (err: any) {
+    return { valid: false, error: describeKeyCheckFailure(undefined, undefined, err), kind: 'network' };
+  }
+};
+
 /**
  * Validates an API key with a lightweight request that spends no tokens.
  * Gemini, Claude and OpenAI use their "list models" endpoints, so a valid key
@@ -470,6 +581,9 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
 
   if (provider === 'google') {
     return checkGeminiKey(key, model);
+  }
+  if (provider === 'openrouter') {
+    return checkOpenRouterKey(key);
   }
   if (provider === 'anthropic') {
     return checkKeyViaModelsList('https://api.anthropic.com/v1/models?limit=1', {
@@ -484,7 +598,7 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
 
   try {
     if (provider === 'deepseek' || provider === 'meta') {
-      const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.groq.com/openai/v1';
+      const baseURL = PROVIDER_BASE_URLS[provider];
       const client = new OpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
       await client.models.list();
       return { valid: true };
@@ -525,6 +639,7 @@ export const getBestKey = (provider: AIProvider, prefs: UserPreferences, model?:
     google: getEnvValue('GEMINI_API_KEY') || getEnvValue('GOOGLE_MAPS_PLATFORM_KEY') || getEnvValue('API_KEY'),
     openai: getEnvValue('OPENAI_API_KEY'),
     anthropic: getEnvValue('ANTHROPIC_API_KEY'),
+    openrouter: getEnvValue('OPENROUTER_API_KEY'),
     mistral: getEnvValue('MISTRAL_API_KEY'),
     deepseek: getEnvValue('DEEPSEEK_API_KEY'),
     meta: getEnvValue('GROQ_API_KEY') || getEnvValue('META_API_KEY')
@@ -622,7 +737,15 @@ async function callAI<T>(
 // (bad request, unparsable output) are reported as they are, so they never
 // spend a backup's paid credit.
 
-export const FAILOVER_ORDER: AIProvider[] = ['google', 'anthropic', 'openai'];
+// Free sources first (Gemini free tier, OpenRouter :free models), then paid backups.
+export const FAILOVER_ORDER: AIProvider[] = ['google', 'openrouter', 'anthropic', 'openai'];
+
+/** OpenAI-compatible endpoints. */
+export const PROVIDER_BASE_URLS: Partial<Record<AIProvider, string>> = {
+  openrouter: 'https://openrouter.ai/api/v1',
+  meta: 'https://api.groq.com/openai/v1',
+  deepseek: 'https://api.deepseek.com',
+};
 
 /** Gemini models with a free tier, tried in this order after the chosen one. */
 export const GEMINI_FREE_MODELS = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.1-flash-lite-preview'];
@@ -631,6 +754,7 @@ export const PROVIDER_LABELS: Record<AIProvider, string> = {
   google: 'Google Gemini',
   anthropic: 'Anthropic Claude',
   openai: 'OpenAI',
+  openrouter: 'OpenRouter',
   meta: 'Meta Llama (Groq)',
   mistral: 'Mistral',
   deepseek: 'DeepSeek',
@@ -757,12 +881,13 @@ export const DEFAULT_MODELS: Record<AIProvider, string> = {
   google: 'gemini-3-flash-preview',
   anthropic: 'claude-opus-5-5',
   openai: 'gpt-5-mini',
+  openrouter: 'openrouter/free',
   meta: 'llama-3.3-70b-versatile',
   mistral: 'mistral-small-latest',
   deepseek: 'deepseek-chat',
 };
 
-export const NO_KEYS_MESSAGE = 'No AI key found. Add a Google Gemini, Claude or OpenAI key in AI Core settings.';
+export const NO_KEYS_MESSAGE = 'No AI key found. Add a Google Gemini, OpenRouter, Claude or OpenAI key in AI Core settings.';
 
 export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
   const primary = prefs.aiConfig;
@@ -774,9 +899,14 @@ export const getProviderChain = (prefs: UserPreferences): AIConfig[] => {
   for (const provider of providers) {
     add(provider === primary?.provider ? primary : { provider, model: DEFAULT_MODELS[provider] });
     if (provider === 'google') geminiFallbackModels().forEach(model => add({ provider, model }));
+    if (provider === 'openrouter') openRouterFallbackModels().forEach(model => add({ provider, model }));
   }
   return chain.filter(c => !!getBestKey(c.provider, prefs, c.model));
 };
+
+/** "This model isn't available here" replies (OpenRouter uses 400/404 for these). */
+const isModelUnavailable = (err: any): boolean =>
+  /not a valid model|no endpoints found|model .*(not found|does not exist|is not available)|unknown model/i.test(providerErrorMessage(err));
 
 // Pause between back-to-back retries on the same provider after a quota
 // reply, so fallbacks don't arrive at Google as one burst.
@@ -799,7 +929,7 @@ export class AIFailoverError extends Error {
 }
 
 const describeAttempt = (a: FailoverAttempt): string => {
-  const where = a.provider === 'google' ? `${PROVIDER_LABELS[a.provider]} (${a.model})` : PROVIDER_LABELS[a.provider];
+  const where = a.provider === 'google' || a.provider === 'openrouter' ? `${PROVIDER_LABELS[a.provider]} (${a.model})` : PROVIDER_LABELS[a.provider];
   if (a.kind === 'network') return `${where}: could not connect.`;
   const http = a.status ? `HTTP ${a.status}` : 'error';
   return `${where}: ${http}. ${a.message ? `"${a.message}"` : ''}`.trim();
@@ -870,12 +1000,13 @@ export async function withProviderFailover<T>(
     try {
       return await operation({ ...prefs, aiConfig: config });
     } catch (err: any) {
+      if (err instanceof AIAbortedError) throw err; // the student left: stop, don't fail over
       const kind = classifyError(err);
       const status = getErrorStatus(err);
       attempts.push({ provider: config.provider, model: config.model, kind, status, message: providerErrorMessage(err) });
       console.warn(`[AI failover] ${PROVIDER_LABELS[config.provider]} ${config.model} failed`, status, err);
       const label = PROVIDER_LABELS[config.provider];
-      if (kind === 'quota' || status === 404) {
+      if (kind === 'quota' || status === 404 || err instanceof AIRequestTimeoutError || err?.tryNextModel || isModelUnavailable(err)) {
         console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
         continue; // another model or provider may still have quota
       }
@@ -966,10 +1097,7 @@ export async function chatComplete(prefs: UserPreferences, system: string, histo
         if (!text) throw new Error('Claude returned an empty reply');
         return text;
       }
-      const baseURL = config.baseURL || (
-        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
-        config.provider === 'deepseek' ? 'https://api.deepseek.com' : undefined
-      );
+      const baseURL = config.baseURL || PROVIDER_BASE_URLS[config.provider];
       if (config.provider === 'mistral') {
         const mistral = new Mistral({ apiKey });
         const response = await mistral.chat.complete({
@@ -1234,11 +1362,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
   } else {
     return callAI(config.provider, prefs, async (apiKey) => {
       let client;
-      const baseURL = config.baseURL || (
-        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
-        config.provider === 'deepseek' ? 'https://api.deepseek.com' :
-        undefined
-      );
+      const baseURL = config.baseURL || PROVIDER_BASE_URLS[config.provider];
 
       const jsonSchemaPrompt = `
       Return the data in the following JSON format:
@@ -1274,8 +1398,10 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
       `;
 
       const finalPrompt = prompt + "\n" + jsonSchemaPrompt + "\nReturn ONLY JSON.";
+      // OpenRouter routes to many providers; JSON mode isn't supported by all of them.
+      const jsonMode = config.provider === 'openrouter' ? {} : { response_format: { type: 'json_object' as const } };
 
-      if (config.provider === 'openai') {
+      if (config.provider === 'openai' || config.provider === 'openrouter') {
         client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'anthropic') {
         const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }]);
@@ -1314,7 +1440,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
         const response = await client.chat.completions.create({
           model: config.model,
           messages: [{ role: 'user', content: finalPrompt }],
-          response_format: { type: 'json_object' }
+          ...jsonMode
         });
         const data = extractJSON(response.choices[0].message.content || '{}');
         
@@ -1322,7 +1448,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
           const fallbackResponse = await client.chat.completions.create({
             model: config.model,
             messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }],
-            response_format: { type: 'json_object' }
+            ...jsonMode
           });
           return { ...extractJSON(fallbackResponse.choices[0].message.content || '{}'), sources: [] };
         }
@@ -1337,200 +1463,280 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   return withProviderFailover(prefs, fetchDynamicSyllabusOnce);
 }
 
+// --- Question generation -------------------------------------------------------
+//
+// The exam screen is built from fixed components (components/exam); the model
+// only returns data. Batches are small and fast: no web search (the syllabus
+// research already grounded the exam), low thinking effort, a hard timeout so
+// a stuck model fails over instead of hanging, and figures drawn later, only
+// for questions that need one.
+
+export interface QuestionBatchOptions {
+  /** Abort when the student leaves the exam. */
+  signal?: AbortSignal;
+  /** Stems already generated, so the model doesn't repeat them. */
+  avoid?: string[];
+  /** Per-request timeout (ms) before moving on to the next model/provider. */
+  timeoutMs?: number;
+}
+
+export class AIRequestTimeoutError extends Error {
+  status = 504;
+  constructor(ms: number) {
+    super(`The AI model did not answer within ${Math.round(ms / 1000)} seconds.`);
+    this.name = 'AIRequestTimeoutError';
+  }
+}
+
+export class AIAbortedError extends Error {
+  constructor() { super('Generation cancelled.'); this.name = 'AbortError'; }
+}
+
+/** Races a request against a timeout and an optional abort signal. */
+export const withTimeout = <T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> => {
+  if (signal?.aborted) return Promise.reject(new AIAbortedError());
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new AIRequestTimeoutError(ms)), ms);
+    const onAbort = () => { clearTimeout(timer); reject(new AIAbortedError()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      v => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(v); },
+      e => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
+};
+
+const QUESTION_KINDS: QuestionKind[] = ['mcq', 'numerical', 'assertion_reason', 'passage', 'stepwise'];
+
+const letterIndex = (v: any, options: string[]): number => {
+  if (typeof v === 'number' && Number.isInteger(v)) return v === 4 ? 3 : v; // 4 can only be 1-based
+  const str = String(v ?? '').trim();
+  if (/^[A-Da-d]$/.test(str)) return str.toUpperCase().charCodeAt(0) - 65;
+  if (/^\d+$/.test(str)) return Number(str);
+  const byText = options.findIndex(o => o.trim().toLowerCase() === str.toLowerCase());
+  return byText;
+};
+
+const cleanText = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim();
+
+/**
+ * Turns whatever the model returned into a valid Question, or null if it
+ * can't be used (missing stem, not four options, answer out of range).
+ */
+export const normalizeQuestion = (raw: any, idx: number, section?: string): Question | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = cleanText(raw.text ?? raw.question ?? raw.stem);
+  let options: string[] = Array.isArray(raw.options)
+    ? raw.options.map((o: any) => cleanText(typeof o === 'object' && o ? (o.text ?? o.value ?? o.label) : o).replace(/^\(?[A-Da-d][).:]\s+/, ''))
+    : [];
+  options = options.filter(Boolean);
+  if (!text || options.length < 4) return null;
+  options = options.slice(0, 4);
+  const answer = letterIndex(raw.correctAnswer ?? raw.answer ?? raw.correct_option, options);
+  if (!(answer >= 0 && answer < 4)) return null;
+  const kind = QUESTION_KINDS.includes(raw.kind) ? raw.kind as QuestionKind
+    : raw.passage ? 'passage' : (raw.assertion && raw.reason) ? 'assertion_reason' : 'mcq';
+  const steps = Array.isArray(raw.steps) ? raw.steps.map(cleanText).filter(Boolean).slice(0, 8) : undefined;
+  const diagramPrompt = cleanText(raw.diagramPrompt ?? raw.diagram_prompt) || undefined;
+  return {
+    id: cleanText(raw.id) || `q-${Date.now().toString(36)}-${idx}`,
+    text,
+    options,
+    correctAnswer: answer,
+    explanation: cleanText(raw.explanation) || 'No explanation was provided for this question.',
+    difficulty: cleanText(raw.difficulty) || 'Medium',
+    section: cleanText(raw.section) || section,
+    kind,
+    category: cleanText(raw.category) || undefined,
+    passage: cleanText(raw.passage) || undefined,
+    assertion: cleanText(raw.assertion) || undefined,
+    reason: cleanText(raw.reason) || undefined,
+    steps: steps && steps.length ? steps : undefined,
+    diagramPrompt,
+  };
+};
+
+const stemKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().slice(0, 160);
+
+/** Drops invalid questions and repeats (within the batch and against `avoid`). */
+export const normalizeQuestionBatch = (raw: any, section?: string, avoid: string[] = []): Question[] => {
+  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.questions) ? raw.questions : [];
+  const seen = new Set(avoid.map(stemKey));
+  const out: Question[] = [];
+  list.forEach((item: any, i: number) => {
+    const q = normalizeQuestion(item, i, section);
+    if (!q) return;
+    const key = stemKey(`${q.text} ${q.assertion || ''} ${q.passage || ''}`);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(q);
+  });
+  return out;
+};
+
+const QUESTION_SCHEMA = {
+  type: Type.ARRAY,
+  items: {
+    type: Type.OBJECT,
+    properties: {
+      kind: { type: Type.STRING, enum: QUESTION_KINDS },
+      category: { type: Type.STRING },
+      passage: { type: Type.STRING },
+      assertion: { type: Type.STRING },
+      reason: { type: Type.STRING },
+      text: { type: Type.STRING },
+      options: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 4, maxItems: 4 },
+      correctAnswer: { type: Type.INTEGER },
+      explanation: { type: Type.STRING },
+      steps: { type: Type.ARRAY, items: { type: Type.STRING } },
+      difficulty: { type: Type.STRING },
+      diagramPrompt: { type: Type.STRING },
+    },
+    required: ['kind', 'category', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty'],
+  },
+};
+
+const buildQuestionPrompt = (
+  topic: Topic, prefs: UserPreferences, count: number,
+  syllabus?: SyllabusData | null, sectionName?: string, avoid: string[] = [],
+) => {
+  const year = new Date().getFullYear();
+  const syllabusContext = syllabus
+    ? `Exam pattern: ${syllabus.examPattern}\nMarking: ${syllabus.negativeMarking}\nAbout the exam: ${String(syllabus.examInfo || '').slice(0, 600)}`
+    : '';
+  const avoidList = avoid.length ? `\nDo NOT repeat or paraphrase these existing questions:\n${avoid.slice(-25).map(a => `- ${a.slice(0, 90)}`).join('\n')}` : '';
+  return `You write exam questions for ${prefs.examType}${prefs.state ? ` (${prefs.state})` : ''}, ${prefs.className}.
+Topic: "${topic.name}"${prefs.subject ? `, subject ${prefs.subject}` : ''}${sectionName ? `, section "${sectionName}"` : ''}.
+Match the level and style of ${year - 1}-${year} papers. ${syllabusContext}
+
+Return ONLY a JSON array of ${count} questions. No prose, no markdown, no HTML. Each item:
+{"kind": "mcq" | "numerical" | "assertion_reason" | "passage" | "stepwise",
+ "category": short subject area, e.g. "Math", "Logical Reasoning", "Science", "GK", "English",
+ "passage": comprehension text (only for kind "passage"),
+ "assertion": "...", "reason": "..." (only for kind "assertion_reason"; options are the standard four A/R choices),
+ "text": the question stem,
+ "options": exactly 4 answer strings without "A)" prefixes (for "numerical" give 4 numeric values with units),
+ "correctAnswer": index 0-3 of the right option,
+ "explanation": 1-3 sentences on why it is right,
+ "steps": short worked steps (for math, numerical and reasoning questions),
+ "difficulty": "Easy" | "Medium" | "Hard",
+ "diagramPrompt": ONLY if the question cannot be answered without a figure, a one-line description of that figure; otherwise omit}
+
+Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; exactly one correct option.${avoidList}`;
+};
+
+/**
+ * One batch of questions, with provider/model failover. The first batch of an
+ * exam is small so the student can start in well under a minute.
+ */
 export async function generateQuestions(
   topic: Topic,
   prefs: UserPreferences,
   count: number = 5,
   syllabus?: SyllabusData | null,
-  sectionName?: string
+  sectionName?: string,
+  options: QuestionBatchOptions = {}
 ): Promise<Question[]> {
-  const questions = await withProviderFailover(prefs, (p) =>
-    generateQuestionsOnce(topic, p, count, syllabus, sectionName)
-  );
-
-  // Generate images for questions that need them (best-effort, Gemini only)
-  return Promise.all(questions.map(async (q) => {
-    if (q.needsImage) {
-      const imageUrl = await generateImageForQuestion(q.text, prefs);
-      return { ...q, imageUrl };
-    }
-    return q;
-  }));
-}
-
-async function generateQuestionsOnce(
-  topic: Topic, 
-  prefs: UserPreferences, 
-  count: number,
-  syllabus?: SyllabusData | null,
-  sectionName?: string
-): Promise<(Question & { needsImage: boolean })[]> {
-  const config = prefs.aiConfig;
-  if (!config) throw new Error("AI Configuration missing");
-
-  const currentYear = new Date().getFullYear();
-  const prevYear = currentYear - 1;
-  const subjectContext = prefs.subject ? `for ${prefs.subject}` : "";
-  const stateContext = prefs.state ? `in ${prefs.state}` : "";
-  
-  const syllabusContext = syllabus ? `
-  OFFICIAL SYLLABUS CONTEXT:
-  - Exam Pattern: ${syllabus.examPattern}
-  - Marking Scheme: ${syllabus.negativeMarking}
-  - Exam Info: ${syllabus.examInfo}
-  - Cutoff Trends: ${syllabus.cutoff}
-  ` : "";
-
-  const sectionContext = sectionName ? `
-  TARGET SECTION: "${sectionName}"
-  Focus ONLY on questions relevant to this section of the ${prefs.examType} exam.
-  ` : "";
-
-  const prompt = `SEARCH GROUNDING REQUIRED: You are an elite question designer for ${prefs.examType}.
-  Research the ACTUAL level and type of questions asked in recent (${prevYear}-${currentYear}) papers for:
-  - Exam: ${prefs.examType} ${stateContext}
-  - Class: ${prefs.className}
-  - Chapter/Topic: "${topic.name}" ${subjectContext}
-  - Language: ${prefs.language}
-  ${syllabusContext}
-  ${sectionContext}
-
-  Generate ${count} original, high-difficulty questions matching the target exam's standard.
-  
-  CRITICAL: 
-  - Ensure the questions align with the OFFICIAL SYLLABUS and EXAM PATTERN provided above.
-  - If the exam is for a specific level (e.g., Graduation level), the questions MUST reflect that difficulty.
-  - For ${prefs.examType}, focus on the specific sub-topics and trends found in recent years.
-
-  STRICT CONTENT RULES:
-  1. CONCEPTUAL FOCUS: Prioritize logic, calculations, and multi-step reasoning.
-  2. LANGUAGE: All text and explanations MUST be in ${prefs.language}.
-  3. EXPLANATIONS: Provide a concise explanation for the correct answer (between 10 to 40 words).
-  4. IMAGE NEED: For each question, indicate if an illustration would be helpful (needsImage: true/false).
-
-  Format as JSON array of questions.`;
-
-  let questions: (Question & { needsImage: boolean })[] = [];
-
-  if (config.provider === 'google') {
-    questions = await callAI('google', prefs, async (apiKey) => {
-      const ai = new GoogleGenAI({ apiKey });
-      const { response } = await geminiGenerate(ai, apiKey, config.model, prompt, {
-          tools: [{ googleSearch: {} }],
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.STRING },
-                text: { type: Type.STRING },
-                options: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 4, maxItems: 4 },
-                correctAnswer: { type: Type.INTEGER },
-                explanation: { type: Type.STRING },
-                difficulty: { type: Type.STRING },
-                needsImage: { type: Type.BOOLEAN }
-              },
-              required: ['id', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty', 'needsImage']
-            }
-          }
-        });
-      return extractJSON(response.text || '[]');
-    });
-  } else {
-    questions = await callAI(config.provider, prefs, async (apiKey) => {
-      let client;
-      const baseURL = config.baseURL || (
-        config.provider === 'meta' ? 'https://api.groq.com/openai/v1' :
-        config.provider === 'deepseek' ? 'https://api.deepseek.com' :
-        undefined
-      );
-
-      if (config.provider === 'openai') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
-      } else if (config.provider === 'anthropic') {
-        const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }]);
-        const result = extractJSON(text || '{}');
-        return Array.isArray(result) ? result : (result.questions || []);
-      } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
-      } else if (config.provider === 'mistral') {
-        const mistral = new Mistral({ apiKey });
-        const response = await mistral.chat.complete({
-          model: config.model,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
-          responseFormat: { type: 'json_object' }
-        });
-        const result = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
-        return Array.isArray(result) ? result : (result.questions || []);
-      } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
-      }
-
-      if (client) {
-        const response = await client.chat.completions.create({
-          model: config.model,
-          messages: [{ role: 'user', content: prompt + "\nReturn ONLY JSON array." }],
-          response_format: { type: 'json_object' }
-        });
-        const result = extractJSON(response.choices[0].message.content || '{}');
-        return Array.isArray(result) ? result : (result.questions || []);
-      }
-      return [];
-    });
-  }
-
-  if (!Array.isArray(questions) || questions.length === 0) {
-    throw new Error(`${PROVIDER_LABELS[config.provider]} returned no questions`);
-  }
+  const timeoutMs = options.timeoutMs ?? 60000;
+  const questions = await withProviderFailover(prefs, async (p) => {
+    if (options.signal?.aborted) throw new AIAbortedError();
+    const raw = await withTimeout(generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid), timeoutMs, options.signal);
+    const batch = normalizeQuestionBatch(raw, sectionName, options.avoid);
+    if (batch.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
+    return batch;
+  });
   return questions;
 }
 
-let imageGenUnavailable = false;
+async function generateQuestionsOnce(
+  topic: Topic,
+  prefs: UserPreferences,
+  count: number,
+  syllabus?: SyllabusData | null,
+  sectionName?: string,
+  avoid: string[] = []
+): Promise<any> {
+  const config = prefs.aiConfig;
+  if (!config) throw new Error("AI Configuration missing");
+  const prompt = buildQuestionPrompt(topic, prefs, count, syllabus, sectionName, avoid);
 
-async function generateImageForQuestion(text: string, prefs: UserPreferences): Promise<string | undefined> {
-  // Image generation is optional garnish and is usually NOT included in free
-  // tiers. Call it directly instead of via callAI(): a 429 here must not mark
-  // the student's (often only) Gemini key as exhausted for text generation.
+  return callAI(config.provider, prefs, async (apiKey) => {
+    if (config.provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey });
+      const v = geminiVersion(config.model);
+      const response = await ai.models.generateContent({
+        model: config.model,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: QUESTION_SCHEMA as any,
+          // Fast answers: low thinking on Gemini 3+, thinking off on 2.5 Flash.
+          ...(v >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : /2\.5-flash/.test(config.model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      });
+      return extractJSON(response.text || '[]', []);
+    }
+    if (config.provider === 'anthropic') {
+      const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt }], { effort: 'low' });
+      return extractJSON(text || '[]', []);
+    }
+    if (config.provider === 'mistral') {
+      const mistral = new Mistral({ apiKey });
+      const response = await mistral.chat.complete({ model: config.model, messages: [{ role: 'user', content: prompt }] });
+      return extractJSON(response.choices?.[0]?.message?.content as string || '[]', []);
+    }
+    const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+    const params: any = { model: config.model, messages: [{ role: 'user', content: prompt }] };
+    if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
+    const response = await client.chat.completions.create(params);
+    return extractJSON(response.choices?.[0]?.message?.content || '[]', []);
+  });
+}
+
+// --- On-demand diagrams -------------------------------------------------------
+
+let imageGenUnavailable = false;
+const diagramCache = new Map<string, Promise<string | undefined>>();
+
+/**
+ * Draws a figure for a question that needs one. Called by the exam screen
+ * when that question is shown, never while questions are being generated.
+ * Results are cached; failures (no image quota) switch drawing off for the
+ * session and the screen shows the figure description instead.
+ */
+export function generateDiagram(diagramPrompt: string, prefs: UserPreferences): Promise<string | undefined> {
+  const key = `${prefs.language}|${diagramPrompt}`;
+  if (!diagramCache.has(key)) diagramCache.set(key, drawDiagram(diagramPrompt, prefs));
+  return diagramCache.get(key)!;
+}
+
+export const isDiagramDrawingAvailable = (prefs: UserPreferences) => !imageGenUnavailable && !!getBestKey('google', prefs);
+
+async function drawDiagram(diagramPrompt: string, prefs: UserPreferences): Promise<string | undefined> {
+  // Not via callAI(): an image-model 429 must not pause the text models.
   const apiKey = getBestKey('google', prefs);
   if (!apiKey || imageGenUnavailable) return undefined;
   try {
-    return await (async () => {
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-image',
-        contents: {
-          parts: [
-            {
-              text: `Generate a clear, educational illustration for the following question in ${prefs.language}: "${text}". 
-              The illustration should be simple, clean, and helpful for a student in ${prefs.className}. 
-              CRITICAL: DO NOT reveal the answer in the image. The image should provide context, a diagram, or a visual representation of the problem, NOT the solution or the final answer.
-              Avoid text in the image. Focus on diagrams, shapes, or objects mentioned in the question.`,
-            },
-          ],
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: "1:1",
-            imageSize: "512px"
-          }
-        }
-      });
-
-      for (const part of response.candidates?.[0]?.content?.parts || []) {
-        if (part.inlineData) {
-          return `data:image/png;base64,${part.inlineData.data}`;
-        }
-      }
-      return undefined;
-    })();
-  } catch (error: any) {
-    const msg = String(error?.message || error).toLowerCase();
-    if (msg.includes('429') || msg.includes('quota') || msg.includes('403') || msg.includes('permission')) {
-      // Don't retry (and burn latency) for every remaining question this session.
-      imageGenUnavailable = true;
+    const ai = new GoogleGenAI({ apiKey });
+    const response: any = await withTimeout(ai.models.generateContent({
+      model: 'gemini-2.5-flash-image',
+      contents: {
+        parts: [{
+          text: `Draw a clean, simple educational diagram for a ${prefs.className} exam question: ${diagramPrompt}. ` +
+            `White background, clear lines and labels where needed. Do NOT show or hint at the answer.`,
+        }],
+      },
+      config: { imageConfig: { aspectRatio: '4:3' } } as any,
+    }), 45000);
+    for (const part of response.candidates?.[0]?.content?.parts || []) {
+      if (part.inlineData) return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
     }
-    console.warn("Image generation skipped:", error);
+    return undefined;
+  } catch (error: any) {
+    const kind = classifyError(error);
+    if (kind === 'quota' || kind === 'auth' || getErrorStatus(error) === 404) imageGenUnavailable = true;
+    console.warn('Diagram skipped:', error);
     return undefined;
   }
 }

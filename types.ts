@@ -12,7 +12,7 @@ export interface ExamType {
   subjects?: string[];
 }
 
-export type AIProvider = 'google' | 'openai' | 'anthropic' | 'meta' | 'mistral' | 'deepseek';
+export type AIProvider = 'google' | 'openai' | 'anthropic' | 'openrouter' | 'meta' | 'mistral' | 'deepseek';
 
 export interface AIKeyEntry {
   provider: AIProvider;
@@ -77,6 +77,9 @@ export interface SyllabusData {
   sources?: { title: string; uri: string }[];
 }
 
+/** How a question is laid out. Every kind is answered by picking one of four options. */
+export type QuestionKind = 'mcq' | 'numerical' | 'assertion_reason' | 'passage' | 'stepwise';
+
 export interface Question {
   id: string;
   text: string;
@@ -87,6 +90,18 @@ export interface Question {
   difficulty: string;
   imageUrl?: string;
   section?: string;
+  kind?: QuestionKind;
+  /** Subject area used to style the explanation, e.g. "Math", "Logical Reasoning", "Science", "GK". */
+  category?: string;
+  /** Comprehension text shown above the question (kind "passage"). */
+  passage?: string;
+  /** Assertion and reason statements (kind "assertion_reason"). */
+  assertion?: string;
+  reason?: string;
+  /** Worked solution steps, shown in the explanation drawer. */
+  steps?: string[];
+  /** Set only when the question genuinely needs a figure; drawn on demand. */
+  diagramPrompt?: string;
 }
 
 export interface QuizState {

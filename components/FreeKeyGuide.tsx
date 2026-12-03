@@ -23,6 +23,18 @@ const KEY_PROVIDERS = [
     note: 'Free tier, no card needed. Recommended as your primary: web-researched syllabi from official sources.',
   },
   {
+    name: 'OpenRouter',
+    badge: 'Free models',
+    free: true,
+    url: 'https://openrouter.ai/settings/keys',
+    steps: [
+      'Sign in to OpenRouter and create an API key.',
+      'Paste it into the OpenRouter row below.',
+      'Pick "Free router" or any model marked (free).',
+    ],
+    note: 'Free models: 20 requests a minute and 50 a day (1,000 a day after buying 10 credits). Paid models use your OpenRouter credit.',
+  },
+  {
     name: 'Anthropic Claude',
     badge: 'Backup · paid credit',
     free: false,
@@ -64,8 +76,8 @@ const FreeKeyGuide: React.FC = () => {
             <Gift className="w-4 h-4 text-emerald-400" />
           </span>
           <span>
-            <span className="block text-sm font-black uppercase tracking-tight text-white">Add up to 3 AI keys: Gemini, Claude, OpenAI</span>
-            <span className="block text-[11px] text-emerald-200/80 font-medium">Start free with Gemini. Keys stay on this device.</span>
+            <span className="block text-sm font-black uppercase tracking-tight text-white">Add any AI key: Gemini, OpenRouter, Claude, OpenAI</span>
+            <span className="block text-[11px] text-emerald-200/80 font-medium">One key is enough. Gemini and OpenRouter have free options. Keys stay on this device.</span>
           </span>
         </span>
         <ChevronDown className={`w-4 h-4 text-emerald-300 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -97,7 +109,7 @@ const FreeKeyGuide: React.FC = () => {
           <p className="text-[10px] text-gray-400 leading-relaxed">
             Auto-switch: the provider you pick as primary is used first. When it runs out of tokens or credit
             (or a key stops working), the app retries the same request on the next provider you added, in the
-            order Gemini, Claude, OpenAI.
+            order Gemini, OpenRouter, Claude, OpenAI. Inside Gemini and OpenRouter it first tries other free models.
           </p>
         </div>
       )}

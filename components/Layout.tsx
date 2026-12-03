@@ -12,6 +12,8 @@ interface LayoutProps {
   hasReviewData: boolean;
   title?: string;
   disableScroll?: boolean;
+  /** Full-screen exam: no app header, footer or page padding. */
+  focusMode?: boolean;
   user: UserProfile | null;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -25,11 +27,16 @@ const Layout: React.FC<LayoutProps> = ({
   hasReviewData, 
   title, 
   disableScroll,
+  focusMode,
   user,
   onSignIn,
   onSignOut
 }) => {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  if (focusMode) {
+    return <div className="h-screen h-dvh overflow-hidden bg-slate-50">{children}</div>;
+  }
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-[#fcfdfe]">

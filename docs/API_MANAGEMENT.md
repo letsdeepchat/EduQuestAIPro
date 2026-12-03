@@ -15,6 +15,7 @@ The application supports a wide range of AI providers, each with its own API key
 - **Google Gemini:** `GEMINI_API_KEY`
 - **OpenAI:** `OPENAI_API_KEY`
 - **Anthropic:** `ANTHROPIC_API_KEY`
+- **OpenRouter:** `OPENROUTER_API_KEY` (free models via `openrouter/free`)
 - **Mistral AI:** `MISTRAL_API_KEY`
 - **DeepSeek:** `DEEPSEEK_API_KEY`
 - **Groq (Meta Llama):** `GROQ_API_KEY`

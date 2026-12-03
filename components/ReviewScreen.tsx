@@ -3,8 +3,7 @@ import { savePdf } from '../lib/native';
 import { Question, AttemptRecord } from '../types';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { AIStatus } from './AIStatus';
-import { PretextText } from './ui/PretextText';
+import { QuestionCard } from './exam/QuestionCard';
 import { 
   CheckCircle2, 
   XCircle, 
@@ -776,9 +775,6 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
                     <span className="text-xs font-black uppercase tracking-wider text-slate-400">
                       {currentQuestion.section || 'General Section'}
                     </span>
-                    <div className="text-[11px] font-bold text-indigo-600">
-                      Difficulty: {currentQuestion.difficulty || 'Standard'}
-                    </div>
                   </div>
                 </div>
 
@@ -803,79 +799,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
                 )}
               </div>
 
-              {/* Question Text */}
-              <h3 className="text-lg md:text-xl font-bold text-gray-900 leading-relaxed">
-                <PretextText 
-                  text={currentQuestion.text || currentQuestion.question || "Question text not available."} 
-                  font="bold 20px Inter" 
-                />
-              </h3>
-
-              {/* Question Image if present */}
-              {currentQuestion.imageUrl && (
-                <div className="w-full max-w-md rounded-2xl overflow-hidden border border-gray-200 shadow-sm mx-auto">
-                  <img 
-                    src={currentQuestion.imageUrl} 
-                    alt="Question visual" 
-                    className="w-full h-auto object-contain bg-slate-50"
-                    referrerPolicy="no-referrer"
-                  />
-                </div>
-              )}
-
-              {/* Answer Options Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-                {currentQuestion.options.map((option, optIdx) => {
-                  const isThisCorrect = optIdx === currentQuestion.correctAnswer;
-                  const isThisUserSelected = optIdx === currentAnswer;
-
-                  let optionCardStyle = "p-4 rounded-2xl border-2 flex items-start gap-3 transition-all ";
-                  let badgeStyle = "w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ";
-
-                  if (isThisCorrect) {
-                    optionCardStyle += "border-emerald-500 bg-emerald-50/80 text-emerald-950 font-semibold shadow-sm";
-                    badgeStyle += "bg-emerald-600 text-white";
-                  } else if (isThisUserSelected && !isCurrentCorrect) {
-                    optionCardStyle += "border-rose-500 bg-rose-50/80 text-rose-950 font-semibold shadow-sm";
-                    badgeStyle += "bg-rose-600 text-white";
-                  } else {
-                    optionCardStyle += "border-slate-100 bg-slate-50 text-slate-600";
-                    badgeStyle += "bg-slate-200 text-slate-500";
-                  }
-
-                  return (
-                    <div key={optIdx} className={optionCardStyle}>
-                      <span className={badgeStyle}>
-                        {String.fromCharCode(65 + optIdx)}
-                      </span>
-                      <div className="flex-1 text-sm leading-snug">
-                        <PretextText text={option} font="500 14px Inter" />
-                        {isThisCorrect && (
-                          <span className="block text-[10px] font-black uppercase tracking-wider text-emerald-700 mt-1">
-                            ✓ Correct Answer
-                          </span>
-                        )}
-                        {isThisUserSelected && !isThisCorrect && (
-                          <span className="block text-[10px] font-black uppercase tracking-wider text-rose-700 mt-1">
-                            ✗ Your Answer
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Explanation Card */}
-              <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-5 space-y-2">
-                <div className="flex items-center gap-2 text-amber-900 text-xs font-black uppercase tracking-widest">
-                  <BookOpen className="w-4 h-4 text-amber-600" />
-                  <span>Detailed Solution & Logic</span>
-                </div>
-                <div className="text-amber-900/90 text-sm leading-relaxed">
-                  <PretextText text={currentQuestion.explanation || "No explanation provided."} font="14px Inter" />
-                </div>
-              </div>
+              <QuestionCard question={currentQuestion} mode="review" selected={currentAnswer} />
 
               {/* Stepper Navigation Footer */}
               <div className="flex items-center justify-between pt-4 border-t border-gray-100">
@@ -927,19 +851,14 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
             
             return (
               <div key={q.id || idx} className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-gray-200/80 space-y-6">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 min-w-0">
                     <span className="bg-indigo-50 text-indigo-700 w-8 h-8 rounded-xl flex items-center justify-center font-black text-sm shrink-0 border border-indigo-100">
                       {idx + 1}
                     </span>
-                    <div>
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        {q.section || 'General'}
-                      </span>
-                      <h3 className="text-lg font-bold text-gray-900 leading-snug">
-                        <PretextText text={q.text || q.question || "Question text not available."} font="bold 18px Inter" />
-                      </h3>
-                    </div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">
+                      {q.section || 'General'}
+                    </span>
                   </div>
 
                   {userAnswer !== null && userAnswer !== undefined ? (
@@ -959,50 +878,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
                   )}
                 </div>
 
-                {q.imageUrl && (
-                  <div className="w-full max-w-md rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
-                    <img 
-                      src={q.imageUrl} 
-                      alt="Question visual" 
-                      className="w-full h-auto object-contain bg-gray-50"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {q.options.map((option, optIdx) => {
-                    let style = "p-3.5 rounded-xl border-2 flex items-center gap-3 ";
-                    if (optIdx === q.correctAnswer) {
-                      style += "border-emerald-500 bg-emerald-50 text-emerald-900 font-semibold";
-                    } else if (optIdx === userAnswer && !isCorrect) {
-                      style += "border-rose-500 bg-rose-50 text-rose-900 font-semibold";
-                    } else {
-                      style += "border-gray-100 bg-gray-50 text-gray-600";
-                    }
-
-                    return (
-                      <div key={optIdx} className={style}>
-                        <span className={`w-6 h-6 rounded flex items-center justify-center font-bold text-xs ${
-                          optIdx === q.correctAnswer ? 'bg-emerald-600 text-white' : 
-                          (optIdx === userAnswer ? 'bg-rose-600 text-white' : 'bg-gray-200 text-gray-400')
-                        }`}>
-                          {String.fromCharCode(65 + optIdx)}
-                        </span>
-                        <span className="font-medium text-sm">
-                          <PretextText text={option} font="500 14px Inter" />
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="bg-amber-50/80 rounded-2xl p-4 border-l-4 border-amber-400">
-                  <p className="text-amber-900 font-bold text-xs uppercase mb-1">Explanation:</p>
-                  <div className="text-amber-800 text-sm">
-                    <PretextText text={q.explanation || ""} font="14px Inter" />
-                  </div>
-                </div>
+                <QuestionCard question={q} mode="review" selected={userAnswer} />
               </div>
             );
           })}

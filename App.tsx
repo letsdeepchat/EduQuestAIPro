@@ -11,7 +11,7 @@ import ModelSelector from './components/ModelSelector';
 import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
-import { fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
+import { clearCooldowns, fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
 import { 
   loadTopicProgressFromStorage, 
   saveTopicProgressToStorage, 
@@ -455,6 +455,7 @@ const App: React.FC = () => {
       hasReviewData={!!reviewData}
       title={syllabus?.title}
       disableScroll={currentView === View.QUIZ}
+      focusMode={currentView === View.QUIZ}
       user={currentUser}
       onSignIn={handleGoogleSignIn}
       onSignOut={handleSignOut}
@@ -479,6 +480,7 @@ const App: React.FC = () => {
             onChangeAI={() => { setError(null); setCurrentView(View.MODEL_SELECT); }}
             errorMessage={error}
             onDismissError={() => setError(null)}
+            onRetry={prefs ? () => { clearCooldowns(); handleSetupComplete(prefs); } : undefined}
             initialValues={prefs || undefined}
           />
         )}
@@ -534,6 +536,7 @@ const App: React.FC = () => {
             isMock={isMockTest} 
             onComplete={handleQuizComplete}
             onCancel={handleGoHome}
+            onOpenSettings={() => setCurrentView(View.MODEL_SELECT)}
           />
         )}
 
