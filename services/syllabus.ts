@@ -62,6 +62,37 @@ export const normalizeSyllabus = (raw: any): SyllabusData => {
     hasInterview: !!raw?.hasInterview,
     sections,
     sources: sources.filter((x: { uri: string }, i: number, all: { uri: string }[]) => all.findIndex(y => y.uri === x.uri) === i).slice(0, 12),
+    ...(raw?.detailed ? { detailed: true } : {}),
+  };
+};
+
+/**
+ * Adds the detailed research to the quick syllabus the student is already
+ * using. Sections and topic ids stay as they are, so progress and open tests
+ * are not disturbed; official figures replace the quick estimates.
+ */
+export const mergeSyllabusDetails = (quick: SyllabusData, full: SyllabusData): SyllabusData => {
+  const byName = new Map(full.sections.map(s => [s.name.trim().toLowerCase(), s]));
+  const pick = <K extends keyof SyllabusData>(k: K) => (full[k] || quick[k]) as SyllabusData[K];
+  return {
+    ...quick,
+    title: pick('title'),
+    examInfo: pick('examInfo') || '',
+    studyPlan: pick('studyPlan'),
+    totalMarks: pick('totalMarks'),
+    totalQuestions: pick('totalQuestions'),
+    duration: pick('duration'),
+    negativeMarking: pick('negativeMarking'),
+    cutoff: pick('cutoff'),
+    examPattern: pick('examPattern'),
+    rankAnalysis: pick('rankAnalysis'),
+    hasInterview: !!(quick.hasInterview || full.hasInterview),
+    sources: full.sources?.length ? full.sources : quick.sources,
+    sections: quick.sections.map(s => {
+      const f = byName.get(s.name.trim().toLowerCase());
+      return f ? { ...s, questionCount: f.questionCount ?? s.questionCount, description: f.description || s.description } : s;
+    }),
+    detailed: true,
   };
 };
 

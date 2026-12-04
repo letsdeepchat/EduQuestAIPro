@@ -54,7 +54,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
         <div className="flex items-center justify-between px-5 pb-2 pt-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">All questions</h2>
-            <p className="text-[12px] text-slate-500">{answeredCount} of {total} answered</p>
+            <p className="text-[13px] text-slate-500">{answeredCount} of {total} answered</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 active:bg-slate-100">
             <X className="h-5 w-5" />
@@ -62,7 +62,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-5 pb-3">
           {LEGEND.map(([s, label]) => (
-            <span key={s} className="flex items-center gap-1.5 text-[11px] text-slate-600">
+            <span key={s} className="flex items-center gap-1.5 text-[13px] text-slate-600">
               <span className={`h-3.5 w-3.5 rounded ${CELL[s]}`} />{label}
             </span>
           ))}
@@ -72,7 +72,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
             const empty = Math.max(0, s.planned - s.questions.length);
             return (
               <div key={s.name || 'paper'} className="mb-4">
-                {s.name && <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">{s.name}</p>}
+                {s.name && <p className="mb-2 text-[13px] font-bold uppercase tracking-wide text-slate-500">{s.name}</p>}
                 <div className="grid grid-cols-6 gap-2 sm:grid-cols-10">
                   {s.questions.map((q, i) => {
                     const st = paletteStatus(q.id === currentId, answers[q.id] !== undefined, !!marked[q.id], !!visited[q.id]);
@@ -93,7 +93,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
                     <span
                       key={`e${k}`}
                       aria-label={`Question ${s.offset + s.questions.length + k + 1} ${loadingBySection[s.name] ? 'loading' : 'not available'}`}
-                      className={`flex aspect-square items-center justify-center rounded-xl border border-dashed border-slate-200 text-[12px] text-slate-300 ${loadingBySection[s.name] ? 'animate-pulse' : ''}`}
+                      className={`flex aspect-square items-center justify-center rounded-xl border border-dashed border-slate-200 text-[13px] text-slate-300 ${loadingBySection[s.name] ? 'animate-pulse' : ''}`}
                     >
                       {s.offset + s.questions.length + k + 1}
                     </span>

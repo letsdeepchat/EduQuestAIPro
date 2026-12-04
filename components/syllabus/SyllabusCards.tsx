@@ -38,7 +38,7 @@ export const ExamOverviewCard = memo(({ syllabus, examLabel, status, onStartMock
   const long = info.length > 220;
   return (
     <section className="rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-white sm:p-7">
-      <p className="text-[12px] font-semibold text-indigo-200">{examLabel}</p>
+      <p className="text-[13px] font-semibold text-indigo-200">{examLabel}</p>
       {syllabus ? (
         <h1 className="mt-1 text-[22px] font-bold leading-tight sm:text-3xl">{syllabus.title}</h1>
       ) : (
@@ -85,7 +85,7 @@ export const ExamOverviewCard = memo(({ syllabus, examLabel, status, onStartMock
         </div>
       </div>
       {syllabus && researchedAt && (
-        <p className="mt-3 text-[11px] text-indigo-200/80">Researched {new Date(researchedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}. Tap Refresh to research again.</p>
+        <p className="mt-3 text-[13px] text-indigo-200/80">Researched {new Date(researchedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}. Tap Refresh to research again.</p>
       )}
     </section>
   );
@@ -109,7 +109,7 @@ export const ExamPatternCard = memo(({ syllabus }: { syllabus: SyllabusData | nu
       <dl className="grid grid-cols-2 gap-2.5">
         {STATS.map(({ key, label, icon: Icon }) => (
           <div key={key} className="min-w-0 rounded-2xl bg-slate-50 p-3">
-            <dt className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500"><Icon className="h-3.5 w-3.5" />{label}</dt>
+            <dt className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-500"><Icon className="h-3.5 w-3.5" />{label}</dt>
             <dd className="mt-1 break-words text-[14px] font-semibold leading-snug text-slate-900">
               {syllabus ? (String(syllabus[key] || '') || '—') : <Bar w="w-2/3" />}
             </dd>

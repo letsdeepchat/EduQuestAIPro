@@ -41,7 +41,7 @@ export const ScoreSummaryView = memo(({ open, tally, showScore, loadingMore, onC
 
         {showScore && tally.correct !== undefined && (
           <div className="mt-4 rounded-2xl bg-indigo-50 px-4 py-3">
-            <p className="text-[12px] font-medium text-indigo-700">Score so far</p>
+            <p className="text-[13px] font-medium text-indigo-700">Score so far</p>
             <p className="text-2xl font-bold tabular-nums text-indigo-950">{tally.correct}<span className="text-base font-medium text-indigo-700"> / {tally.answered} answered</span></p>
           </div>
         )}

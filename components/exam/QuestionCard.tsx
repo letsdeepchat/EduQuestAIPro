@@ -38,7 +38,7 @@ const PassageBlock = memo(({ text }: { text: string }) => {
   return (
     <section className="rounded-2xl border border-slate-200 bg-slate-50">
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="flex w-full items-center justify-between px-4 py-2.5 text-left">
-        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Read the passage</span>
+        <span className="text-[13px] font-bold uppercase tracking-wide text-slate-500">Read the passage</span>
         <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
@@ -55,7 +55,7 @@ const AssertionReasonBlock = memo(({ assertion, reason }: { assertion: string; r
   <div className="space-y-2">
     {([['Assertion (A)', assertion], ['Reason (R)', reason]] as const).map(([label, text]) => (
       <div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-        <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
+        <p className="mb-1 text-[13px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
         <MathText as="p" text={text} className="text-[15px] leading-relaxed text-slate-800" />
       </div>
     ))}
@@ -79,10 +79,10 @@ export const QuestionCard = memo(({ question, number, mode, selected, onSelect, 
     <article className="space-y-4" aria-labelledby={`q-${question.id}`}>
       {(kindLabel || question.difficulty || question.revision) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {question.revision && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">Revision · from past mistakes</span>}
-          {kindLabel && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">{kindLabel}</span>}
+          {question.revision && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-semibold text-amber-800">Revision · from past mistakes</span>}
+          {kindLabel && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[13px] font-semibold text-indigo-700">{kindLabel}</span>}
           {question.difficulty && (
-            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${DIFFICULTY[difficulty] || 'bg-slate-100 text-slate-600'}`}>{question.difficulty}</span>
+            <span className={`rounded-full px-2.5 py-1 text-[13px] font-semibold ${DIFFICULTY[difficulty] || 'bg-slate-100 text-slate-600'}`}>{question.difficulty}</span>
           )}
         </div>
       )}

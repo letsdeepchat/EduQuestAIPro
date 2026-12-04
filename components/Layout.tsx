@@ -53,7 +53,7 @@ const Layout: React.FC<LayoutProps> = ({
             <div className="flex items-center space-x-3 sm:space-x-4">
               <nav className="hidden md:flex items-center space-x-4">
                 <span className="text-gray-300">|</span>
-                <span className="text-[10px] font-black uppercase text-gray-400 tracking-tighter truncate max-w-[140px]">
+                <span className="text-[13px] font-black uppercase text-gray-400 tracking-tighter truncate max-w-[140px]">
                   {title || "Intelligent Prep"}
                 </span>
                 <button onClick={onGoHome} className="text-gray-600 hover:text-indigo-600 text-xs font-bold transition-colors">
@@ -94,12 +94,12 @@ const Layout: React.FC<LayoutProps> = ({
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <div className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-black flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[13px] font-black flex items-center justify-center">
                         {user.displayName?.charAt(0) || 'U'}
                       </div>
                     )}
                     <span className="truncate max-w-[100px] text-gray-800">{user.displayName?.split(' ')[0]}</span>
-                    <span className="bg-indigo-600 text-white font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-md hidden sm:inline-block">
+                    <span className="bg-indigo-600 text-white font-mono text-[13px] font-bold px-1.5 py-0.5 rounded-md hidden sm:inline-block">
                       API KEY ACTIVE
                     </span>
                   </button>
@@ -125,7 +125,7 @@ const Layout: React.FC<LayoutProps> = ({
       </main>
 
       <footer className="bg-[#FAF9F6] border-t border-[#E5E2DC] py-2 shrink-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-[#75716A] text-[11px] font-medium">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-[#75716A] text-[13px] font-medium">
           Your keys and practice history stay on this device.
         </div>
       </footer>

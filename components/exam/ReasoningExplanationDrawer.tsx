@@ -59,11 +59,11 @@ export const ReasoningExplanationDrawer = memo(({ question, defaultOpen = true }
         <div id={panelId} className="space-y-3 px-4 pb-4 text-[14px] leading-relaxed text-amber-950/90">
           {question.steps && question.steps.length > 0 && (
             <div>
-              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-700">{stepsTitle}</p>
+              <p className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-amber-700">{stepsTitle}</p>
               <ol className="space-y-1.5">
                 {question.steps.map((step, i) => (
                   <li key={i} className="flex gap-2.5">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200/70 text-[11px] font-bold text-amber-900">{i + 1}</span>
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200/70 text-[13px] font-bold text-amber-900">{i + 1}</span>
                     <MathText text={step} className={`min-w-0 flex-1 ${flavour === 'math' ? 'tabular-nums' : ''}`} />
                   </li>
                 ))}

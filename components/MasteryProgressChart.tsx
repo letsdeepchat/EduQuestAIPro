@@ -216,16 +216,16 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
         <div className="bg-slate-900/95 border border-slate-700/80 rounded-2xl p-3.5 shadow-2xl backdrop-blur-md text-white text-xs space-y-1.5 min-w-[200px]">
           <div className="flex items-center justify-between text-indigo-300 font-bold border-b border-slate-800 pb-1">
             <span>{data.attemptNum}</span>
-            <span className="text-[10px] text-slate-400 font-medium">{data.dateTime}</span>
+            <span className="text-[13px] text-slate-400 font-medium">{data.dateTime}</span>
           </div>
           <div className="font-black text-sm text-white">{data.topic}</div>
-          <div className="text-slate-400 text-[11px]">Subject: <span className="text-indigo-200 font-semibold">{data.subject}</span></div>
+          <div className="text-slate-400 text-[13px]">Subject: <span className="text-indigo-200 font-semibold">{data.subject}</span></div>
           <div className="flex items-center justify-between pt-1">
             <span className="text-slate-300">Mastery / Score:</span>
             <span className="font-black text-emerald-400 text-sm">{data.mastery || data.accuracy}%</span>
           </div>
           {data.total && (
-            <div className="text-[10px] text-slate-400 text-right">
+            <div className="text-[13px] text-slate-400 text-right">
               {data.score} of {data.total} Marks
             </div>
           )}
@@ -241,7 +241,7 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
       {/* Header & Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-gray-100">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-black uppercase tracking-wider">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 text-[13px] font-black uppercase tracking-wider">
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Growth Analytics Engine</span>
           </div>
@@ -288,18 +288,18 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
         
         {/* Metric 1: Current Avg Mastery */}
         <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl space-y-1.5">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+          <span className="text-[13px] font-black uppercase tracking-wider text-slate-400 block">
             Average Mastery
           </span>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black text-gray-900">{summaryStats.currentAvg}%</span>
           </div>
-          <p className="text-[10px] font-bold text-indigo-600">Across practiced topics</p>
+          <p className="text-[13px] font-bold text-indigo-600">Across practiced topics</p>
         </div>
 
         {/* Metric 2: Growth Trajectory */}
         <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl space-y-1.5">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+          <span className="text-[13px] font-black uppercase tracking-wider text-slate-400 block">
             Growth Trajectory
           </span>
           <div className="flex items-center gap-1.5">
@@ -317,30 +317,30 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
               <span className="text-3xl font-black text-slate-700">Baseline</span>
             )}
           </div>
-          <p className="text-[10px] font-bold text-slate-500">From initial session</p>
+          <p className="text-[13px] font-bold text-slate-500">From initial session</p>
         </div>
 
         {/* Metric 3: Total Sessions */}
         <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl space-y-1.5">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+          <span className="text-[13px] font-black uppercase tracking-wider text-slate-400 block">
             Practice Sessions
           </span>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black text-gray-900">{summaryStats.totalSessions}</span>
             <span className="text-xs text-slate-400 font-bold">completed</span>
           </div>
-          <p className="text-[10px] font-bold text-slate-500">Adaptive tests & drills</p>
+          <p className="text-[13px] font-bold text-slate-500">Adaptive tests & drills</p>
         </div>
 
         {/* Metric 4: Strongest Subject */}
         <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl space-y-1.5">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+          <span className="text-[13px] font-black uppercase tracking-wider text-slate-400 block">
             Leading Subject
           </span>
           <div className="text-xl font-black text-indigo-700 truncate" title={summaryStats.topSubject}>
             {summaryStats.topSubject}
           </div>
-          <p className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
+          <p className="text-[13px] font-bold text-emerald-600 flex items-center gap-1">
             <Award className="w-3 h-3" />
             <span>Highest Proficiency</span>
           </p>
@@ -471,7 +471,7 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
             <span className="text-xs font-black uppercase tracking-wider text-slate-400">
               Subject Mastery Index
             </span>
-            <span className="text-[11px] font-bold text-slate-500">
+            <span className="text-[13px] font-bold text-slate-500">
               {subjectAggregates.filter(s => s.avgMastery >= 80).length} of {subjectAggregates.length} Subjects Mastered
             </span>
           </div>
@@ -503,7 +503,7 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
                     style={{ width: `${sub.avgMastery}%` }}
                   ></div>
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium mt-1.5">
+                <div className="flex items-center justify-between text-[13px] text-slate-400 font-medium mt-1.5">
                   <span>{sub.practicedTopics}/{sub.totalTopics} Chapters</span>
                   <span>{sub.attemptsCount} Attempts</span>
                 </div>

@@ -34,7 +34,7 @@ describe('SetupScreen', () => {
   it('accepts a written prompt on its own', () => {
     const onComplete = vi.fn();
     render(<SetupScreen onComplete={onComplete} />);
-    fireEvent.change(screen.getByLabelText(/not-in-list exam/i), { target: { value: 'Cambridge IGCSE Biology 2026' } });
+    fireEvent.change(screen.getByLabelText(/Exam not in the list/i), { target: { value: 'Cambridge IGCSE Biology 2026' } });
     fireEvent.click(screen.getByRole('button', { name: /Create Exam Paper/i }));
     expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ examType: 'Cambridge IGCSE Biology 2026', language: 'English', className: 'General' }));
   });

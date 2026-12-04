@@ -73,9 +73,9 @@ export const ExamTimerHeader = memo(({ title, category, index, total, deadline, 
       </button>
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-[15px] font-semibold leading-tight text-slate-900">{title}</h1>
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-slate-500">
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-slate-500">
           <span className="shrink-0 font-semibold text-indigo-700">Q {index + 1}/{total}</span>
-          {category && <span className="truncate rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">{category}</span>}
+          {category && <span className="truncate rounded-full bg-indigo-50 px-2 py-0.5 text-[13px] font-medium text-indigo-700">{category}</span>}
         </div>
       </div>
       <Countdown deadline={deadline} onTimeUp={onTimeUp} />

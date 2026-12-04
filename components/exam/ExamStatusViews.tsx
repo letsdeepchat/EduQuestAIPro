@@ -121,11 +121,11 @@ export const ExamErrorView = memo(({ error, onRetry, onBack, onOpenSettings }: E
 
         {details && (
           <div className="mt-6 text-left">
-            <button type="button" aria-expanded={showDetails} onClick={() => setShowDetails(s => !s)} className="mx-auto flex items-center gap-1 text-[12px] font-medium text-slate-400">
+            <button type="button" aria-expanded={showDetails} onClick={() => setShowDetails(s => !s)} className="mx-auto flex items-center gap-1 text-[13px] font-medium text-slate-400">
               Technical details <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
             </button>
             {showDetails && (
-              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white p-3 text-[11.5px] leading-relaxed text-slate-500 ring-1 ring-slate-200">{details}</pre>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white p-3 text-[13px] leading-relaxed text-slate-500 ring-1 ring-slate-200">{details}</pre>
             )}
           </div>
         )}

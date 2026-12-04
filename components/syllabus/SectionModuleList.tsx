@@ -22,7 +22,7 @@ const ChapterRow = memo(({ topic, mastery, onStart }: { topic: Topic; mastery: n
         {mastery > 0 && (
           <div className="mt-1.5 flex items-center gap-2">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${done ? 'bg-emerald-500' : 'bg-indigo-500'}`} style={{ width: `${Math.min(100, mastery)}%` }} /></div>
-            <span className="text-[11px] tabular-nums text-slate-500">{Math.round(mastery)}%</span>
+            <span className="text-[13px] tabular-nums text-slate-500">{Math.round(mastery)}%</span>
           </div>
         )}
       </div>
@@ -51,7 +51,7 @@ const SectionBlock = memo(({ section, mastery, defaultOpen, onStartPractice }: {
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-xl" aria-hidden>{section.icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold leading-snug text-slate-900">{section.name}</span>
-          <span className="block text-[12px] text-slate-500">
+          <span className="block text-[13px] text-slate-500">
             {section.topics.length} chapter{section.topics.length === 1 ? '' : 's'}
             {section.questionCount ? ` · ${section.questionCount} questions` : ''}
             {avg > 0 ? ` · ${avg}% mastery` : ''}
@@ -75,7 +75,7 @@ SectionBlock.displayName = 'SectionBlock';
 /** Sections as collapsible blocks with a practice button per chapter. Only open sections render their chapters. */
 export const SectionModuleList = memo(({ syllabus, mastery, onStartPractice }: SectionModuleListProps) => (
   <Card>
-    <CardTitle icon={BookOpen} aside={syllabus ? <span className="text-[12px] text-slate-500">{syllabus.sections.length} sections</span> : undefined}>
+    <CardTitle icon={BookOpen} aside={syllabus ? <span className="text-[13px] text-slate-500">{syllabus.sections.length} sections</span> : undefined}>
       Sections and chapters
     </CardTitle>
     {syllabus ? (

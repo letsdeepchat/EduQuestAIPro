@@ -15,7 +15,6 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
-import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 
 export const isNativeApp = (): boolean => {
   try {
@@ -147,46 +146,6 @@ export function installSpeechSynthesisPolyfill() {
   (window as any).SpeechSynthesisUtterance = NativeUtterance;
 }
 
-/** (webkit)SpeechRecognition backed by Android's on-device recogniser. */
-function installSpeechRecognitionPolyfill() {
-  class NativeRecognition {
-    lang = 'en-US';
-    continuous = false;
-    interimResults = false;
-    onresult: ((e: any) => void) | null = null;
-    onerror: ((e: any) => void) | null = null;
-    onend: (() => void) | null = null;
-
-    async start() {
-      try {
-        const { available } = await SpeechRecognition.available();
-        if (!available) throw new Error('not-available');
-        const perm = await SpeechRecognition.requestPermissions();
-        if (perm.speechRecognition !== 'granted') throw new Error('not-allowed');
-        const res = await SpeechRecognition.start({
-          language: this.lang,
-          maxResults: 1,
-          partialResults: false,
-          popup: true,
-        });
-        const transcript = res?.matches?.[0];
-        if (transcript) {
-          this.onresult?.({ results: [[{ transcript, confidence: 1 }]] });
-        }
-      } catch (err: any) {
-        this.onerror?.({ error: err?.message || 'native-error' });
-      } finally {
-        this.onend?.();
-      }
-    }
-    stop() { SpeechRecognition.stop().catch(() => {}); }
-    abort() { this.stop(); }
-  }
-
-  (window as any).SpeechRecognition = NativeRecognition;
-  (window as any).webkitSpeechRecognition = NativeRecognition;
-}
-
 /** Route external links (target=_blank, other origins) to the system browser. */
 function installExternalLinkHandler() {
   document.addEventListener('click', (e) => {
@@ -228,7 +187,6 @@ export function installNativeBridge(): void {
   document.documentElement.classList.add('native-app');
   installNotificationPolyfill();
   installSpeechSynthesisPolyfill();
-  installSpeechRecognitionPolyfill();
   installExternalLinkHandler();
   installBackButton();
 }

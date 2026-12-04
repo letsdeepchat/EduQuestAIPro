@@ -195,7 +195,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
                           <div className="bg-slate-900 text-white p-3 rounded-xl text-xs space-y-1 shadow-xl border border-slate-800">
                             <p className="font-bold text-indigo-300">{d.title}</p>
                             <p className="font-black text-sm">{d.accuracy}% ({d.score})</p>
-                            <p className="text-gray-400 text-[10px]">{d.date}</p>
+                            <p className="text-gray-400 text-[13px]">{d.date}</p>
                           </div>
                         );
                       }
@@ -234,7 +234,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
                           <div className="bg-slate-900 text-white p-3 rounded-xl text-xs space-y-1 shadow-xl border border-slate-800">
                             <p className="font-bold text-pink-300">{d.name}</p>
                             <p className="font-black text-sm">Accuracy: {d.accuracy}%</p>
-                            <p className="text-gray-400 text-[10px]">{d.tests} Exam Paper(s)</p>
+                            <p className="text-gray-400 text-[13px]">{d.tests} Exam Paper(s)</p>
                           </div>
                         );
                       }
@@ -299,15 +299,15 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-gray-100 text-gray-700">
+                        <span className="text-[13px] font-black uppercase px-2 py-0.5 rounded-md bg-gray-100 text-gray-700">
                           {paper.examType || 'Exam'}
                         </span>
                         {paper.section && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600">
+                          <span className="text-[13px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600">
                             {paper.section}
                           </span>
                         )}
-                        <span className="text-[10px] text-gray-400 font-medium">
+                        <span className="text-[13px] text-gray-400 font-medium">
                           {formattedDate}
                         </span>
                       </div>

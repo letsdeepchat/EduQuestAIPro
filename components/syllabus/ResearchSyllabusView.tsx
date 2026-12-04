@@ -25,6 +25,8 @@ interface ResearchSyllabusViewProps {
   weakConcepts?: WeakConcept[];
   /** Number of papers saved on this device. */
   pastPapers?: number;
+  /** The detailed research is still running in the background. */
+  detailsPending?: boolean;
 }
 
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
@@ -49,16 +51,17 @@ const ResearchProgress = ({ exam, pastPapers = 0, weak = [] }: { exam: string; p
         ? `Reviewing your ${pastPapers} past ${pastPapers === 1 ? 'paper' : 'papers'} on this device: your next test will revise ${weak.slice(0, 3).map(w => w.concept).join(', ')}…`
         : `Reviewing your ${pastPapers} past ${pastPapers === 1 ? 'paper' : 'papers'} on this device to reinforce weak topics…`
       : 'Reviewing your local practice history to reinforce weak topics…',
+    'The dashboard opens as soon as the sections are ready; official cutoffs and sources are added in the background.',
     'Tip: a syllabus researched in the last 7 days opens instantly next time.',
   ], [exam, pastPapers, weak]);
   return (
     <GenerationProgress
-      heading={s < 25 ? 'Researching the official syllabus…' : 'Still researching, checking official sources…'}
+      heading={s < 20 ? 'Building your syllabus…' : 'Still working, trying the next free model…'}
       stages={SYLLABUS_STAGES}
-      active={stageAt(s, [0, 8, 16, 24])}
+      active={stageAt(s, [0, 4, 8, 12])}
       tips={tips}
       seconds={s}
-      progress={creep(s, 20)}
+      progress={creep(s, 12)}
     />
   );
 };
@@ -68,7 +71,7 @@ const ResearchProgress = ({ exam, pastPapers = 0, weak = [] }: { exam: string; p
  * (normalised by services/syllabus.ts), so the page appears at once: while
  * research runs, the same cards show placeholders, then fill in place.
  */
-export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh, weakConcepts = [], pastPapers = 0 }: ResearchSyllabusViewProps) => {
+export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh, weakConcepts = [], pastPapers = 0, detailsPending = false }: ResearchSyllabusViewProps) => {
   const mastery = useMemo(() => new Map(topicProgress.map(p => [p.topicId, p.masteryLevel])), [topicProgress]);
 
   const reviewTopics = useMemo(() => {
@@ -95,6 +98,7 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
         onRefresh={onRefresh}
         showInterview={!!syllabus && (syllabus.hasInterview || prefs.className === 'Interview Practice')}
         researchedAt={researchedAt}
+        status={syllabus && detailsPending ? 'Ready to practise. Adding official cutoffs, trends and sources…' : undefined}
       />
 
       {syllabus && weakConcepts.length > 0 && (
@@ -107,7 +111,7 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
             {weakConcepts.slice(0, 6).map(w => (
               <li key={`${w.section}|${w.concept}`} className="rounded-full border border-[#F0C7B3] bg-white px-3 py-1.5 text-[13px] font-medium text-slate-800">
                 {w.concept}
-                <span className="ml-1.5 text-[12px] text-[#C96442]">{w.misses >= 1 ? `${Math.floor(w.misses)} missed` : 'unsure'}</span>
+                <span className="ml-1.5 text-[13px] text-[#C96442]">{w.misses >= 1 ? `${Math.floor(w.misses)} missed` : 'unsure'}</span>
               </li>
             ))}
           </ul>
@@ -126,7 +130,7 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
               <li key={t.id} className="flex items-center gap-3">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-semibold text-slate-900">{t.name}</span>
-                  <span className="text-[12px] text-amber-700">{Math.round(mastery.get(t.id) || 0)}% mastery</span>
+                  <span className="text-[13px] text-amber-700">{Math.round(mastery.get(t.id) || 0)}% mastery</span>
                 </span>
                 <button type="button" onClick={() => onStartPractice?.(t)} className="h-10 shrink-0 rounded-xl bg-amber-500 px-3.5 text-[13px] font-semibold text-white active:bg-amber-600">
                   Review

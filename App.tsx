@@ -3,7 +3,7 @@ import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen from './components/SetupScreen';
 import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
-import { cacheSyllabus, getCachedSyllabus } from './services/syllabus';
+import { cacheSyllabus, getCachedSyllabus, mergeSyllabusDetails } from './services/syllabus';
 import Quiz from './components/Quiz';
 import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
@@ -14,7 +14,7 @@ import { listLocalPapers, saveLocalPaper, deleteLocalPaper, makeLocalPaper, type
 import { findWeakConcepts } from './services/weakAreas';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
-import { clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE } from './services/aiService';
+import { clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, fetchQuickSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE, OPENROUTER_FREE_MODELS, OPENROUTER_FREE_ROUTER } from './services/aiService';
 import {
   loadTopicProgressFromStorage,
   saveTopicProgressToStorage,
@@ -65,8 +65,7 @@ declare global {
  */
 const migrateSavedAIConfig = () => {
   try {
-    if (localStorage.getItem('edu_quest_config_rev') === '2') return;
-    const raw = localStorage.getItem('edu_quest_ai_config');
+    const raw = localStorage.getItem('edu_quest_config_rev') === '2' ? null : localStorage.getItem('edu_quest_ai_config');
     if (raw) {
       const config = JSON.parse(raw);
       if (config?.provider === 'google' && (config.model === 'gemini-3.1-pro-preview' || config.model === 'gemini-2.5-flash-latest')) {
@@ -75,6 +74,19 @@ const migrateSavedAIConfig = () => {
       }
     }
     localStorage.setItem('edu_quest_config_rev', '2');
+  } catch { /* storage unavailable */ }
+  // 1.0.10: strict provider order (OpenRouter free with Nemotron first, Gemini,
+  // then the paid backups). Older saved orders started with Gemini; they are
+  // reset once so the new order applies. The student can reorder again.
+  try {
+    if (localStorage.getItem('edu_quest_order_rev') === '3') return;
+    localStorage.removeItem('edu_quest_ai_priority');
+    const raw = localStorage.getItem('edu_quest_ai_config');
+    const config = raw ? JSON.parse(raw) : null;
+    if (config?.provider === 'openrouter' && config.model === OPENROUTER_FREE_ROUTER) {
+      localStorage.setItem('edu_quest_ai_config', JSON.stringify({ ...config, model: OPENROUTER_FREE_MODELS[0] }));
+    }
+    localStorage.setItem('edu_quest_order_rev', '3');
   } catch { /* storage unavailable */ }
 };
 migrateSavedAIConfig();
@@ -90,6 +102,7 @@ const App: React.FC = () => {
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [syllabus, setSyllabus] = useState<SyllabusData | null>(null);
   const [researchedAt, setResearchedAt] = useState<number | undefined>();
+  const [detailsPending, setDetailsPending] = useState(false);
   const researchRequest = useRef(0);
   const [selectedTopic, setSelectedTopic] = useState<Topic | undefined>();
   const [isMockTest, setIsMockTest] = useState(false);
@@ -227,24 +240,53 @@ const App: React.FC = () => {
       }
     }
 
+    // The detailed research (official cutoffs, ranks, study plan, sources) runs
+    // in the background and is merged into the syllabus already on screen.
+    const addDetails = (base: SyllabusData) => {
+      setDetailsPending(true);
+      fetchDynamicSyllabus(finalPrefs)
+        .then(full => {
+          if (requestId !== researchRequest.current) return;
+          const merged = mergeSyllabusDetails(base, full);
+          cacheSyllabus(finalPrefs, merged);
+          setSyllabus(merged);
+        })
+        .catch(err => console.warn('Detailed syllabus research skipped:', formatError(err)))
+        .finally(() => { if (requestId === researchRequest.current) setDetailsPending(false); });
+    };
+
     // Same exam researched in the last 7 days: show it at once (Refresh researches again).
     const cached = options.refresh ? null : getCachedSyllabus(finalPrefs);
     if (cached) {
       setSyllabus(cached.data);
       setResearchedAt(cached.at);
+      setDetailsPending(false);
       setCurrentView(View.DASHBOARD);
+      if (!cached.data.detailed) addDetails(cached.data);
       return;
     }
 
     setSyllabus(null);
+    setDetailsPending(false);
     setCurrentView(View.LOADING);
     try {
-      const data = await fetchDynamicSyllabus(finalPrefs);
+      // The core syllabus first, in seconds; if no model manages that, the full research.
+      let data: SyllabusData;
+      let quick = true;
+      try {
+        data = await fetchQuickSyllabus(finalPrefs);
+      } catch (quickErr) {
+        if (requestId !== researchRequest.current) return;
+        console.warn('Quick syllabus failed, running the full research:', formatError(quickErr));
+        data = await fetchDynamicSyllabus(finalPrefs);
+        quick = false;
+      }
       if (requestId !== researchRequest.current) return;
-      cacheSyllabus(finalPrefs, data);
+      cacheSyllabus(finalPrefs, quick ? data : { ...data, detailed: true });
       setSyllabus(data);
       setResearchedAt(Date.now());
       setCurrentView(View.DASHBOARD);
+      if (quick) addDetails(data);
     } catch (err: any) {
       if (requestId !== researchRequest.current) return;
       console.error("Research failed:", err);
@@ -569,6 +611,7 @@ const App: React.FC = () => {
               onStartInterview={() => setCurrentView(View.INTERVIEW)}
               onOpenHistory={() => setCurrentView(View.HISTORY)}
               onRefresh={() => { clearCooldowns(); handleSetupComplete(prefs, { refresh: true }); }}
+              detailsPending={detailsPending}
               weakConcepts={weakConcepts}
               pastPapers={pastPaperCount}
             />

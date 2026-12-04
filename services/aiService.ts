@@ -54,13 +54,13 @@ const isKeyExhausted = (key: string, model?: string): boolean => {
 const markKeyExhausted = (key: string, scope: string, cooldownMs: number) => {
   const state = getKeyState(key);
   state.exhaustedUntil[scope] = Date.now() + cooldownMs;
-  console.warn(`API key ${key.slice(0, 6)}... out of quota for ${scope === ANY_MODEL ? 'all models' : scope} (${Number.isFinite(cooldownMs) ? Math.round(cooldownMs / 1000) + 's' : 'this session'})`);
+  console.warn(`[AI] key out of quota for ${scope === ANY_MODEL ? 'all models' : scope}, switching`);
 };
 
 const markKeyInvalid = (key: string) => {
   const state = getKeyState(key);
   state.isInvalid = true;
-  console.error(`API Key invalid: ${key.slice(0, 6)}...`);
+  console.warn('[AI] a key was rejected by its provider, switching');
 };
 
 /**
@@ -486,16 +486,25 @@ const OPENROUTER_MODELS_CACHE = 'edu_quest_openrouter_models';
 export interface OpenRouterModelInfo { id: string; name: string; free: boolean; context?: number }
 
 /**
- * Free chat models known to be on OpenRouter (Dec 2026). openrouter/free is
- * OpenRouter's own router: it picks a free model per request and only falls
- * back to other free models. Used until the live list has been loaded.
+ * OpenRouter free chat models in the order they are tried (checked Dec 2026).
+ * NVIDIA Nemotron comes first; openrouter/free (OpenRouter's own router, which
+ * picks any free model) follows the Nemotron models. Models missing from the
+ * live catalogue are skipped.
  */
 export const OPENROUTER_FREE_MODELS = [
-  'openrouter/free',
-  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
   'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'openrouter/free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'baidu/ernie-5.5-flash-preview:free',
+  'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
+  'particle-ai/particle-1:free',
+  'recursive/flint-v1.1:free',
 ];
+/** How many OpenRouter free models one request may cycle through before Gemini. */
+export const OPENROUTER_MAX_FALLBACKS = 10;
 
 /**
  * EduQuestAI only uses OpenRouter's free models: the free router and ":free"
@@ -516,7 +525,7 @@ export const sanitizeAIConfig = <T extends { provider: AIProvider; model: string
 // Embeddings, rerankers, classifiers and tool-call-only models can't write an exam.
 const OPENROUTER_NON_CHAT_RE = /embed|rerank|decider|toolcall|guard|moderation|tts|whisper|image|audio/i;
 
-/** Free chat models from GET /models: the free router first, then ":free" models, largest context first. Paid models are dropped. */
+/** Free chat models from GET /models in try order: the known list first (Nemotron leads), then other ":free" models, largest context first. Paid models are dropped. */
 export const rankOpenRouterModels = (data: any[]): OpenRouterModelInfo[] => {
   const models = (data || [])
     .filter(m => typeof m?.id === 'string' && isOpenRouterFreeModel(m.id) && !OPENROUTER_NON_CHAT_RE.test(m.id))
@@ -532,9 +541,10 @@ export const rankOpenRouterModels = (data: any[]): OpenRouterModelInfo[] => {
         router: prompt < 0,
       };
     });
-  const rank = (m: { id: string; free: boolean; router: boolean }) => (m.id === 'openrouter/free' ? 0 : m.free ? 1 : m.router ? 3 : 2);
+  const known = (id: string) => { const i = OPENROUTER_FREE_MODELS.indexOf(id); return i < 0 ? OPENROUTER_FREE_MODELS.length : i; };
+  const rank = (m: { id: string; free: boolean; router: boolean }) => (m.free ? 1 : m.router ? 3 : 2);
   return models
-    .sort((a, b) => rank(a) - rank(b) || (b.context || 0) - (a.context || 0) || a.id.localeCompare(b.id))
+    .sort((a, b) => known(a.id) - known(b.id) || rank(a) - rank(b) || (b.context || 0) - (a.context || 0) || a.id.localeCompare(b.id))
     .map(({ router: _r, ...m }) => m);
 };
 
@@ -565,11 +575,11 @@ export const listOpenRouterModels = async (): Promise<OpenRouterModelInfo[]> => 
   }
 };
 
-/** OpenRouter models to try after the chosen one: free ones only, so a fallback never costs money. */
+/** OpenRouter models to try after the chosen one: free ones only (Nemotron first), so a fallback never costs money. */
 export const openRouterFallbackModels = (): string[] => {
   const live = getCachedOpenRouterModels().map(m => m.id);
-  const list = live.length ? live : OPENROUTER_FREE_MODELS;
-  return Array.from(new Set([OPENROUTER_FREE_ROUTER, ...list])).filter(isOpenRouterFreeModel).slice(0, 4);
+  const list = live.length ? [...OPENROUTER_FREE_MODELS.filter(id => id === OPENROUTER_FREE_ROUTER || live.includes(id)), ...live] : OPENROUTER_FREE_MODELS;
+  return Array.from(new Set(list)).filter(isOpenRouterFreeModel).slice(0, OPENROUTER_MAX_FALLBACKS);
 };
 
 /** GET /key: authenticates the key and reports today's free-model allowance. */
@@ -585,7 +595,7 @@ const checkOpenRouterKey = async (key: string): Promise<KeyCheckResult> => {
     const parts = ['Key works.'];
     if (free && Number.isFinite(Number(free.limit))) {
       parts.push(`Free-model requests today: ${free.used ?? 0} of ${free.limit} used.`);
-      if (Number(free.remaining) === 0) parts.push("Today's free allowance is used up; it resets at midnight UTC.");
+      if (Number(free.remaining) === 0) parts.push("Today's free requests are used up, so requests go to your next provider.");
     }
     parts.push('Only free models are used.');
     listOpenRouterModels().catch(() => {});
@@ -785,8 +795,8 @@ async function callAI<T>(
 // (bad request, unparsable output) are reported as they are, so they never
 // spend a backup's paid credit.
 
-// Free sources first (Gemini free tier, OpenRouter :free models), then paid backups.
-export const FAILOVER_ORDER: AIProvider[] = ['google', 'openrouter', 'anthropic', 'openai'];
+// Free first (OpenRouter :free models, then the Gemini free tier), then paid backups (OpenAI, then Claude).
+export const FAILOVER_ORDER: AIProvider[] = ['openrouter', 'google', 'openai', 'anthropic'];
 
 /** OpenAI-compatible endpoints. */
 export const PROVIDER_BASE_URLS: Partial<Record<AIProvider, string>> = {
@@ -927,9 +937,9 @@ const groundedConfig = <T extends { tools?: unknown; responseMimeType?: string; 
 
 export const DEFAULT_MODELS: Record<AIProvider, string> = {
   google: 'gemini-3-flash-preview',
-  anthropic: 'claude-opus-5-5',
+  anthropic: 'claude-haiku-5-5',
   openai: 'gpt-5-mini',
-  openrouter: 'openrouter/free',
+  openrouter: OPENROUTER_FREE_MODELS[0],
   meta: 'llama-3.3-70b-versatile',
   mistral: 'mistral-small-latest',
   deepseek: 'deepseek-chat',
@@ -937,19 +947,36 @@ export const DEFAULT_MODELS: Record<AIProvider, string> = {
 
 export const NO_KEYS_MESSAGE = 'No AI key found. Add a Google Gemini, OpenRouter, Claude or OpenAI key in AI Core settings.';
 
+const PROVIDER_MODELS_KEY = 'edu_quest_provider_models';
+
+/** The model picked for each provider in AI Core (default model otherwise). */
+export const loadProviderModels = (): Partial<Record<AIProvider, string>> => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROVIDER_MODELS_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+};
+
+export const saveProviderModels = (models: Partial<Record<AIProvider, string>>) => {
+  try { localStorage.setItem(PROVIDER_MODELS_KEY, JSON.stringify(models)); } catch { /* storage unavailable */ }
+};
+
 /**
- * The automatic order: the primary model, then the other free Gemini and
- * OpenRouter models, then each provider's default model (Gemini, OpenRouter,
- * Claude, OpenAI). Keys are not checked here.
+ * The automatic order, strictly by provider: OpenRouter free models (Nemotron
+ * first), Gemini free models, then the paid backups OpenAI and Claude. Each
+ * provider starts with its chosen model. Keys are not checked here.
  */
-export const buildAutomaticChain = (primary?: AIConfig | null): AIConfig[] => {
+export const buildAutomaticChain = (primary?: AIConfig | null, chosen: Partial<Record<AIProvider, string>> = loadProviderModels()): AIConfig[] => {
   const chain: AIConfig[] = [];
   const add = (c: AIConfig) => {
     if (!chain.some(x => x.provider === c.provider && x.model === c.model)) chain.push(c);
   };
-  const providers = Array.from(new Set<AIProvider>([...(primary ? [primary.provider] : []), ...FAILOVER_ORDER]));
+  const providers = Array.from(new Set<AIProvider>([...FAILOVER_ORDER, ...(primary ? [primary.provider] : [])]));
   for (const provider of providers) {
-    add(provider === primary?.provider ? sanitizeAIConfig(primary) : { provider, model: DEFAULT_MODELS[provider] });
+    const model = chosen[provider] || (provider === primary?.provider ? primary.model : DEFAULT_MODELS[provider]);
+    add(sanitizeAIConfig({ ...(provider === primary?.provider ? primary : {}), provider, model }));
     if (provider === 'google') geminiFallbackModels().forEach(model => add({ provider, model }));
     if (provider === 'openrouter') openRouterFallbackModels().forEach(model => add({ provider, model }));
   }
@@ -1008,12 +1035,6 @@ export const saveAIPriority = (list: AIConfig[] | null) => {
 /** "This model isn't available here" replies (OpenRouter uses 400/404 for these). */
 const isModelUnavailable = (err: any): boolean =>
   /not a valid model|no endpoints found|model .*(not found|does not exist|is not available)|unknown model/i.test(providerErrorMessage(err));
-
-// Pause between back-to-back retries on the same provider after a quota
-// reply, so fallbacks don't arrive at Google as one burst.
-let fallbackSpacingMs = 1200;
-export const setFallbackSpacingForTests = (ms: number) => { fallbackSpacingMs = ms; };
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 interface FailoverAttempt { provider: AIProvider; model: string; kind: AIErrorKind; status?: number; message: string }
 
@@ -1079,11 +1100,22 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
   return new AIFailoverError([headline, ...lines, action].filter(Boolean).join('\n'), attempts, allQuota && !allNetwork);
 };
 
+/**
+ * Runs a request on the first model in the chain and moves on at once (no
+ * waiting) when a model is rate-limited, out of quota, missing or too slow.
+ * Rate-limited models are skipped for a short while; if every model is
+ * skipped, the pauses are lifted and the whole chain is tried again, so a
+ * student is never locked out by an old limit.
+ */
 export async function withProviderFailover<T>(
   prefs: UserPreferences,
   operation: (providerPrefs: UserPreferences) => Promise<T>
 ): Promise<T> {
-  const chain = getProviderChain(prefs);
+  let chain = getProviderChain(prefs);
+  if (chain.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
+    clearCooldowns();
+    chain = getProviderChain(prefs);
+  }
   if (chain.length === 0) {
     if (!hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) throw new Error(NO_KEYS_MESSAGE);
     throw buildFailoverError(prefs, []);
@@ -1094,10 +1126,6 @@ export async function withProviderFailover<T>(
     if (skipProvider.has(config.provider)) continue;
     // An earlier attempt may have used up this key (e.g. no credit left).
     if (!getBestKey(config.provider, prefs, config.model)) continue;
-    const last = attempts[attempts.length - 1];
-    if (last && last.provider === config.provider && last.kind === 'quota' && fallbackSpacingMs > 0) {
-      await sleep(fallbackSpacingMs);
-    }
     try {
       return await operation({ ...prefs, aiConfig: config });
     } catch (err: any) {
@@ -1105,7 +1133,6 @@ export async function withProviderFailover<T>(
       const kind = classifyError(err);
       const status = getErrorStatus(err);
       attempts.push({ provider: config.provider, model: config.model, kind, status, message: providerErrorMessage(err) });
-      console.warn(`[AI failover] ${PROVIDER_LABELS[config.provider]} ${config.model} failed`, status, err);
       const label = PROVIDER_LABELS[config.provider];
       if (kind === 'quota' || status === 404 || err instanceof AIRequestTimeoutError || err?.tryNextModel || isModelUnavailable(err)) {
         console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
@@ -1145,8 +1172,9 @@ async function claudeText(
     model,
     max_tokens: 16000,
     messages,
-    output_config: { effort: options.effort || 'medium' },
   };
+  // Effort is set on Opus and Sonnet; Haiku (the default backup) uses its own default.
+  if (/opus|sonnet/.test(model)) params.output_config = { effort: options.effort || 'medium' };
   if (options.system) params.system = options.system;
 
   const response: any = CLAUDE_SERVER_FALLBACK_MODELS.has(model)
@@ -1170,59 +1198,77 @@ async function claudeText(
 
 export interface ChatTurn { role: 'user' | 'model'; text: string }
 
-/**
- * Stateless chat completion used by the interview screen. The full history is
- * sent each turn, which is what makes switching provider mid-interview work.
- */
-export async function chatComplete(prefs: UserPreferences, system: string, history: ChatTurn[]): Promise<string> {
-  return withProviderFailover(prefs, (p) => {
-    const config = p.aiConfig!;
-    return callAI(config.provider, p, async (apiKey) => {
-      if (config.provider === 'google') {
-        const ai = new GoogleGenAI({ apiKey });
-        const response = await ai.models.generateContent({
-          model: config.model,
-          contents: history.map(t => ({ role: t.role, parts: [{ text: t.text }] })),
-          config: { systemInstruction: system },
-        });
-        if (!response.text) throw new Error('Gemini returned an empty reply');
-        return response.text;
-      }
-      if (config.provider === 'anthropic') {
-        const text = await claudeText(
-          apiKey,
-          config.model,
-          history.map(t => ({ role: t.role === 'model' ? 'assistant' : 'user', content: t.text })),
-          { system, effort: 'low' }
-        );
-        if (!text) throw new Error('Claude returned an empty reply');
-        return text;
-      }
-      const baseURL = config.baseURL || PROVIDER_BASE_URLS[config.provider];
-      if (config.provider === 'mistral') {
-        const mistral = new Mistral({ apiKey });
-        const response = await mistral.chat.complete({
-          model: config.model,
-          messages: [{ role: 'system', content: system }, ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text }))],
-        });
-        return (response.choices?.[0]?.message?.content as string) || '';
-      }
-      const client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
-      const response = await client.chat.completions.create({
+export interface ChatOptions {
+  /** Per-model time limit before moving on to the next model. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Ask for a JSON reply where the provider supports it. */
+  json?: boolean;
+  /** Short thinking for quick replies. */
+  fast?: boolean;
+}
+
+/** One chat request on the model in prefs.aiConfig (no failover). */
+async function chatOnce(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions): Promise<string> {
+  const config = prefs.aiConfig!;
+  return callAI(config.provider, prefs, async (apiKey) => {
+    if (config.provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
         model: config.model,
-        messages: [
-          { role: 'system', content: system },
-          ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
-        ],
+        contents: history.map(t => ({ role: t.role, parts: [{ text: t.text }] })),
+        config: {
+          systemInstruction: system,
+          ...(opts.json ? { responseMimeType: 'application/json' } : {}),
+          ...(opts.fast && geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+        },
       });
-      const text = response.choices[0]?.message?.content;
-      if (!text) throw new Error('OpenAI returned an empty reply');
+      if (!response.text) throw Object.assign(new Error('Gemini returned an empty reply'), { status: 502, tryNextModel: true });
+      return response.text;
+    }
+    if (config.provider === 'anthropic') {
+      const text = await claudeText(
+        apiKey,
+        config.model,
+        history.map(t => ({ role: t.role === 'model' ? 'assistant' : 'user', content: t.text })),
+        { system, effort: 'low' }
+      );
+      if (!text) throw Object.assign(new Error('Claude returned an empty reply'), { status: 502, tryNextModel: true });
       return text;
-    });
+    }
+    const messages = [
+      { role: 'system' as const, content: system },
+      ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
+    ];
+    if (config.provider === 'mistral') {
+      const response = await new Mistral({ apiKey }).chat.complete({ model: config.model, messages });
+      return (response.choices?.[0]?.message?.content as string) || '';
+    }
+    const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+    const params: any = { model: config.model, messages };
+    if (opts.json && config.provider === 'openai') params.response_format = { type: 'json_object' };
+    if (opts.fast && config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
+    // OpenRouter's unified reasoning setting: short thinking for quick replies (ignored by models without it).
+    if (opts.fast && config.provider === 'openrouter') params.reasoning = { effort: 'low' };
+    const response = await client.chat.completions.create(params, { signal: opts.signal });
+    const text = response.choices[0]?.message?.content;
+    // An empty reply (e.g. a free model that spent its tokens thinking) moves on to the next model.
+    if (!text) throw Object.assign(new Error(`${PROVIDER_LABELS[config.provider]} returned an empty reply`), { status: 502, tryNextModel: true });
+    return text;
   });
 }
 
-
+/**
+ * Stateless chat completion with failover. The full history is sent each
+ * turn, which is what makes switching provider mid-interview work.
+ */
+export async function chatComplete(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions = {}): Promise<string> {
+  return withProviderFailover(prefs, p => {
+    if (opts.signal?.aborted) throw new AIAbortedError();
+    const call = chatOnce(p, system, history, opts);
+    return opts.timeoutMs ? withTimeout(call, opts.timeoutMs, opts.signal) : call;
+  });
+}
 
 export const extractJSON = (text: string, defaultValue?: any): any => {
   if (!text && defaultValue !== undefined) return defaultValue;
@@ -1580,6 +1626,41 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
   });
 }
 
+/** Time limit per model for the quick syllabus that opens the dashboard. */
+export const QUICK_SYLLABUS_TIMEOUT_MS = 25000;
+
+export const buildQuickSyllabusPrompt = (prefs: UserPreferences) => {
+  const year = new Date().getFullYear();
+  const exam = [prefs.examType, prefs.className, prefs.state && `State: ${prefs.state}`, prefs.subject && `Subject: ${prefs.subject}`].filter(Boolean).join(' · ');
+  return `Exam: ${exam}. Give the current (${year - 1}-${year}) official paper structure from what you know.
+Return ONLY JSON:
+{"title": "<exam> ${year} Syllabus", "examInfo": one sentence, "examPattern": one sentence, "totalQuestions": "", "totalMarks": "", "duration": "", "negativeMarking": "",
+ "hasInterview": true|false,
+ "sections": [{"name": "", "icon": one emoji, "questionCount": number, "description": under 12 words,
+   "topics": [{"id": "s1-t1", "name": "", "description": under 12 words}]}]}
+Use the official section names (4-7 sections, 3-4 topics each). Write every value in ${prefs.language}; keep the JSON keys in English.`;
+};
+
+/**
+ * The core syllabus (sections, topics and pattern) from the model's own
+ * knowledge, small enough to come back in seconds so the dashboard opens at
+ * once. fetchDynamicSyllabus then adds the researched details in the
+ * background (see mergeSyllabusDetails).
+ */
+export async function fetchQuickSyllabus(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
+  return withProviderFailover(prefs, async (p) => {
+    if (signal?.aborted) throw new AIAbortedError();
+    const reply = await withTimeout(
+      chatOnce(p, 'You are an exam syllabus expert. Reply with JSON only.', [{ role: 'user', text: buildQuickSyllabusPrompt(p) }], { json: true, fast: true, signal }),
+      QUICK_SYLLABUS_TIMEOUT_MS, signal);
+    try {
+      return normalizeSyllabus(extractJSON(reply, {}));
+    } catch (err: any) {
+      throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
+    }
+  });
+}
+
 // --- Question generation -------------------------------------------------------
 //
 // The exam screen is built from fixed components (components/exam); the model
@@ -1638,9 +1719,29 @@ const letterIndex = (v: any, options: string[]): number => {
 
 const cleanText = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim();
 
+const optionKey = (o: string) => o.toLowerCase().replace(/^\(?[a-d][).:]\s+/, '').replace(/[\s.]+$/, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * The verified answer: the model writes the correct option's text as well as
+ * its index. When the two disagree the text wins (index slips are the common
+ * mistake); when the text matches no option, the question has no correct
+ * option and is dropped (-1).
+ */
+export const verifiedAnswer = (options: string[], index: number, answerText: string): number => {
+  const want = optionKey(answerText);
+  if (!want) return index;
+  const exact = options.map((o, i) => (optionKey(o) === want ? i : -1)).filter(i => i >= 0);
+  if (exact.length === 1) return exact[0];
+  const letter = answerText.trim().match(/^\(?([A-Da-d])(?:[).:]|$)/);
+  if (letter) return letter[1].toUpperCase().charCodeAt(0) - 65;
+  const loose = options.map((o, i) => (optionKey(o).includes(want) || want.includes(optionKey(o)) ? i : -1)).filter(i => i >= 0);
+  return loose.length === 1 ? loose[0] : -1;
+};
+
 /**
  * Turns whatever the model returned into a valid Question, or null if it
- * can't be used (missing stem, not four options, answer out of range).
+ * can't be used: missing stem, not four distinct options, answer out of
+ * range, or a stated answer that matches none of the options.
  */
 export const normalizeQuestion = (raw: any, idx: number, section?: string): Question | null => {
   if (!raw || typeof raw !== 'object') return null;
@@ -1651,7 +1752,10 @@ export const normalizeQuestion = (raw: any, idx: number, section?: string): Ques
   options = options.filter(Boolean);
   if (!text || options.length < 4) return null;
   options = options.slice(0, 4);
-  const answer = letterIndex(raw.correctAnswer ?? raw.answer ?? raw.correct_option, options);
+  if (new Set(options.map(optionKey)).size < 4) return null;
+  const stated = typeof raw.answer === 'string' && !/^\d+$/.test(raw.answer.trim()) ? raw.answer : '';
+  let answer = letterIndex(raw.correctAnswer ?? raw.correct_option ?? raw.answer, options);
+  if (stated) answer = verifiedAnswer(options, answer, stated);
   if (!(answer >= 0 && answer < 4)) return null;
   const kind = QUESTION_KINDS.includes(raw.kind) ? raw.kind as QuestionKind
     : raw.passage ? 'passage' : (raw.assertion && raw.reason) ? 'assertion_reason' : 'mcq';
@@ -1708,6 +1812,7 @@ const QUESTION_SCHEMA = {
       text: { type: Type.STRING },
       options: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 4, maxItems: 4 },
       correctAnswer: { type: Type.INTEGER },
+      answer: { type: Type.STRING },
       explanation: { type: Type.STRING },
       steps: { type: Type.ARRAY, items: { type: Type.STRING } },
       difficulty: { type: Type.STRING },
@@ -1715,7 +1820,7 @@ const QUESTION_SCHEMA = {
       concept: { type: Type.STRING },
       revision: { type: Type.BOOLEAN },
     },
-    required: ['kind', 'category', 'concept', 'text', 'options', 'correctAnswer', 'explanation', 'difficulty'],
+    required: ['kind', 'category', 'concept', 'text', 'options', 'correctAnswer', 'answer', 'explanation', 'difficulty'],
   },
 };
 
@@ -1743,14 +1848,23 @@ Return ONLY a JSON array of ${count} questions. No prose, no markdown, no HTML. 
  "text": the question stem,
  "options": exactly 4 answer strings without "A)" prefixes (for "numerical" give 4 numeric values with units),
  "correctAnswer": index 0-3 of the right option,
- "explanation": 1-3 sentences on why it is right,
+ "answer": the right option's text, word for word,
+ "explanation": 1-3 short sentences, like a teacher explaining to a student, ending on the right option,
  "steps": short worked steps (for math, numerical and reasoning questions),
  "difficulty": "Easy" | "Medium" | "Hard",
  "concept": the specific concept tested, 2-6 words, e.g. "Successive percentage change",
  "revision": true only for revision questions (see below), otherwise omit,
  "diagramPrompt": ONLY if the question cannot be answered without a figure, a one-line description of that figure; otherwise omit}
 
-Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; difficulty about one third each Easy, Medium and Hard; exactly one correct option.${avoidList}${focusList}`;
+Check every question before you write it (keep this working to yourself):
+1. Solve it step by step.
+2. Exactly one option matches your answer; the other three are believable but clearly wrong. No "None of these" or "All of these".
+3. "correctAnswer" points to that option, "answer" repeats its text, and the explanation and steps reach the same option.
+If a check fails, fix the question or write a different one.
+
+Style: write like an experienced paper-setter for this exam: plain, natural exam wording, short clear stems, no filler or AI-sounding phrases ("delve", "crucial", "it is important to note", "furthermore"), and vary how sentences start.
+
+Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; difficulty about one third each Easy, Medium and Hard.${avoidList}${focusList}`;
 };
 
 /**

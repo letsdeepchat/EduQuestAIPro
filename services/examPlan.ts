@@ -9,7 +9,7 @@ export const STARTER_CONCURRENCY = 4;
 /** Background requests in flight at once: fast, but under free-tier per-minute limits. */
 export const BATCH_CONCURRENCY = 2;
 /** Time limit for each model while writing starter questions. */
-export const FIRST_BATCH_TIMEOUT_MS = 40000;
+export const FIRST_BATCH_TIMEOUT_MS = 30000;
 /** Time limit for each model while writing the rest in the background. */
 export const BACKGROUND_BATCH_TIMEOUT_MS = 90000;
 

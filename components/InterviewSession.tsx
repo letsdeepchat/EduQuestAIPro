@@ -5,6 +5,9 @@ import {
   FINISH_REQUEST, HELP_PREFIX, TranscriptEntry, averageScore, buildInterviewSystem, interviewHistory, parseInterviewTurn, speechLang, spokenText,
 } from '../services/interview';
 import { InterviewVoice, VoiceEngineKind, VoicePreference, VoiceState } from '../services/voiceEngine';
+import { AnswerRecorder, recordingToWav } from '../services/voiceRecorder';
+import { transcribeAnswer } from '../services/transcribe';
+import type { RecorderState } from './interview/RecorderPanel';
 import {
   BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewStatus, ThinkingBubble,
 } from './interview/InterviewCards';
@@ -25,8 +28,6 @@ const loadVoicePref = (hasGeminiKey: boolean): VoicePreference => {
   return hasGeminiKey ? 'natural' : 'device';
 };
 
-const recognitionClass = () => (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
 /**
  * AI Interview Practice. The interviewer model returns data only (question,
  * score, feedback, mentor tip); the layout comes from components/interview.
@@ -38,7 +39,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const [started, setStarted] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<{ text: string; retry: () => void } | null>(null);
-  const [listening, setListening] = useState(false);
+  const [recState, setRecState] = useState<RecorderState>('idle');
+  const [recStartedAt, setRecStartedAt] = useState(0);
+  const [cleaned, setCleaned] = useState<{ via: string; tidy: string; exact: string; original: boolean } | null>(null);
   const [handsFree, setHandsFree] = useState(false);
   const [muted, setMuted] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
@@ -48,7 +51,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const recognitionRef = useRef<any>(null);
+  const recorderRef = useRef<AnswerRecorder | null>(null);
+  if (!recorderRef.current) recorderRef.current = new AnswerRecorder();
+  const recorder = recorderRef.current;
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const live = useRef({ handsFree, muted, voicePref, geminiKey, input });
@@ -57,7 +62,8 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
 
   const lang = speechLang(prefs.language);
   const system = useMemo(() => buildInterviewSystem(prefs), [prefs.examType, prefs.language]);
-  const micAvailable = !!recognitionClass();
+  const micAvailable = AnswerRecorder.supported();
+  const listening = recState === 'recording';
 
   const voiceRef = useRef<InterviewVoice | null>(null);
   if (!voiceRef.current) {
@@ -80,9 +86,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     return () => {
       mounted.current = false;
       voice.dispose();
-      try { recognitionRef.current?.abort?.(); } catch { /* ignore */ }
+      recorder.cancel();
     };
-  }, [voice]);
+  }, [voice, recorder]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -96,60 +102,68 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const answered = entries.filter(e => e.role === 'candidate' && !e.help).length;
   const average = useMemo(() => averageScore(entries), [entries]);
 
-  // ---- Listening (speech to text) -------------------------------------------------
-  const stopListening = useCallback(() => {
-    try { recognitionRef.current?.stop?.(); } catch { /* ignore */ }
-  }, []);
-
+  // ---- Recording (in-app recorder, then transcription and clean-up) ------------------
   const sendRef = useRef<(text?: string) => void>(() => {});
+  const getLevel = useCallback(() => recorder.level(), [recorder]);
 
-  const startListening = useCallback(() => {
-    const Recognition = recognitionClass();
-    if (!Recognition || !mounted.current) return;
-    voice.pause(); // the candidate has the floor
-    const base = live.current.input.trim();
-    let finalText = '';
-    const rec = new Recognition();
-    rec.lang = lang;
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.onresult = (event: any) => {
-      let interim = '';
-      finalText = '';
-      for (let i = 0; i < event.results.length; i++) {
-        const r = event.results[i];
-        const t = r?.[0]?.transcript || '';
-        if (r.isFinal === false) interim += t;
-        else finalText += t;
-      }
-      setInput([base, finalText, interim].filter(Boolean).join(' ').replace(/\s+/g, ' '));
-    };
-    rec.onerror = (event: any) => {
-      if (event?.error && event.error !== 'no-speech' && event.error !== 'aborted') console.warn('Speech recognition error:', event.error);
-    };
-    rec.onend = () => {
-      if (!mounted.current) return;
-      setListening(false);
-      recognitionRef.current = null;
-      const text = [base, finalText].filter(Boolean).join(' ').trim();
-      if (live.current.handsFree && finalText.trim()) sendRef.current(text);
-    };
-    recognitionRef.current = rec;
-    setListening(true);
+  const startRecording = useCallback(async () => {
+    if (!mounted.current || recorder.recording) return;
+    voice.stop(); // the candidate has the floor: the interviewer stops at once
+    setError(null);
     try {
-      rec.start();
-    } catch {
-      setListening(false);
+      await recorder.start();
+      if (!mounted.current) return recorder.cancel();
+      setRecStartedAt(Date.now());
+      setRecState('recording');
+    } catch (err: any) {
+      setRecState('idle');
+      const blocked = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
+      setError({ text: blocked ? 'Microphone access is off. Allow the microphone for EduQuestAI in your phone settings, or type your answer.' : `Could not start recording: ${err?.message || err}`, retry: () => { setError(null); startRecording(); } });
     }
-  }, [lang, voice]);
+  }, [recorder, voice]);
+
+  const stopRecording = useCallback(async () => {
+    if (!recorder.recording) return;
+    setRecState('transcribing');
+    const question = (() => {
+      const all = entriesRef.current;
+      for (let i = all.length - 1; i >= 0; i--) { const e = all[i]; if (e.role === 'board') return e.turn.question; }
+      return undefined;
+    })();
+    try {
+      const blob = await recorder.stop();
+      const wav = await recordingToWav(blob);
+      const result = await transcribeAnswer(prefs, wav, question);
+      if (!mounted.current) return;
+      const base = live.current.input.trim();
+      const join = (t: string) => [base, t].filter(Boolean).join(' ');
+      setCleaned({ via: result.via, tidy: join(result.cleaned), exact: join(result.transcript), original: false });
+      setInput(join(result.cleaned));
+      if (live.current.handsFree) sendRef.current(join(result.cleaned));
+    } catch (err: any) {
+      if (!mounted.current) return;
+      setError({ text: err?.message || 'Could not transcribe the recording.', retry: () => { setError(null); startRecording(); } });
+    } finally {
+      if (mounted.current) setRecState('idle');
+    }
+  }, [recorder, prefs, startRecording]);
+  recorder.onAutoStop = () => { stopRecording(); };
+
+  const discardRecording = useCallback(() => {
+    recorder.cancel();
+    setRecState('idle');
+  }, [recorder]);
+
+  const stopListening = useCallback(() => { if (recorder.recording) stopRecording(); }, [recorder, stopRecording]);
+  const startListening = startRecording;
 
   // ---- Speaking ---------------------------------------------------------------------
   const say = useCallback((text: string, index: number | null, thenListen: boolean) => {
     setSpeakingIndex(index);
     voice.speak(text).then(() => {
-      if (thenListen && mounted.current && live.current.handsFree && !recognitionRef.current) startListening();
+      if (thenListen && mounted.current && live.current.handsFree && !recorder.recording) startListening();
     });
-  }, [voice, startListening]);
+  }, [voice, startListening, recorder]);
 
   // ---- Talking to the board -------------------------------------------------------
   const ask = useCallback(async (candidate: { text: string; help?: boolean } | null) => {
@@ -182,6 +196,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     const text = (override ?? live.current.input).trim();
     if (!text || thinking) return;
     setInput('');
+    setCleaned(null);
     ask({ text });
   }, [ask, thinking]);
   sendRef.current = send;
@@ -226,10 +241,16 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   }, [listening, startListening, stopListening, voice]);
 
   const onType = useCallback((value: string) => {
-    // Typing takes the floor: the interviewer pauses.
-    if (value.length > live.current.input.length && (voice.current.state === 'speaking' || voice.current.state === 'loading')) voice.pause();
+    // Typing takes the floor: the interviewer stops at once.
+    if (value.length > live.current.input.length && voice.current.state !== 'idle') voice.stop();
     setInput(value);
   }, [voice]);
+
+  const toggleCleaned = useCallback(() => setCleaned(c => {
+    if (!c) return c;
+    setInput(c.original ? c.tidy : c.exact);
+    return { ...c, original: !c.original };
+  }), []);
 
   const hint = useCallback(() => {
     const typed = live.current.input.trim();
@@ -246,9 +267,9 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
 
   const leave = useCallback(() => {
     voice.stop();
-    stopListening();
+    recorder.cancel();
     onBack();
-  }, [voice, stopListening, onBack]);
+  }, [voice, recorder, onBack]);
 
   // Auto-grow the answer box.
   useEffect(() => {
@@ -318,7 +339,11 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         onHint={hint}
         onFinish={finish}
         onHandsFree={() => setHandsFree(h => !h)}
-        listening={listening}
+        recorder={recState}
+        getLevel={getLevel}
+        recordingStartedAt={recStartedAt}
+        onDiscard={discardRecording}
+        cleaned={cleaned ? { via: cleaned.via, original: cleaned.original, onToggle: toggleCleaned } : null}
         busy={thinking}
         started={started}
         canReplay={!!lastTurn && !thinking}

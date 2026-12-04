@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   normalizeQuestion, normalizeQuestionBatch, withTimeout, AIRequestTimeoutError, AIAbortedError,
-  withProviderFailover, getProviderChain, resetKeyStates, setFallbackSpacingForTests, validateKey,
+  withProviderFailover, getProviderChain, resetKeyStates, validateKey,
   rankOpenRouterModels, openRouterFallbackModels, clearCooldowns, getBestKey, quotaCooldown,
   isOpenRouterFreeModel, sanitizeAIConfig, getCachedOpenRouterModels,
   loadAIPriority, saveAIPriority, buildAutomaticChain,
@@ -11,7 +11,6 @@ import { planExam, parseDurationMinutes, BATCH_SIZE, STARTER_SIZE } from './exam
 import { startQuestionStream } from './questionStream';
 import type { AIKeyEntry, Question, UserPreferences } from '../types';
 
-setFallbackSpacingForTests(0);
 
 const key = (provider: AIKeyEntry['provider'], k: string): AIKeyEntry => ({ provider, key: k, status: 'active', usageCount: 0 });
 const prefs = (keys: AIKeyEntry[], provider: AIKeyEntry['provider'] = 'google', model = 'primary-model'): UserPreferences => ({
@@ -126,7 +125,7 @@ describe('OpenRouter', () => {
     const chain = getProviderChain(prefs([key('openrouter', 'or'), key('google', 'g')], 'openrouter', 'google/gemma-4-31b-it:free'));
     const ids = chain.map(c => `${c.provider}:${c.model}`);
     expect(ids[0]).toBe('openrouter:google/gemma-4-31b-it:free');
-    expect(ids[1]).toBe('openrouter:openrouter/free');
+    expect(ids[1]).toBe('openrouter:nvidia/nemotron-3.5-super-vl:free');
     expect(ids.filter(i => i.startsWith('openrouter:')).every(i => /:free$|openrouter\/free$/.test(i))).toBe(true);
     expect(ids.some(i => i.startsWith('google:'))).toBe(true);
   });
@@ -207,7 +206,13 @@ describe('OpenRouter', () => {
 
   it('only ever falls back to free OpenRouter models', () => {
     const list = openRouterFallbackModels();
-    expect(list[0]).toBe('openrouter/free');
+    expect(list[0]).toBe('nvidia/nemotron-3.5-super-vl:free');
+    expect(list).toContain('openrouter/free');
+    // A live catalogue drops models OpenRouter no longer lists; Nemotron still leads.
+    localStorage.setItem('edu_quest_openrouter_models', JSON.stringify({ at: Date.now(), models: [
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Ultra', free: true }, { id: 'new/model:free', name: 'New', free: true },
+    ] }));
+    expect(openRouterFallbackModels()).toEqual(['nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free', 'new/model:free']);
     expect(list.every(m => m === 'openrouter/free' || m.endsWith(':free'))).toBe(true);
   });
 });
@@ -431,7 +436,9 @@ describe('failover order set in AI Core', () => {
     resetKeyStates();
     const p = { ...prefs([key('google', 'g')], 'google', 'gemini-2.5-flash'), aiPriority: [{ provider: 'openai' as const, model: 'gpt-5' }] };
     expect(ids(p)[0]).toBe('google:gemini-2.5-flash');
-    expect(buildAutomaticChain({ provider: 'google', model: 'gemini-2.5-flash' })[0]).toEqual({ provider: 'google', model: 'gemini-2.5-flash' });
+    const auto = buildAutomaticChain({ provider: 'google', model: 'gemini-2.5-flash' });
+    expect(auto[0].provider).toBe('openrouter');
+    expect(auto.find(c => c.provider === 'google')).toEqual({ provider: 'google', model: 'gemini-2.5-flash' });
   });
 
   it('saves and loads the order on the device', () => {

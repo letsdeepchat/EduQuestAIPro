@@ -86,7 +86,7 @@ export const AuthProfileModal: React.FC<AuthProfileModalProps> = ({
               <div className="min-w-0 flex-1">
                 <h4 className="text-sm font-black text-gray-900 truncate">{user.displayName}</h4>
                 <p className="text-xs text-gray-500 truncate">{user.email}</p>
-                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-bold mt-1">
+                <span className="inline-flex items-center gap-1 text-[13px] text-emerald-600 font-bold mt-1">
                   <UserCheck className="w-3 h-3" /> Authenticated & Connected
                 </span>
               </div>
@@ -95,11 +95,11 @@ export const AuthProfileModal: React.FC<AuthProfileModalProps> = ({
             {/* Generated API Key Card */}
             <div className="bg-gradient-to-br from-slate-900 to-indigo-950 p-5 rounded-2xl text-white space-y-3 shadow-lg">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                <span className="text-[13px] font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
                   <Sparkles className="w-3 h-3 text-amber-400" />
                   Your Auto-Generated Exam API Key
                 </span>
-                <span className="text-[10px] text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-500/30">
+                <span className="text-[13px] text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-500/30">
                   Active
                 </span>
               </div>

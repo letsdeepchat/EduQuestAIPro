@@ -9,6 +9,14 @@ lerna-debug.log*
 
 node_modules
 dist
+
+# Secrets and local config: API keys are never committed
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+local.properties
 dist-ssr
 *.local
 

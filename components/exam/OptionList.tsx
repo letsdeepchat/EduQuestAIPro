@@ -69,8 +69,8 @@ const OptionRow = memo(({ idx, text, state, checked, locked, numeric, onPick }: 
     </span>
     <span className="min-w-0 flex-1 pt-0.5">
       <MathText text={text} className={`text-[15px] leading-relaxed ${numeric ? 'font-mono tabular-nums' : ''}`} />
-      {state === 'correct' && <span className="mt-1 block text-[11px] font-semibold text-emerald-700">Correct answer</span>}
-      {state === 'wrong' && <span className="mt-1 block text-[11px] font-semibold text-rose-600">Your answer</span>}
+      {state === 'correct' && <span className="mt-1 block text-[13px] font-semibold text-emerald-700">Correct answer</span>}
+      {state === 'wrong' && <span className="mt-1 block text-[13px] font-semibold text-rose-600">Your answer</span>}
     </span>
   </button>
 ));

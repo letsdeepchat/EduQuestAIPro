@@ -58,7 +58,7 @@ export const GenerationProgress = memo(({ heading, stages, active, tips, seconds
             <li key={label} className="flex items-center gap-3" aria-current={state === 'active' ? 'step' : undefined}>
               <span
                 className={
-                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ' +
+                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ' +
                   (state === 'done' ? 'bg-[#2E7D5B] text-white' : state === 'active' ? 'border-2 border-[#D97757] text-[#C96442]' : 'border border-[#D4D0C8] text-[#9C978E]')
                 }
               >

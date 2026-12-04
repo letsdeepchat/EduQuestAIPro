@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFICATIONS = 101;
     private static final int REQ_AUDIO = 102;
     private static final int REQ_SPEECH = 103;
+    private static final int REQ_WEB_AUDIO = 104;
     private static final String CHANNEL_ID = "revision_reminders";
 
     private WebView webView;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
     private long lastRendererRestart;
     private int rendererRestarts;
     private JSONObject pendingAudioPerm;
+    private PermissionRequest pendingWebAudio;
     private JSONObject pendingSpeech;
     private final ArrayList<JSONObject> backButtonListeners = new ArrayList<>();
 
@@ -117,7 +119,12 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                request.deny();
+                runOnUiThread(() -> grantMicrophone(request));
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (request == pendingWebAudio) pendingWebAudio = null;
             }
         });
         // Android 15+ enforces edge-to-edge for targetSdk 35: pad the WebView by
@@ -623,6 +630,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** The in-app answer recorder (getUserMedia) may use the microphone; nothing else is granted. */
+    private void grantMicrophone(PermissionRequest request) {
+        String[] res = request.getResources();
+        Uri origin = request.getOrigin();
+        boolean audioOnly = res.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res[0]);
+        if (!audioOnly || origin == null || !"localhost".equals(origin.getHost())) {
+            request.deny();
+        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(res);
+        } else {
+            if (pendingWebAudio != null) pendingWebAudio.deny();
+            pendingWebAudio = request;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_WEB_AUDIO);
+        }
+    }
+
     private String audioPermission() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "granted" : "prompt";
     }
@@ -673,6 +696,9 @@ public class MainActivity extends Activity {
             if (requestCode == REQ_NOTIFICATIONS && pendingNotificationPerm != null) {
                 resolve(pendingNotificationPerm, new JSONObject().put("display", granted ? "granted" : "denied"), false);
                 pendingNotificationPerm = null;
+            } else if (requestCode == REQ_WEB_AUDIO && pendingWebAudio != null) {
+                if (granted) pendingWebAudio.grant(pendingWebAudio.getResources()); else pendingWebAudio.deny();
+                pendingWebAudio = null;
             } else if (requestCode == REQ_AUDIO && pendingAudioPerm != null) {
                 resolve(pendingAudioPerm, new JSONObject().put("speechRecognition", granted ? "granted" : "denied"), false);
                 pendingAudioPerm = null;

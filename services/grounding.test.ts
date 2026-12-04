@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
-  fetchDynamicSyllabus, resetKeyStates, setFallbackSpacingForTests, searchGroundingOffReason,
+  fetchDynamicSyllabus, resetKeyStates, searchGroundingOffReason,
   clearSearchGroundingOff, geminiQuotaDetails, validateKey, formatError,
 } from './aiService';
 import type { UserPreferences } from '../types';
@@ -36,7 +36,7 @@ const searchQuota429 = {
 };
 
 describe('Google Search grounding fallback', () => {
-  beforeEach(() => { resetKeyStates(); clearSearchGroundingOff(KEY); setFallbackSpacingForTests(0); });
+  beforeEach(() => { resetKeyStates(); clearSearchGroundingOff(KEY); });
   afterEach(() => vi.unstubAllGlobals());
 
   it('retries the same model without search when the grounded request gets 429, then keeps search off', async () => {

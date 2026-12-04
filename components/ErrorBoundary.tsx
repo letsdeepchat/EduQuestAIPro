@@ -53,7 +53,7 @@ class ErrorBoundary extends Component<Props, State> {
               </p>
               {this.state.error && (
                 <div className="mt-4 p-3 bg-gray-50 rounded-xl text-left overflow-hidden">
-                  <p className="text-[10px] font-mono text-red-600 break-words">
+                  <p className="text-[13px] font-mono text-red-600 break-words">
                     {this.state.error.message}
                   </p>
                 </div>
@@ -78,7 +78,7 @@ class ErrorBoundary extends Component<Props, State> {
               </button>
             </div>
             
-            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-widest">
+            <p className="text-[13px] text-gray-400 font-medium uppercase tracking-widest">
               EduQuest AI Recovery System
             </p>
           </div>

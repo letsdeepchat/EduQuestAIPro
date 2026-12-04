@@ -138,7 +138,7 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
               <h3 className="text-base font-black text-amber-950 tracking-tight">
                 Revision Alert: {staleTopics.length} Topic{staleTopics.length > 1 ? 's' : ''} Need Practice
               </h3>
-              <span className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+              <span className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full text-[13px] font-black uppercase tracking-wider">
                 &gt; 48 Hours Inactive
               </span>
             </div>
@@ -198,7 +198,7 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
               className="bg-white/90 rounded-2xl p-4 border border-amber-200 shadow-sm flex flex-col justify-between space-y-3 hover:shadow-md transition-all"
             >
               <div>
-                <div className="flex items-center justify-between text-[10px] font-bold text-amber-700 uppercase tracking-wider mb-1">
+                <div className="flex items-center justify-between text-[13px] font-bold text-amber-700 uppercase tracking-wider mb-1">
                   <span>{topic.section || 'Syllabus Topic'}</span>
                   <span className="text-rose-600 font-black">{formattedTimeAgo}</span>
                 </div>
@@ -214,7 +214,7 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
                       style={{ width: `${progress.masteryLevel}%` }}
                     ></div>
                   </div>
-                  <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                  <span className="text-[13px] font-bold text-slate-500 shrink-0">
                     {progress.masteryLevel}%
                   </span>
                 </div>

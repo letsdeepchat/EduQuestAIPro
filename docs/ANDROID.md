@@ -11,20 +11,26 @@ APK; native-only behaviour lives in `lib/native.ts`.
   patterns and fails if one is found. (An APK can be unzipped in seconds, so a
   baked-in key would be scraped and its quota drained by strangers.)
 - **Bring your own keys, up to four providers; one is enough.** On first launch the
-  app opens the *AI Core* screen with a key guide for **Google Gemini** (free tier,
-  no card, recommended primary: search-grounded syllabi), **OpenRouter** (free
-  models only: `openrouter/free` and `:free` ids; paid models are never listed,
-  saved or called; 20 requests/min, 50/day, 1,000/day after buying 10 credits),
-  **Anthropic Claude**
-  and **OpenAI**. Claude and OpenAI keys need prepaid API credit. Keys are stored
-  only on the device.
+  app opens *Configure AI Core*: one **Select Provider** dropdown shows only that
+  provider's steps, Get key link, key field and model (`components/aicore/`).
+  **OpenRouter** comes first (free models only, NVIDIA Nemotron at the top:
+  `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`,
+  `nvidia/nemotron-3.5-lightning:free`, then `openrouter/free`; paid models are
+  never listed, saved or called; 20 requests/min, 50/day, 1,000/day after buying
+  10 credits), then **Google Gemini** (free tier, no card), then the paid backups
+  **OpenAI** (GPT-5 mini) and **Anthropic Claude** (Haiku 5.5), which need prepaid
+  API credit. Keys are stored only on the device (`localStorage`), masked as
+  `••••••••` with an eye toggle, and never logged. "Failover order" and "API key
+  management" are collapsible sections.
 - **Automatic provider switching.** `withProviderFailover()` in `services/aiService.ts`
   runs every syllabus, question and interview request on the primary provider
   first; if it fails (quota or credit exhausted, invalid key, refusal, bad
   output), the same request is retried on the next provider that has a key, in
-  the order Gemini, OpenRouter, Claude, OpenAI. Inside Gemini and OpenRouter it
-  first tries other free models; a quota, rate limit, timeout or unavailable
-  model pauses only that model (Retry clears the pauses). Key
+  the order OpenRouter, Gemini, OpenAI, Claude. Inside OpenRouter it first tries
+  up to 10 free models (Nemotron first), then Gemini's free models. There is no
+  wait between models; a quota, rate limit, timeout or unavailable model is
+  skipped for now, and if every model is resting the next request simply tries
+  them all again, so the student is never locked out or shown a cooldown. Key
   rotation within a provider (`callAI`) still runs first. The interview chat is
   stateless (full transcript each turn), so it can switch provider mid-interview.
 - **Failover order (AI Core).** Students can set their own order of providers
@@ -55,7 +61,7 @@ APK; native-only behaviour lives in `lib/native.ts`.
 
 | Web API used by the app | Android WebView status | Replacement |
 | --- | --- | --- |
-| `webkitSpeechRecognition` (interview voice answers) | missing | `@capacitor-community/speech-recognition` polyfill |
+| `webkitSpeechRecognition` (interview voice answers) | missing | not used since 1.0.10: in-app recorder (`getUserMedia` + `MediaRecorder`); the shell grants the WebView microphone after the Android permission |
 | `speechSynthesis` (system-voice TTS fallback) | unreliable | `@capacitor-community/text-to-speech` polyfill |
 | `Notification` (48h revision reminders) | missing | `@capacitor/local-notifications` polyfill |
 | `jsPDF#save`, `<a download>` (PDF report, score card) | ignored | `savePdf` / `saveImageDataUrl`: write to cache and open the share sheet |
@@ -169,10 +175,41 @@ at 320, 360 and 412 px.
   natural / neural / online voices first, legacy robotic ones (eSpeak, desktop
   SAPI voices, novelty voices) last, at 0.97x. In the Android shell the native
   side picks the highest-quality installed voice for the locale.
-- Header waveform: pause / resume while speaking, stop listening, or replay the
-  question when idle. Speaker: mute. Tapping the mic or typing pauses the
-  interviewer. Hands-free mode opens the mic after each question and sends what
-  was heard.
+- Header waveform: pause / resume while speaking, stop recording, or replay the
+  question when idle. Speaker: mute. Tapping Record or typing stops the
+  interviewer at once. Hands-free mode starts recording after each question.
+
+## Voice answers (1.0.10)
+
+- **Recorder** (`services/voiceRecorder.ts`, `components/interview/RecorderPanel.tsx`):
+  the microphone is recorded with `MediaRecorder` until the student taps Stop
+  (no silence cut-off; 3 minute limit), with a live waveform from an
+  `AnalyserNode`, a timer and a discard button. The recording is converted to
+  16 kHz mono WAV.
+- **Transcription and tidy-up** (`services/transcribe.ts`): OpenRouter's free
+  audio model `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` first, then
+  Gemini, then OpenAI `gpt-4o-mini-transcribe` (plus a text clean-up). Each
+  returns the exact words and a cleaned version without fillers, false starts or
+  mis-hearings. The cleaned text goes into the answer box, labelled "Tidied from
+  your recording", with a toggle back to the exact words. A clean-up that comes
+  back empty or much longer than the transcript is ignored.
+- Android: `MainActivity` grants the WebView only `RESOURCE_AUDIO_CAPTURE`, only
+  for the app's own `localhost` origin, after the `RECORD_AUDIO` permission.
+
+## Faster first screen and checked answers (1.0.10)
+
+- **Progressive syllabus**: a small JSON syllabus (sections, topics, pattern;
+  fast mode, 25 s per model) opens the dashboard first. The full researched
+  syllabus (official figures, cutoffs, sources) is fetched in the background and
+  merged in by `mergeSyllabusDetails`, which keeps the sections and topic ids so
+  an open test is not disturbed. The first batch of questions still arrives
+  before the rest.
+- **Answer check**: each question also carries the correct option's text
+  (`answer`). When the index and the text disagree the text wins; when the text
+  matches no option, or two options are the same, the question is dropped. The
+  prompt asks the model to solve each question step by step, to have exactly one
+  correct option (no "None of these" / "All of these"), and to write like an
+  experienced paper-setter.
 
 ## Lite shell safety
 
@@ -192,3 +229,7 @@ at 320, 360 and 412 px.
 - Image generation needs a paid Gemini tier; questions fall back to text only.
 - The natural interviewer voice uses the student's Gemini text-to-speech quota;
   when it runs out the phone's best voice is used instead.
+- Voice answers need an OpenRouter, Gemini or OpenAI key; with only a Claude key
+  the student types.
+- OpenRouter's `openrouter/free` router picks a free model itself and cannot be
+  told to prefer Nemotron, so the app calls the Nemotron models directly first.

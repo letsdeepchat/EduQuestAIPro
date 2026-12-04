@@ -77,6 +77,8 @@ export interface SyllabusData {
     questionCount?: number;
   }[];
   sources?: { title: string; uri: string }[];
+  /** True once the detailed research (cutoffs, ranks, study plan, sources) has been merged in. */
+  detailed?: boolean;
 }
 
 /** How a question is laid out. Every kind is answered by picking one of four options. */

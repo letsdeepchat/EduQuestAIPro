@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, ListOrdered, Plus, RotateCcw, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, RotateCcw, X } from 'lucide-react';
 import type { AIConfig, AIProvider } from '../types';
 import { getModelPauseUntil } from '../services/aiService';
 
@@ -27,10 +27,6 @@ interface AIPriorityListProps {
 
 const same = (a: AIConfig, b: AIConfig) => a.provider === b.provider && a.model === b.model;
 
-const pauseText = (until: number) => {
-  if (!Number.isFinite(until)) return 'out of tokens for now';
-  return `out of tokens until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-};
 
 /**
  * AI Core's failover order: which provider and model is used first, so the
@@ -55,25 +51,22 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-[11px] font-black uppercase tracking-[0.2em] text-[#5C5A55] flex items-center gap-2">
-          <ListOrdered className="w-3 h-3" />
-          Failover order
-        </label>
+        <span className="text-[13px] font-bold text-[#5C5A55]">{custom ? 'Your own order' : 'Automatic order'}</span>
         {custom ? (
           <button
             type="button"
             onClick={onReset}
-            className="flex items-center gap-1 text-[11px] font-black uppercase tracking-widest text-indigo-700 hover:text-[#1F1E1D] px-2 py-1 rounded-lg border border-[#E5E2DC] bg-white"
+            className="flex items-center gap-1 text-[13px] font-black uppercase tracking-widest text-indigo-700 hover:text-[#1F1E1D] px-2 py-1 rounded-lg border border-[#E5E2DC] bg-white"
           >
             <RotateCcw className="w-3 h-3" />
             Automatic
           </button>
         ) : (
-          <span className="text-[11px] font-black uppercase tracking-widest text-[#75716A]">Automatic</span>
+          <span className="text-[13px] font-bold text-[#75716A]">Free first</span>
         )}
       </div>
       <p className="text-[13px] text-[#5C5A55] leading-snug">
-        Every request goes to the top model. When its tokens or free limit run out, the next one takes over. Move a model up to use it first, or remove it to never use it.
+        Every request goes to the top model. If it is rate-limited, busy or out of tokens, the next one answers at once. Move a model up to use it first, or remove it to never use it.
       </p>
 
       <ol className="space-y-2" aria-label="Failover order">
@@ -81,12 +74,12 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
           const p = providers.find(x => x.id === c.provider);
           const name = labelFor(c.provider, c.model);
           const key = keyFor(c.provider);
-          const pausedUntil = key ? getModelPauseUntil(key, c.model) : undefined;
+          const resting = !!key && !!getModelPauseUntil(key, c.model);
           const notes = [
             p?.shortName || c.provider,
             i === 0 ? 'used first' : '',
             !key ? 'no key, skipped' : '',
-            pausedUntil ? pauseText(pausedUntil) : '',
+            resting ? 'busy, skipped for now' : '',
           ].filter(Boolean).join(' · ');
           return (
             <li
@@ -100,7 +93,7 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
               <span className="w-5 shrink-0 text-center text-[13px] font-black text-[#5C5A55]" aria-hidden="true">{i + 1}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-bold text-[#1F1E1D] leading-tight break-words">{name}</p>
-                <p className={'text-[11px] font-bold leading-tight mt-0.5 break-words ' + (pausedUntil ? 'text-amber-700' : p?.color || 'text-[#5C5A55]')}>{notes}</p>
+                <p className={'text-[13px] font-bold leading-tight mt-0.5 break-words ' + (resting ? 'text-amber-700' : p?.color || 'text-[#5C5A55]')}>{notes}</p>
               </div>
               <div className="flex shrink-0 gap-1">
                 <button type="button" onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={`Move ${name} up`}

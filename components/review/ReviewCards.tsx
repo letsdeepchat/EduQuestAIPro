@@ -22,7 +22,7 @@ const STATUS_BADGE: Record<ReviewStatus, { label: string; className: string; Ico
 export const ReviewStatusBadge = memo(({ status, compact = false }: { status: ReviewStatus; compact?: boolean }) => {
   const { label, className, Icon } = STATUS_BADGE[status];
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] font-bold uppercase tracking-wide ${className}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-bold uppercase tracking-wide ${className}`}>
       <Icon className="h-4 w-4" aria-hidden="true" />
       {compact ? label.replace(/ \(.*\)$/, '') : label}
     </span>
@@ -63,7 +63,7 @@ export const ReviewHeader = memo(({ examType, topicName, viewMode, onViewMode, o
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h1 className="font-display text-[22px] font-extrabold leading-tight tracking-tight text-slate-900 sm:text-2xl">Review &amp; Solutions</h1>
-            <span className="whitespace-nowrap rounded-lg border border-indigo-100 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-indigo-700">Detailed analysis</span>
+            <span className="whitespace-nowrap rounded-lg border border-indigo-100 bg-indigo-50 px-2.5 py-0.5 text-[13px] font-black uppercase tracking-wider text-indigo-700">Detailed analysis</span>
           </div>
           <p className="mt-1 break-words text-[13px] font-medium text-slate-500">
             {examType || 'Exam paper'}{topicName && topicName !== examType ? ` · ${topicName}` : ''}
@@ -105,11 +105,11 @@ interface ReviewSummaryProps {
 const Metric = ({ label, icon, children, note }: { label: string; icon: React.ReactNode; children: React.ReactNode; note?: React.ReactNode }) => (
   <div className="min-w-0 space-y-2 rounded-2xl border border-white/15 bg-white/10 p-3 sm:p-4">
     <div className="flex min-w-0 items-center justify-between gap-2 text-white/75">
-      <span className="min-w-0 text-[10px] font-black uppercase leading-tight tracking-wider sm:tracking-widest">{label}</span>
+      <span className="min-w-0 text-[13px] font-black uppercase leading-tight tracking-wider sm:tracking-widest">{label}</span>
       <span className="shrink-0" aria-hidden="true">{icon}</span>
     </div>
     {children}
-    {note && <p className="break-words text-[11.5px] font-medium leading-snug text-white/75">{note}</p>}
+    {note && <p className="break-words text-[13px] font-medium leading-snug text-white/75">{note}</p>}
   </div>
 );
 
@@ -121,7 +121,7 @@ export const ReviewSummary = memo(({ accuracy, score, total, stats, timeSpentSec
       <div className="relative min-w-0 space-y-5">
         <div className="min-w-0 space-y-3 border-b border-white/15 pb-4 md:flex md:items-center md:justify-between md:gap-4 md:space-y-0">
           <div className="min-w-0">
-            <span className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/80">
+            <span className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[13px] font-black uppercase tracking-widest text-white/80">
               <Sparkles className="h-3 w-3" aria-hidden="true" /> Session summary report
             </span>
             <h2 className="font-display break-words text-[22px] font-extrabold leading-tight tracking-tight sm:text-2xl md:text-3xl">Comprehensive Performance Breakdown</h2>
@@ -203,7 +203,7 @@ export const ReviewFilters = memo(({ filter, onFilter, stats, total, sections, s
             className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold ${FILTER_STYLE[value][filter === value ? 0 : 1]}`}
           >
             {label}
-            <span className={`rounded-md px-1.5 text-[11px] ${filter === value ? 'bg-white/20' : 'bg-black/5'}`}>{count}</span>
+            <span className={`rounded-md px-1.5 text-[13px] ${filter === value ? 'bg-white/20' : 'bg-black/5'}`}>{count}</span>
           </button>
         ))}
       </div>
@@ -351,7 +351,7 @@ export const ReviewPrintSheet = forwardRef<HTMLDivElement, ReviewPrintSheetProps
         </div>
         <div className="text-right">
           <span className="text-lg font-black text-indigo-600">{score} / {total} ({accuracy}%)</span>
-          <p className="mt-0.5 text-[10px] uppercase tracking-widest text-gray-400">Generated {new Date().toLocaleDateString()}</p>
+          <p className="mt-0.5 text-[13px] uppercase tracking-widest text-gray-400">Generated {new Date().toLocaleDateString()}</p>
         </div>
       </div>
       {questions.map((q, idx) => {
@@ -364,7 +364,7 @@ export const ReviewPrintSheet = forwardRef<HTMLDivElement, ReviewPrintSheetProps
                 <span className="text-sm font-bold text-indigo-600">{idx + 1}.</span>
                 <h3 className="text-sm font-bold leading-snug text-gray-900">{q.text || (q as any).question || ''}</h3>
               </div>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${status === 'unanswered' ? 'bg-gray-100 text-gray-600' : status === 'correct' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              <span className={`rounded-full px-2 py-0.5 text-[13px] font-bold ${status === 'unanswered' ? 'bg-gray-100 text-gray-600' : status === 'correct' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                 {status === 'unanswered' ? 'Unanswered' : status === 'correct' ? 'Correct' : 'Incorrect'}
               </span>
             </div>

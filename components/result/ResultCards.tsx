@@ -39,7 +39,7 @@ interface ScoreTilesProps {
 const Tile = ({ value, label, tone }: { value: React.ReactNode; label: string; tone: string }) => (
   <div className={`min-w-0 rounded-2xl border p-3 text-center sm:p-5 ${tone}`}>
     <div className="break-words text-[24px] font-black leading-tight sm:text-4xl">{value}</div>
-    <div className="mt-1 text-[10.5px] font-black uppercase leading-tight tracking-wider opacity-80">{label}</div>
+    <div className="mt-1 text-[13px] font-black uppercase leading-tight tracking-wider opacity-80">{label}</div>
   </div>
 );
 
@@ -55,7 +55,7 @@ export const ScoreTiles = memo(({ score, total, percentage, percentile, percenti
       />
     </div>
     <div className="space-y-2">
-      <div className="flex justify-between px-1 text-[11px] font-black uppercase tracking-widest text-slate-500">
+      <div className="flex justify-between px-1 text-[13px] font-black uppercase tracking-widest text-slate-500">
         <span>Progress</span>
         <span>{Math.round(percentage)}%</span>
       </div>
@@ -78,14 +78,14 @@ export const ExamInsights = memo(({ syllabus }: { syllabus: SyllabusData }) => {
       <dl className="grid min-w-0 gap-4 sm:grid-cols-[repeat(3,minmax(0,1fr))] lg:grid-cols-1">
         {rows.map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <dt className="text-[11px] font-black uppercase tracking-wider text-white/70">{label}</dt>
+            <dt className="text-[13px] font-black uppercase tracking-wider text-white/70">{label}</dt>
             <dd className="mt-0.5 break-words text-[15px] font-bold leading-snug">{value || 'N/A'}</dd>
           </div>
         ))}
       </dl>
       {syllabus.rankAnalysis && (
         <div className="min-w-0">
-          <p className="text-[11px] font-black uppercase tracking-wider text-white/70">Rank &amp; percentile analysis</p>
+          <p className="text-[13px] font-black uppercase tracking-wider text-white/70">Rank &amp; percentile analysis</p>
           <p className="mt-0.5 break-words text-[13.5px] leading-[1.55] text-white/90">{syllabus.rankAnalysis}</p>
         </div>
       )}

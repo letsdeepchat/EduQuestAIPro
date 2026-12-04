@@ -4,10 +4,10 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig(({ mode }) => {
-    // `vite build --mode android` produces the bundle that ships inside the APK.
-    // An APK is trivially unzipped, so NEVER bake developer API keys into it:
-    // every student brings their own free-tier key (see FreeKeyGuide).
-    const env = mode === 'android' ? {} as Record<string, string> : loadEnv(mode, '.', '');
+    // Keys from a local .env are only read by the dev server. Every build (the
+    // APK bundle and any web deployment) ships with none: a bundle is public,
+    // so each student brings their own key, stored on their device.
+    const env = mode === 'development' ? loadEnv(mode, '.', '') : {} as Record<string, string>;
     return {
       server: {
         port: 3000,

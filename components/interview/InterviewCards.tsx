@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowUp, AudioLines, ChevronLeft, Flag, Headphones, Landmark, Lightbulb, Mic, RotateCcw, Square,
   Volume2, VolumeX,
 } from 'lucide-react';
+import { CleanedNote, RecorderPanel, type RecorderState } from './RecorderPanel';
 import type { InterviewFeedback, InterviewTurn } from '../../services/interview';
 import type { VoiceEngineKind, VoicePreference, VoiceState } from '../../services/voiceEngine';
 
@@ -14,6 +15,15 @@ import type { VoiceEngineKind, VoicePreference, VoiceState } from '../../service
  */
 
 const ICON = 'h-[22px] w-[22px] shrink-0';
+
+/** Circular "play again" arrow with a play mark: replays the interviewer's audio. */
+const ReplayAudioIcon = ({ className = '' }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M10 8.8v6.4l5.2-3.2z" fill="currentColor" strokeWidth={1.4} />
+  </svg>
+);
 const ROUND_BTN = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl transition-colors disabled:opacity-40';
 
 /** Animated bars: moving while the interviewer speaks or the mic listens. */
@@ -42,7 +52,7 @@ interface InterviewHeaderProps {
 }
 
 export const waveLabel = (voiceState: VoiceState, listening: boolean, canReplay: boolean) => {
-  if (listening) return 'Stop listening';
+  if (listening) return 'Stop recording';
   if (voiceState === 'speaking' || voiceState === 'loading') return 'Pause the interviewer';
   if (voiceState === 'paused') return 'Resume the interviewer';
   return canReplay ? 'Replay the question' : 'Interviewer voice';
@@ -57,7 +67,7 @@ export const InterviewHeader = memo(({ examType, language, voiceState, listening
       </button>
       <div className="min-w-0 flex-1">
         <h2 className="font-display text-[18px] font-extrabold leading-tight tracking-tight">AI Interview Practice</h2>
-        <p className="break-words text-[11.5px] font-semibold uppercase tracking-wider text-white/75">{examType}{language ? ` · ${language}` : ''}</p>
+        <p className="break-words text-[13px] font-semibold uppercase tracking-wider text-white/75">{examType}{language ? ` · ${language}` : ''}</p>
       </div>
       <button
         type="button"
@@ -94,16 +104,16 @@ interface InterviewStatusProps {
 /** One line under the header: who has the turn and which voice is in use. */
 export const InterviewStatus = memo(({ voiceState, engine, listening, thinking, muted, handsFree, deviceVoice }: InterviewStatusProps) => {
   const voice = engine === 'natural' ? 'Natural voice' : deviceVoice ? `Device voice · ${deviceVoice}` : 'Device voice';
-  const text = listening ? 'Listening… speak your answer'
+  const text = listening ? 'Recording… speak freely, then tap Stop'
     : thinking ? 'The board is considering your answer…'
     : voiceState === 'loading' ? 'Preparing the natural voice…'
     : voiceState === 'speaking' ? `Chairperson speaking · ${voice}`
     : voiceState === 'paused' ? 'Paused · tap the waveform to resume'
     : muted ? 'Voice muted · read the question below'
-    : handsFree ? 'Hands-free · the mic opens after each question'
-    : 'Your turn · type or tap the mic';
+    : handsFree ? 'Hands-free · recording starts after each question'
+    : 'Your turn · type or tap the mic to record';
   return (
-    <div role="status" aria-live="polite" className="flex min-w-0 shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[12.5px] font-medium text-slate-600">
+    <div role="status" aria-live="polite" className="flex min-w-0 shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[13px] font-medium text-slate-600">
       <span className={`h-2 w-2 shrink-0 rounded-full ${listening ? 'animate-pulse bg-rose-500' : voiceState === 'speaking' ? 'bg-emerald-500' : thinking || voiceState === 'loading' ? 'animate-pulse bg-amber-500' : 'bg-slate-300'}`} />
       <span className="min-w-0 break-words">{text}</span>
     </div>
@@ -146,7 +156,7 @@ export const InterviewIntro = memo(({ examType, starting, voicePref, onVoicePref
             className={`min-w-0 rounded-2xl border px-3 py-2.5 text-left ${voicePref === value ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}
           >
             <span className="block text-[14px] font-bold text-slate-900">{label}</span>
-            <span className="block text-[12px] leading-snug text-slate-500">{note}</span>
+            <span className="block text-[13px] leading-snug text-slate-500">{note}</span>
           </button>
         ))}
       </div>
@@ -169,19 +179,19 @@ const scoreTone = (score: number) =>
 export const FeedbackCard = memo(({ feedback }: { feedback: InterviewFeedback }) => (
   <section aria-label="Board's assessment" className="min-w-0 space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <span className="text-[12px] font-bold uppercase tracking-wider text-slate-500">Board's assessment</span>
+      <span className="text-[13px] font-bold uppercase tracking-wider text-slate-500">Board's assessment</span>
       <span className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[13px] font-bold ${scoreTone(feedback.score)}`}>{feedback.score}/100</span>
     </div>
     {feedback.summary && <p className="text-[14px] leading-[1.55] text-slate-700">{feedback.summary}</p>}
     {feedback.strengths.length > 0 && (
       <div className="min-w-0">
-        <p className="text-[12px] font-bold text-emerald-700">Strengths</p>
+        <p className="text-[13px] font-bold text-emerald-700">Strengths</p>
         <ul className="mt-1 space-y-1">{feedback.strengths.map((s, i) => <li key={i} className="flex gap-2 text-[13.5px] leading-[1.5] text-slate-700"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" /><span className="min-w-0">{s}</span></li>)}</ul>
       </div>
     )}
     {feedback.improve.length > 0 && (
       <div className="min-w-0">
-        <p className="text-[12px] font-bold text-amber-800">Improve</p>
+        <p className="text-[13px] font-bold text-amber-800">Improve</p>
         <ul className="mt-1 space-y-1">{feedback.improve.map((s, i) => <li key={i} className="flex gap-2 text-[13.5px] leading-[1.5] text-slate-700"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" /><span className="min-w-0">{s}</span></li>)}</ul>
       </div>
     )}
@@ -202,19 +212,19 @@ export const BoardMessage = memo(({ turn, speaking, onReplay }: BoardMessageProp
       <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white"><Landmark className="h-4 w-4" /></span>
         <span className="text-[13px] font-bold text-slate-900">Chairperson</span>
-        {turn.topic && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11.5px] font-semibold text-slate-600">{turn.topic}</span>}
+        {turn.topic && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[13px] font-semibold text-slate-600">{turn.topic}</span>}
         {speaking && <WaveBars active className="ml-auto text-indigo-600" />}
       </div>
       {turn.remark && <p className="whitespace-pre-wrap text-[15px] leading-[1.55] text-slate-700">{turn.remark}</p>}
       {turn.guidance && (
         <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <p className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-amber-800"><Lightbulb className="h-4 w-4" /> Mentor tip</p>
+          <p className="flex items-center gap-1.5 text-[13px] font-bold uppercase tracking-wide text-amber-800"><Lightbulb className="h-4 w-4" /> Mentor tip</p>
           <p className="mt-1 whitespace-pre-wrap text-[14px] leading-[1.55] text-amber-950">{turn.guidance}</p>
         </div>
       )}
       {turn.question && <p className={`whitespace-pre-wrap text-[15.5px] font-semibold leading-[1.55] text-slate-900 ${turn.remark || turn.guidance ? 'mt-2.5' : ''}`}>{turn.question}</p>}
       {onReplay && (
-        <button type="button" onClick={onReplay} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-[12.5px] font-semibold text-slate-700 active:bg-slate-200">
+        <button type="button" onClick={onReplay} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-[13px] font-semibold text-slate-700 active:bg-slate-200">
           <RotateCcw className="h-3.5 w-3.5" /> Listen again
         </button>
       )}
@@ -225,7 +235,7 @@ export const BoardMessage = memo(({ turn, speaking, onReplay }: BoardMessageProp
 export const CandidateMessage = memo(({ text, help }: { text: string; help?: boolean }) => (
   <div className="flex min-w-0 justify-end">
     <div className="min-w-0 max-w-[88%] rounded-2xl rounded-tr-md bg-indigo-600 px-4 py-3 text-white shadow-sm">
-      <p className="mb-1 text-[11.5px] font-bold uppercase tracking-wider text-white/75">{help ? 'You · asked for a hint' : 'You'}</p>
+      <p className="mb-1 text-[13px] font-bold uppercase tracking-wider text-white/75">{help ? 'You · asked for a hint' : 'You'}</p>
       <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.55]">{text}</p>
     </div>
   </div>
@@ -241,7 +251,7 @@ export const InterviewError = memo(({ text, onRetry }: { text: string; onRetry?:
   <div role="alert" className="min-w-0 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-[13.5px] leading-[1.5] text-rose-800">
     <p className="flex items-center gap-1.5 font-bold"><AlertTriangle className="h-4 w-4 shrink-0" /> The board could not reply</p>
     <p className="mt-1 break-words">{text}</p>
-    {onRetry && <button type="button" onClick={onRetry} className="mt-2 rounded-full bg-white px-3 py-1.5 text-[12.5px] font-bold text-rose-700 shadow-sm">Try again</button>}
+    {onRetry && <button type="button" onClick={onRetry} className="mt-2 rounded-full bg-white px-3 py-1.5 text-[13px] font-bold text-rose-700 shadow-sm">Try again</button>}
   </div>
 ));
 
@@ -254,7 +264,12 @@ interface InterviewComposerProps {
   onHint: () => void;
   onFinish: () => void;
   onHandsFree: () => void;
-  listening: boolean;
+  recorder: RecorderState;
+  getLevel: () => number;
+  recordingStartedAt: number;
+  onDiscard: () => void;
+  /** Set after a voice answer was tidied: which service did it, and whether the exact words are shown. */
+  cleaned?: { via: string; original: boolean; onToggle: () => void } | null;
   busy: boolean;
   started: boolean;
   canReplay: boolean;
@@ -265,10 +280,11 @@ interface InterviewComposerProps {
 }
 
 export const InterviewComposer = memo(forwardRef<HTMLTextAreaElement, InterviewComposerProps>(({
-  value, onChange, onSend, onMic, onReplay, onHint, onFinish, onHandsFree, listening, busy, started, canReplay, handsFree, micAvailable, answered, average,
+  value, onChange, onSend, onMic, onReplay, onHint, onFinish, onHandsFree, recorder, getLevel, recordingStartedAt, onDiscard, cleaned, busy, started, canReplay, handsFree, micAvailable, answered, average,
 }, ref) => {
-  const canSend = started && !busy && value.trim().length > 0;
-  const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold disabled:opacity-40';
+  const listening = recorder === 'recording';
+  const canSend = started && !busy && recorder === 'idle' && value.trim().length > 0;
+  const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-semibold disabled:opacity-40';
   return (
     <div className="min-w-0 shrink-0 space-y-2.5 border-t border-slate-200 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-5">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -281,20 +297,22 @@ export const InterviewComposer = memo(forwardRef<HTMLTextAreaElement, InterviewC
         <button type="button" onClick={onFinish} disabled={!started || busy || answered === 0} className={`${chip} border-slate-200 bg-white text-slate-600`}>
           <Flag className="h-4 w-4" /> Finish
         </button>
-        {average !== null && <span className="ml-auto whitespace-nowrap text-[12.5px] font-semibold text-slate-500">Avg {average}/100 · {answered} answered</span>}
+        {average !== null && <span className="ml-auto whitespace-nowrap text-[13px] font-semibold text-slate-500">Avg {average}/100 · {answered} answered</span>}
       </div>
+      <RecorderPanel state={recorder} getLevel={getLevel} startedAt={recordingStartedAt} onDiscard={onDiscard} />
+      {cleaned && recorder === 'idle' && value && <CleanedNote via={cleaned.via} original={cleaned.original} onToggle={cleaned.onToggle} />}
       <div className="flex min-w-0 items-end gap-2">
         <button
           type="button"
           onClick={onMic}
-          disabled={!started || !micAvailable}
+          disabled={!started || !micAvailable || recorder === 'transcribing'}
           aria-label={listening ? 'Stop recording' : 'Record your answer'}
           aria-pressed={listening}
-          title={micAvailable ? undefined : 'Voice input is not available on this device'}
+          title={micAvailable ? undefined : 'Recording is not available on this device'}
           className={`relative ${ROUND_BTN} ${listening ? 'bg-rose-500 text-white' : 'bg-slate-100 text-indigo-700 active:bg-slate-200'}`}
         >
           {listening && <span className="absolute inset-0 animate-ping rounded-2xl bg-rose-400/50" aria-hidden="true" />}
-          {listening ? <Square className="relative h-5 w-5 fill-current" /> : <Mic className={ICON} strokeWidth={2.2} />}
+          {listening ? <Square className="relative h-[20px] w-[20px] fill-current" /> : <Mic className={ICON} strokeWidth={2.2} />}
         </button>
         <button
           type="button"
@@ -303,7 +321,7 @@ export const InterviewComposer = memo(forwardRef<HTMLTextAreaElement, InterviewC
           aria-label="Replay the question"
           className={`${ROUND_BTN} bg-slate-100 text-slate-800 active:bg-slate-200`}
         >
-          <RotateCcw className={ICON} strokeWidth={2.2} />
+          <ReplayAudioIcon className={ICON} />
         </button>
         <label className="min-w-0 flex-1">
           <span className="sr-only">Your answer</span>
@@ -311,7 +329,7 @@ export const InterviewComposer = memo(forwardRef<HTMLTextAreaElement, InterviewC
             ref={ref}
             rows={1}
             value={value}
-            disabled={!started}
+            disabled={!started || recorder === 'transcribing'}
             onChange={e => onChange(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
@@ -319,7 +337,7 @@ export const InterviewComposer = memo(forwardRef<HTMLTextAreaElement, InterviewC
                 if (canSend) onSend();
               }
             }}
-            placeholder={!started ? 'Begin the interview first' : listening ? 'Listening…' : 'Type or record your response…'}
+            placeholder={!started ? 'Begin the interview first' : listening ? 'Recording…' : 'Type or record your response…'}
             className="block h-11 max-h-36 min-h-11 w-full min-w-0 resize-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-[11px] text-[15px] leading-[1.4] text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white"
           />
         </label>

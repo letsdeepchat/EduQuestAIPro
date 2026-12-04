@@ -1,6 +1,6 @@
 
-import { describe, it, expect } from 'vitest';
-import { setFallbackSpacingForTests, extractJSON, hasAnyUsableKey, hasAnyStoredKey, resetKeyStates, withProviderFailover, getProviderChain, formatError, quotaCooldown, AIFailoverError, NO_KEYS_MESSAGE } from './aiService';
+import { describe, it, expect, vi } from 'vitest';
+import { chatComplete, extractJSON, hasAnyUsableKey, hasAnyStoredKey, resetKeyStates, withProviderFailover, getProviderChain, formatError, quotaCooldown, AIFailoverError, NO_KEYS_MESSAGE } from './aiService';
 import type { UserPreferences, AIKeyEntry } from '../types';
 
 describe('aiService utilities', () => {
@@ -55,8 +55,7 @@ describe('hasAnyUsableKey (first-launch key gate)', () => {
   });
 });
 
-describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => {
-  setFallbackSpacingForTests(0);
+describe('withProviderFailover (OpenRouter free -> Gemini free -> OpenAI -> Claude)', () => {
   const key = (provider: AIKeyEntry['provider'], k: string): AIKeyEntry => ({ provider, key: k, status: 'active', usageCount: 0 });
   const prefs = (keys: AIKeyEntry[], primary: AIKeyEntry['provider'] = 'google'): UserPreferences => ({
     language: 'English', className: '12', examType: 'JEE',
@@ -66,16 +65,54 @@ describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => 
 
   const httpError = (status: number, message = `HTTP ${status}`) => Object.assign(new Error(message), { status });
 
-  it('orders the primary first, then free Gemini models, then paid backups that have a key', () => {
+  it('keeps the provider order strict: the primary only picks its own provider\'s model', () => {
     resetKeyStates();
     const chain = getProviderChain(prefs([key('google', 'g'), key('openai', 'o'), key('anthropic', 'a')], 'openai'));
     expect(chain.map(c => `${c.provider}:${c.model}`)).toEqual([
-      'openai:primary-model',
       'google:gemini-3-flash-preview',
       'google:gemini-2.5-flash',
       'google:gemini-3.1-flash-lite-preview',
-      'anthropic:claude-opus-5-5',
+      'openai:primary-model',
+      'anthropic:claude-haiku-5-5',
     ]);
+  });
+
+  it('starts with OpenRouter\'s free Nemotron models, then Gemini, then the paid backups', () => {
+    resetKeyStates();
+    const chain = getProviderChain({ ...prefs([key('openrouter', 'r'), key('google', 'g'), key('openai', 'o'), key('anthropic', 'a')]), aiConfig: undefined });
+    const ids = chain.map(c => `${c.provider}:${c.model}`);
+    expect(ids.slice(0, 4)).toEqual([
+      'openrouter:nvidia/nemotron-3.5-super-vl:free',
+      'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free',
+      'openrouter:nvidia/nemotron-3.5-lightning:free',
+      'openrouter:openrouter/free',
+    ]);
+    expect(ids.filter(i => i.startsWith('openrouter:')).length).toBe(10);
+    expect(ids.filter(i => i.startsWith('openrouter:')).every(i => /:free$|openrouter\/free$/.test(i))).toBe(true);
+    expect(ids.slice(-2)).toEqual(['openai:gpt-5-mini', 'anthropic:claude-haiku-5-5']);
+    expect(ids.findIndex(i => i.startsWith('google:'))).toBe(10);
+  });
+
+  it('moves on at once after a rate limit, and retries everything rather than locking the student out', async () => {
+    resetKeyStates();
+    const p = prefs([key('google', 'g')], 'google');
+    const calls: string[] = [];
+    let limited = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url).match(/models\/([^:]+):/)?.[1] || '');
+      return limited
+        ? new Response(JSON.stringify({ error: { code: 429, message: 'RESOURCE_EXHAUSTED', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 })
+        : new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] } }] }), { status: 200 });
+    }));
+    const started = Date.now();
+    await expect(chatComplete(p, 'sys', [{ role: 'user', text: 'hi' }])).rejects.toBeInstanceOf(AIFailoverError);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(calls).toEqual(['primary-model', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.1-flash-lite-preview']);
+    // Every model is now resting; the next request tries them again instead of failing at once.
+    expect(getProviderChain(p)).toHaveLength(0);
+    limited = false;
+    await expect(chatComplete(p, 'sys', [{ role: 'user', text: 'hi' }])).resolves.toBe('ok');
+    vi.unstubAllGlobals();
   });
 
   it('works with only a Gemini key: empty backup slots are skipped', async () => {
@@ -96,9 +133,9 @@ describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => 
     });
     expect(seen).toEqual([
       'google:primary-model', 'google:gemini-3-flash-preview', 'google:gemini-2.5-flash',
-      'google:gemini-3.1-flash-lite-preview', 'anthropic:claude-opus-5-5',
+      'google:gemini-3.1-flash-lite-preview', 'anthropic:claude-haiku-5-5',
     ]);
-    expect(result).toBe('ok from claude-opus-5-5');
+    expect(result).toBe('ok from claude-haiku-5-5');
   });
 
   it('skips a backup whose key is rejected or has no credit, and keeps going', async () => {
@@ -108,11 +145,11 @@ describe('withProviderFailover (Gemini -> Claude -> OpenAI auto-switch)', () => 
       const provider = p.aiConfig!.provider;
       seen.push(provider);
       if (provider === 'google') throw httpError(429);
-      if (provider === 'anthropic') throw httpError(401, 'invalid x-api-key');
-      return 'ok from openai';
+      if (provider === 'openai') throw httpError(401, 'Incorrect API key provided');
+      return 'ok from anthropic';
     });
-    expect(result).toBe('ok from openai');
-    expect(seen.filter(p => p === 'anthropic')).toHaveLength(1);
+    expect(result).toBe('ok from anthropic');
+    expect(seen.filter(p => p === 'openai')).toHaveLength(1);
   });
 
   it('does not fail over on a content problem: the error is reported as is', async () => {

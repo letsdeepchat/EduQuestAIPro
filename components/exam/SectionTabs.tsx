@@ -33,7 +33,7 @@ export const SectionTabs = memo(({ sections, current, answeredBySection, loading
               {loading ? (
                 <span className={`h-1.5 w-1.5 animate-pulse rounded-full ${active ? 'bg-white' : 'bg-indigo-500'}`} aria-label="loading" />
               ) : (
-                <span className={`tabular-nums text-[11px] font-medium ${active ? 'text-indigo-100' : 'text-slate-500'}`}>{answeredBySection[s.name] || 0}/{s.planned}</span>
+                <span className={`tabular-nums text-[13px] font-medium ${active ? 'text-indigo-100' : 'text-slate-500'}`}>{answeredBySection[s.name] || 0}/{s.planned}</span>
               )}
             </button>
           );

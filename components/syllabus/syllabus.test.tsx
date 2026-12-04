@@ -19,7 +19,7 @@ describe('ResearchSyllabusView', () => {
   it('shows the full layout with placeholders while research runs', () => {
     render(<ResearchSyllabusView syllabus={null} prefs={prefs} />);
     expect(screen.getByText('SSC CGL · Graduate')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/Researching the official syllabus/);
+    expect(screen.getByRole('status')).toHaveTextContent(/Building your syllabus/);
     expect(screen.getByRole('button', { name: /Start Mock Test/ })).toBeDisabled();
     expect(screen.getByText('Exam pattern')).toBeInTheDocument();
     expect(screen.getByText('Sections and chapters')).toBeInTheDocument();
