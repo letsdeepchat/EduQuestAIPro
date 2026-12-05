@@ -30,7 +30,7 @@ export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
 
         if (type === 'topic') {
           return (
-            <div key={idx} className="bg-white rounded-[3rem] p-10 border border-slate-100 space-y-6 shadow-sm">
+            <div key={idx} className="bg-white rounded-lg p-10 border border-slate-100 space-y-6 shadow-sm">
               <div className="flex justify-between items-center">
                 <div className="h-5 w-24 bg-slate-200 rounded-full"></div>
                 <div className="h-6 w-6 bg-slate-100 rounded-full"></div>

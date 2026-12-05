@@ -42,13 +42,13 @@ interface QuestionPaletteGridProps {
   onSubmit: () => void;
 }
 
-/** Bottom sheet with every question number, grouped by section. */
+/** Centred panel with every question number, grouped by section. */
 export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, marked, visited, currentId, loadingBySection, total, onJump, onSubmit }: QuestionPaletteGridProps) => {
   if (!open) return null;
   const answeredCount = sections.reduce((n, s) => n + s.questions.filter(q => answers[q.id] !== undefined).length, 0);
 
   return (
-    <div className="fixed inset-0 z-50 box-border flex w-full max-w-[100vw] items-end justify-center overflow-x-hidden p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label="All questions">
+    <div className="fixed inset-0 z-50 box-border w-full max-w-[100vw] overflow-x-hidden flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label="All questions">
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-900/40" />
       <div className="menu-in relative box-border flex max-h-[80vh] w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
         <div className="flex items-center justify-between px-5 pb-2 pt-4">

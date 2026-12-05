@@ -273,9 +273,19 @@ export class InterviewVoice {
     if (this.state !== 'idle') this.setState('idle');
   }
 
-  dispose() {
+  /**
+   * Stops speech and closes the audio output, so the microphone opens on a
+   * quiet device (some Android WebViews refuse capture while playback holds
+   * the audio session). The next speak() makes a fresh one.
+   */
+  releaseAudio(): Promise<void> {
     this.stop();
-    this.ctx?.close().catch(() => {});
+    const ctx = this.ctx;
     this.ctx = null;
+    return ctx && ctx.state !== 'closed' ? ctx.close().catch(() => {}) : Promise.resolve();
+  }
+
+  dispose() {
+    void this.releaseAudio();
   }
 }

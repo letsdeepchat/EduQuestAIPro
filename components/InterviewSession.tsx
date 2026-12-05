@@ -5,8 +5,9 @@ import {
   FINISH_REQUEST, HELP_PREFIX, TranscriptEntry, averageScore, buildInterviewSystem, interviewHistory, parseInterviewTurn, speechLang, spokenText,
 } from '../services/interview';
 import { InterviewVoice, VoiceEngineKind, VoicePreference, VoiceState } from '../services/voiceEngine';
-import { AnswerRecorder, recordingToWav } from '../services/voiceRecorder';
+import { AnswerRecorder, micErrorMessage, recordingToWav } from '../services/voiceRecorder';
 import { transcribeAnswer } from '../services/transcribe';
+import { useWakeLock } from '../lib/wakeLock';
 import type { RecorderState } from './interview/RecorderPanel';
 import {
   BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewStatus, ThinkingBubble,
@@ -48,6 +49,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const [engine, setEngine] = useState<VoiceEngineKind>('device');
   const [voicePref, setVoicePref] = useState<VoicePreference>(() => loadVoicePref(!!geminiKey));
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  useWakeLock(started); // the screen stays on once the interview begins
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -106,19 +108,24 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   const sendRef = useRef<(text?: string) => void>(() => {});
   const getLevel = useCallback(() => recorder.level(), [recorder]);
 
+  const starting = useRef(false);
   const startRecording = useCallback(async () => {
-    if (!mounted.current || recorder.recording) return;
-    voice.stop(); // the candidate has the floor: the interviewer stops at once
+    if (!mounted.current || recorder.recording || starting.current) return;
+    starting.current = true;
     setError(null);
     try {
+      // The candidate has the floor: the interviewer stops at once, and its
+      // audio output is closed so the microphone opens on a quiet device.
+      await voice.releaseAudio();
       await recorder.start();
       if (!mounted.current) return recorder.cancel();
       setRecStartedAt(Date.now());
       setRecState('recording');
     } catch (err: any) {
       setRecState('idle');
-      const blocked = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
-      setError({ text: blocked ? 'Microphone access is off. Allow the microphone for EduQuestAI in your phone settings, or type your answer.' : `Could not start recording: ${err?.message || err}`, retry: () => { setError(null); startRecording(); } });
+      setError({ text: micErrorMessage(err), retry: () => { setError(null); startRecording(); } });
+    } finally {
+      starting.current = false;
     }
   }, [recorder, voice]);
 
@@ -284,7 +291,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   }, [input]);
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-10rem)] min-h-[26rem] w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-xl supports-[height:100dvh]:h-[calc(100dvh-10rem)]">
+    <div className="mx-auto flex h-[calc(100vh-10rem)] min-h-[26rem] w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl supports-[height:100dvh]:h-[calc(100dvh-10rem)]">
       <InterviewHeader
         examType={prefs.examType}
         language={prefs.language}

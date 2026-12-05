@@ -22,6 +22,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -282,6 +283,7 @@ public class MainActivity extends Activity {
         addHeader(headers, "LocalNotifications", "schedule", "checkPermissions", "requestPermissions");
         addHeader(headers, "TextToSpeech", "speak", "stop", "isLanguageSupported");
         addHeader(headers, "SpeechRecognition", "available", "start", "stop", "checkPermissions", "requestPermissions");
+        addHeader(headers, "KeepAwake", "keepAwake", "allowSleep", "isSupported");
         boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
             "window.WEBVIEW_SERVER_URL = '" + ORIGIN + "';\n" +
@@ -433,6 +435,9 @@ public class MainActivity extends Activity {
                 case "SpeechRecognition.requestPermissions": requestAudioPermission(call); break;
                 case "SpeechRecognition.start": startSpeech(call, o); break;
                 case "SpeechRecognition.stop": resolve(call, null, false); break;
+                case "KeepAwake.keepAwake": getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
+                case "KeepAwake.allowSleep": getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
+                case "KeepAwake.isSupported": resolve(call, new JSONObject().put("isSupported", true), false); break;
                 default: reject(call, plugin + "." + method + " is not implemented in the lite shell");
             }
         } catch (Throwable e) {
@@ -630,15 +635,21 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** The in-app answer recorder (getUserMedia) may use the microphone; nothing else is granted. */
+    /**
+     * The in-app answer recorder (getUserMedia) may use the microphone; nothing
+     * else is granted. A request from the app's own page that asks for audio
+     * capture is granted exactly the resources it asked for, once Android has
+     * given the app RECORD_AUDIO.
+     */
     private void grantMicrophone(PermissionRequest request) {
         String[] res = request.getResources();
         Uri origin = request.getOrigin();
-        boolean audioOnly = res.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res[0]);
-        if (!audioOnly || origin == null || !"localhost".equals(origin.getHost())) {
+        boolean audio = res != null && res.length > 0;
+        if (audio) for (String r : res) if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audio = false;
+        if (!audio || origin == null || !"localhost".equals(origin.getHost())) {
             request.deny();
         } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            request.grant(res);
+            request.grant(request.getResources());
         } else {
             if (pendingWebAudio != null) pendingWebAudio.deny();
             pendingWebAudio = request;

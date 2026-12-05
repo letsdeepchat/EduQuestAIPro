@@ -33,9 +33,9 @@ export const ScoreSummaryView = memo(({ open, tally, showScore, loadingMore, onC
   if (notLoaded > 0) rows.push([loadingMore ? 'Still loading' : 'Not loaded', notLoaded, 'text-slate-500']);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:items-center" role="dialog" aria-modal="true" aria-label="Submit exam">
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label="Submit exam">
       <button type="button" aria-label="Close" onClick={onCancel} className="absolute inset-0 bg-slate-900/40" />
-      <div className="menu-in relative w-full max-w-md rounded-lg bg-white p-5 shadow-2xl">
+      <div className="menu-in relative max-h-full w-full max-w-md overflow-y-auto rounded-lg bg-white p-5 shadow-2xl">
         <h2 className="text-lg font-semibold text-slate-900">Submit exam?</h2>
         <p className="mt-1 text-[13px] text-slate-500">You can't change answers after submitting.</p>
 

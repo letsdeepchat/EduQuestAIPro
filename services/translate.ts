@@ -1,10 +1,12 @@
 import type { Question, UserPreferences } from '../types';
 import { chatComplete, extractJSON } from './aiService';
+import { inForeground } from './foreground';
 
 /**
  * Translates exam questions on demand, a batch per request, and keeps every
  * translation on the device: switching back and forth, or reopening the same
- * question, never asks the model again.
+ * question, never asks the model again. Each request is foreground work: the
+ * rest of the paper waits while the student waits for a translation.
  */
 
 type Fields = Pick<Question, 'text' | 'options' | 'explanation' | 'passage' | 'assertion' | 'reason' | 'steps'>;
@@ -72,7 +74,7 @@ export function translateQuestions(prefs: UserPreferences, questions: Question[]
   const jobs: Promise<void>[] = [];
   for (let i = 0; i < todo.length; i += TRANSLATE_BATCH) {
     const batch = todo.slice(i, i + TRANSLATE_BATCH);
-    const job = translateBatch(prefs, batch, lang).finally(() => batch.forEach(q => inflight.delete(keyOf(q, lang))));
+    const job = inForeground(() => translateBatch(prefs, batch, lang)).finally(() => batch.forEach(q => inflight.delete(keyOf(q, lang))));
     batch.forEach(q => inflight.set(keyOf(q, lang), job));
     jobs.push(job);
   }

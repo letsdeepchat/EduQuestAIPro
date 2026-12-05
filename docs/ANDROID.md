@@ -241,6 +241,45 @@ at 320, 360 and 412 px.
   page with html2canvas, which cannot read the theme's `oklch()` colours and
   fell back to a black-and-white text PDF.
 
+## Microphone, layout and test screen (1.0.12)
+
+- **Microphone in the app**: both manifests now declare
+  `MODIFY_AUDIO_SETTINGS`. Chromium's WebView needs it, next to
+  `RECORD_AUDIO`, to open the microphone for `getUserMedia`; without it the
+  capture fails with `NotReadableError` even though the permission was granted.
+  The recorder asks for plain `{ audio: true }` and, if the device still says
+  the microphone is busy (`NotReadableError` / `OverconstrainedError` /
+  `AbortError`), tries once more with the raw microphone (no echo
+  cancellation, noise suppression or gain). Before recording, the interviewer
+  stops speaking (`speechSynthesis.cancel()`) and its `AudioContext` is closed
+  (`InterviewVoice.releaseAudio()`); the next question opens a fresh one. The
+  shell grants exactly the resources a page on `https://localhost` asks for
+  (`request.grant(request.getResources())`) when that is audio capture only.
+  Each failure gets its own message (permission off, no microphone, busy).
+- **Centred popups**: every dropdown list, the question palette and the Submit
+  and Leave dialogs open in the middle of the screen on phones too, inside the
+  safe area, never anchored to the bottom.
+- **One corner radius**: the theme maps `rounded-lg` to `rounded-4xl` to 8px
+  (`rounded-md` stays 6px for small chips), and the few hand-written radii were
+  replaced, so cards, metric boxes, pickers, provider cards and lists all have
+  8px corners. Pills and circles keep `rounded-full`. The PDF uses the same
+  radius.
+- **Language in the test header**: a compact chip (globe and a two-letter code,
+  for example HI) sits next to the timer and opens the language list. The
+  section dropdown below the header appears only for papers with sections.
+  Translations stay cached on the device, so switching back is instant and
+  never asks again.
+- **Translation first** (`services/foreground.ts`): a translation the student
+  asked for runs as foreground work. While it runs the question stream starts
+  no new background batch; batches already in flight finish, and the queue
+  resumes as soon as the translation is back. Starter batches are never held.
+- **Screen stays on** (`lib/wakeLock.ts`): during a mock test and an interview
+  the browser's Screen Wake Lock is held (asked for again when the page comes
+  back to the front); in the Android app the shell sets
+  `FLAG_KEEP_SCREEN_ON` through the bridge (`KeepAwake.keepAwake` /
+  `allowSleep`), since the WebView has no Wake Lock API. The Gradle build has
+  no KeepAwake plugin, so there it relies on the web API only.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

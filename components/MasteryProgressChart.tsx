@@ -236,7 +236,7 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-[3rem] p-6 md:p-10 border border-gray-200/80 shadow-xl space-y-8 animate-in fade-in duration-500 relative overflow-hidden">
+    <div className="bg-white rounded-lg p-6 md:p-10 border border-gray-200/80 shadow-xl space-y-8 animate-in fade-in duration-500 relative overflow-hidden">
       
       {/* Header & Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-gray-100">
@@ -451,7 +451,7 @@ export const MasteryProgressChart: React.FC<MasteryProgressChartProps> = ({
               />
               <Tooltip 
                 formatter={(value: any) => [`${value}%`, 'Average Mastery']}
-                contentStyle={{ backgroundColor: '#0F172A', borderRadius: '1rem', border: '1px solid #334155', color: '#FFF', fontSize: '12px' }}
+                contentStyle={{ backgroundColor: '#0F172A', borderRadius: '8px', border: '1px solid #334155', color: '#FFF', fontSize: '12px' }}
               />
               <ReferenceLine y={80} stroke="#10B981" strokeDasharray="4 4" />
               <Bar 

@@ -86,7 +86,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Header & API Key Identity Badge */}
-      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-[2rem] p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-lg p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -164,7 +164,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
       {history.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* Performance Timeline Curve */}
-          <div className="bg-white p-8 rounded-[2.5rem] border border-gray-100 shadow-sm space-y-4">
+          <div className="bg-white p-8 rounded-lg border border-gray-100 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-black text-gray-900 tracking-tight">Accuracy Progression Curve</h3>
@@ -209,7 +209,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
           </div>
 
           {/* Section / Subject Proficiency Bar Chart */}
-          <div className="bg-white p-8 rounded-[2.5rem] border border-gray-100 shadow-sm space-y-4">
+          <div className="bg-white p-8 rounded-lg border border-gray-100 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-black text-gray-900 tracking-tight">Subject & Section Mastery</h3>
@@ -252,7 +252,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-white p-12 rounded-[2.5rem] border border-gray-100 text-center space-y-4 shadow-sm">
+        <div className="bg-white p-12 rounded-lg border border-gray-100 text-center space-y-4 shadow-sm">
           <div className="w-16 h-16 rounded-3xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
             <History className="w-8 h-8" />
           </div>
@@ -265,7 +265,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
 
       {/* Attempted Exam Papers Table / List */}
       {history.length > 0 && (
-        <div className="bg-white rounded-[2.5rem] border border-gray-100 p-8 shadow-sm space-y-6">
+        <div className="bg-white rounded-lg border border-gray-100 p-8 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-xl font-black text-gray-900 tracking-tight">Stored Exam Paper Archives</h3>

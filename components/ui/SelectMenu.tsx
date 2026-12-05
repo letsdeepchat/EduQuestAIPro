@@ -18,6 +18,8 @@ interface SelectMenuProps {
   disabled?: boolean;
   /** Trigger content instead of the selected label (lay it out with its own truncation). */
   display?: React.ReactNode;
+  /** Small trigger without the chevron (e.g. a header chip); className sets its size and padding. */
+  compact?: boolean;
 }
 
 /**
@@ -25,7 +27,7 @@ interface SelectMenuProps {
  * native picker's corners and colours can't be styled), with search for long
  * lists, keyboard support and the selected option scrolled into view.
  */
-export const SelectMenu = memo(({ id, label, value, options, onChange, placeholder = '', icon, className = '', disabled, display }: SelectMenuProps) => {
+export const SelectMenu = memo(({ id, label, value, options, onChange, placeholder = '', icon, className = '', disabled, display, compact }: SelectMenuProps) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -79,14 +81,14 @@ export const SelectMenu = memo(({ id, label, value, options, onChange, placehold
         disabled={disabled}
         onClick={() => setOpen(true)}
         onKeyDown={e => { if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); setOpen(true); } }}
-        className={`relative flex min-w-0 items-center gap-2 pr-10 text-left outline-none disabled:opacity-40 ${className}`}
+        className={`relative flex min-w-0 items-center text-left outline-none disabled:opacity-40 ${compact ? 'gap-1' : 'gap-2 pr-10'} ${className}`}
       >
         {icon}
         {display ?? <span className={`min-w-0 flex-1 truncate ${selected ? '' : 'text-[#75716A]'}`}>{selected?.label ?? placeholder}</span>}
-        <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#75716A]" aria-hidden="true" />
+        {!compact && <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#75716A]" aria-hidden="true" />}
       </button>
       {open && createPortal(
-        <div className="fixed inset-0 z-[70] flex items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:items-center" onKeyDown={onKey}>
+        <div className="fixed inset-0 z-[70] flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]" onKeyDown={onKey}>
           <button type="button" aria-label="Close" tabIndex={-1} className="absolute inset-0 bg-[#1F1E1D]/35" onClick={() => close()} />
           <div className="menu-in relative flex max-h-[70vh] w-full max-w-md flex-col overflow-hidden rounded-lg border border-[#E5E2DC] bg-white shadow-xl">
             <div className="flex items-center gap-2 border-b border-[#E5E2DC] py-2 pl-4 pr-2">

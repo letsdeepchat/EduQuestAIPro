@@ -1,6 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
-import { Globe, Layers, Timer } from 'lucide-react';
-import { LANGUAGES } from '../../constants';
+import { Layers, Timer } from 'lucide-react';
 import { SelectMenu } from '../ui/SelectMenu';
 import type { PaperSection } from './paperLayout';
 
@@ -10,33 +9,26 @@ interface ExamToolbarProps {
   answeredBySection: Record<string, number>;
   loadingBySection: Record<string, boolean>;
   onSection: (name: string) => void;
-  language: string;
-  onLanguage: (lang: string) => void;
 }
 
-/** Section and language pickers under the exam header: no horizontal scrolling at any width. */
-export const ExamToolbar = memo(({ sections, current, answeredBySection, loadingBySection, onSection, language, onLanguage }: ExamToolbarProps) => {
+/** Section picker under the exam header (papers with more than one section); no horizontal scrolling at any width. */
+export const ExamToolbar = memo(({ sections, current, answeredBySection, loadingBySection, onSection }: ExamToolbarProps) => {
+  if (sections.length < 2) return null;
   const count = (s: PaperSection) => (loadingBySection[s.name] && !s.questions.length ? 'writing…' : `${answeredBySection[s.name] || 0}/${s.planned}`);
   const field = 'h-10 w-full rounded-lg border border-slate-200 bg-white pl-2.5 text-[13px] font-semibold text-slate-800 focus:border-indigo-500';
   return (
     <div className="shrink-0 border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-3xl min-w-0 gap-2 px-3 py-2">
-        {sections.length > 1 && (
-          <div className="min-w-0 flex-1">
-            <SelectMenu label="Section" value={current} onChange={onSection} className={field}
-              icon={<Layers className="h-4 w-4 shrink-0 text-indigo-600" />}
-              options={sections.map(s => ({ value: s.name, label: `${s.name} · ${count(s)}` }))}
-              display={current ? (
-                <span className="flex min-w-0 flex-1 items-baseline gap-1">
-                  <span className="min-w-0 truncate">{current}</span>
-                  <span className="shrink-0 font-medium text-slate-500">· {count(sections.find(s => s.name === current) || sections[0])}</span>
-                </span>
-              ) : undefined} />
-          </div>
-        )}
-        <div className={sections.length > 1 ? 'w-[38%] min-w-0 max-w-[11rem] shrink-0' : 'min-w-0 flex-1'}>
-          <SelectMenu label="Question language" value={language} onChange={onLanguage} className={field}
-            icon={<Globe className="h-4 w-4 shrink-0 text-indigo-600" />} options={LANGUAGES.map(l => ({ value: l, label: l }))} />
+        <div className="min-w-0 flex-1">
+          <SelectMenu label="Section" value={current} onChange={onSection} className={field}
+            icon={<Layers className="h-4 w-4 shrink-0 text-indigo-600" />}
+            options={sections.map(s => ({ value: s.name, label: `${s.name} · ${count(s)}` }))}
+            display={current ? (
+              <span className="flex min-w-0 flex-1 items-baseline gap-1">
+                <span className="min-w-0 truncate">{current}</span>
+                <span className="shrink-0 font-medium text-slate-500">· {count(sections.find(s => s.name === current) || sections[0])}</span>
+              </span>
+            ) : undefined} />
         </div>
       </div>
     </div>

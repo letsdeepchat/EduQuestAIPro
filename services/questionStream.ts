@@ -1,6 +1,7 @@
 import { Question } from '../types';
 import { AIAbortedError } from './aiService';
 import { BatchJob, BATCH_CONCURRENCY, STARTER_CONCURRENCY, FIRST_BATCH_TIMEOUT_MS, BACKGROUND_BATCH_TIMEOUT_MS } from './examPlan';
+import { foregroundBusy, whenForegroundIdle } from './foreground';
 
 /**
  * Writes an exam in small batches and hands each batch to the screen the
@@ -19,6 +20,9 @@ import { BatchJob, BATCH_CONCURRENCY, STARTER_CONCURRENCY, FIRST_BATCH_TIMEOUT_M
  *   to the front of the queue. If nothing can be written at all, onFatal fires.
  * - Background batches are retried with growing pauses, then reported as failed
  *   so the screen can offer Retry (retryFailed) instead of looping forever.
+ * - Foreground work comes first: while a translation the student asked for
+ *   runs (services/foreground), no new background batch starts; the queue
+ *   resumes as soon as it finishes. Starter batches are never held.
  * - cancel() stops everything, e.g. when the student leaves the exam.
  */
 
@@ -98,6 +102,7 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
   let lastError: unknown;
   let finished = false;
   let preferred: string | null = null;
+  let resume: (() => void) | null = null;
 
   const add = (job: Job, front = false) => {
     jobs.push(job);
@@ -181,6 +186,11 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
     while (queue.length) {
       const peekStarter = queue.some(i => jobs[i].starter);
       if (running >= (peekStarter ? starterConcurrency : concurrency)) break;
+      // The student is waiting on a translation: hold background batches until it's done.
+      if (emittedAny && !peekStarter && foregroundBusy()) {
+        if (!resume) resume = whenForegroundIdle(() => { resume = null; pump(); });
+        break;
+      }
       const i = nextIndex()!;
       status[i] = 'running';
       running++;
@@ -215,6 +225,6 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
       pump();
     },
     prioritize: (section: string) => { preferred = section; },
-    cancel: () => { finished = true; controller.abort(); },
+    cancel: () => { finished = true; controller.abort(); resume?.(); resume = null; },
   };
 }

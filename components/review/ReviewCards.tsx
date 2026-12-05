@@ -118,7 +118,7 @@ export const ReviewSummary = memo(({ accuracy, score, total, stats, timeSpentSec
   const avg = timeSpentSeconds > 0 && total > 0 ? Math.round(timeSpentSeconds / total) : null;
   const TrendIcon = trend.type === 'improved' ? TrendingUp : trend.type === 'declined' ? TrendingDown : Minus;
   return (
-    <section aria-label="Session summary" className="relative min-w-0 overflow-hidden rounded-[2rem] bg-gradient-to-br from-indigo-600 to-indigo-900 p-4 text-white shadow-lg sm:p-6 md:p-8">
+    <section aria-label="Session summary" className="relative min-w-0 overflow-hidden rounded-lg bg-gradient-to-br from-indigo-600 to-indigo-900 p-4 text-white shadow-lg sm:p-6 md:p-8">
       <div className="relative min-w-0 space-y-5">
         <div className="min-w-0 space-y-3 border-b border-white/15 pb-4 md:flex md:items-center md:justify-between md:gap-4 md:space-y-0">
           <div className="min-w-0">

@@ -127,7 +127,7 @@ class Pages {
 
 function header(p: Pages, d: ReviewPdfData, counts: Record<string, number>) {
   const g = p.g;
-  box(g, M, M, W - 2 * M, 176, 18, C.brand);
+  box(g, M, M, W - 2 * M, 176, 16, C.brand);
   setFont(g, 18, 700); g.fillStyle = '#F8E4D9'; g.fillText('EDUQUESTAI · SOLUTIONS REPORT', M + 36, M + 46);
   setFont(g, 40, 800); g.fillStyle = '#FFFFFF';
   g.fillText(wrap(g, d.examType || 'Exam paper', W - 2 * M - 72)[0], M + 36, M + 100);
@@ -145,7 +145,7 @@ function header(p: Pages, d: ReviewPdfData, counts: Record<string, number>) {
   const cw = (W - 2 * M - 4 * 16) / 5;
   cards.forEach(([value, label, bg, fg], i) => {
     const x = M + i * (cw + 16);
-    box(g, x, p.y, cw, 112, 14, bg);
+    box(g, x, p.y, cw, 112, 16, bg);
     g.textAlign = 'center';
     setFont(g, 36, 800); g.fillStyle = fg; g.fillText(value, x + cw / 2, p.y + 58);
     setFont(g, 16, 700); g.fillText(label.toUpperCase(), x + cw / 2, p.y + 90);

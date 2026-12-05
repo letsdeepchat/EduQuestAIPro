@@ -12,6 +12,7 @@ import { ConfirmSheet } from './ConfirmSheet';
 import { ExamToolbar, QuestionTimer } from './ExamToolbar';
 import { useTranslatedQuestion } from './useTranslation';
 import { layoutPaper } from './paperLayout';
+import { useWakeLock } from '../../lib/wakeLock';
 
 export interface ExamSubmission {
   questions: Question[];
@@ -73,6 +74,7 @@ export const ExamPaperView = memo(({
   const scrollRef = useRef<HTMLDivElement>(null);
   const spent = useRef<Record<string, number>>({});
   const [language, setLanguage] = useState(prefs.language || 'English');
+  useWakeLock(true); // the screen stays on for the whole test
   // Official pace: the paper's time shared by its questions (a minute when unknown).
   const perQuestion = useMemo(() => Math.min(600, Math.max(20, Math.round((durationSeconds / Math.max(1, total || 1)) / 5) * 5 || 60)), [durationSeconds, total]);
 
@@ -222,9 +224,11 @@ export const ExamPaperView = memo(({
         onOpenPalette={openPalette}
         loadingMore={pending > 0}
         progress={total ? number / total : 0}
+        language={language}
+        onLanguage={setLanguage}
       />
       <ExamToolbar sections={paper.sections} current={currentSection} answeredBySection={answeredBySection} loadingBySection={loadingBySection}
-        onSection={openSection} language={language} onLanguage={setLanguage} />
+        onSection={openSection} />
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         <div className="mx-auto w-full max-w-3xl px-4 py-5">
