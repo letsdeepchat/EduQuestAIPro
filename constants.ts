@@ -13,3 +13,9 @@ export const TEST_CASES: UserPreferences[] = [
   { language: 'Arabic', className: 'Class 7', examType: 'KVPY / Olympiad', subject: 'Chemistry' },
   { language: 'Russian', className: 'Class 1', examType: 'SOF IMO (Math)' }
 ];
+
+/** Study languages, on the setup screen and in the exam toolbar. */
+export const LANGUAGES = [
+  "English", "Hindi", "Bengali", "Telugu", "Marathi", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia", "Punjabi", "Malayalam",
+  "Spanish", "French", "German", "Chinese", "Japanese", "Arabic", "Russian"
+];

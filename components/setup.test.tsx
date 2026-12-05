@@ -2,14 +2,15 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import SetupScreen from './SetupScreen';
 import { ExamLoadingView } from './exam/ExamStatusViews';
+import { choose, menuValue } from '../src/test/selectMenu';
 
 describe('SetupScreen', () => {
   it('starts with nothing selected and shows the OR divider', () => {
     render(<SetupScreen onComplete={() => {}} />);
-    expect((screen.getByLabelText(/Study Language/i) as HTMLSelectElement).value).toBe('');
-    expect(screen.getByRole('option', { name: 'Select Language' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Select Standard / Class' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Select Target Exam' })).toBeInTheDocument();
+    expect(menuValue(/Study Language/i)).toBe('');
+    expect(screen.getByRole('combobox', { name: /Study Language/i })).toHaveTextContent('Select Language');
+    expect(screen.getByRole('combobox', { name: /Current Class/i })).toHaveTextContent('Select Standard / Class');
+    expect(screen.getByRole('combobox', { name: /Target Examination/i })).toHaveTextContent('Select Target Exam');
     expect(screen.getByRole('separator', { name: 'or' })).toHaveTextContent('OR');
   });
 
@@ -24,9 +25,9 @@ describe('SetupScreen', () => {
   it('researches from the dropdowns once all three are chosen', () => {
     const onComplete = vi.fn();
     render(<SetupScreen onComplete={onComplete} />);
-    fireEvent.change(screen.getByLabelText(/Study Language/i), { target: { value: 'Hindi' } });
-    fireEvent.change(screen.getByLabelText(/Current Class/i), { target: { value: 'Graduation' } });
-    fireEvent.change(screen.getByLabelText(/Target Examination/i), { target: { value: 'SSC CGL' } });
+    choose(/Study Language/i, 'Hindi');
+    choose(/Current Class/i, 'Graduation');
+    choose(/Target Examination/i, 'SSC CGL');
     fireEvent.click(screen.getByRole('button', { name: /Create Exam Paper/i }));
     expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ language: 'Hindi', className: 'Graduation', examType: 'SSC CGL' }));
   });

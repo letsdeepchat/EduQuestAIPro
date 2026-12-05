@@ -1,9 +1,9 @@
 import { SyllabusData } from '../types';
 
-/** Questions per background AI request. Small batches come back in seconds. */
-export const BATCH_SIZE = 5;
+/** Questions per background request: 10 keeps a 200-question paper to about 20 requests (OpenRouter's free tier allows 50 a day). */
+export const BATCH_SIZE = 10;
 /** Starter questions written for every section before anything else. */
-export const STARTER_SIZE = 3;
+export const STARTER_SIZE = 2;
 /** Starter requests in flight at once, so every section is ready almost together. */
 export const STARTER_CONCURRENCY = 4;
 /** Background requests in flight at once: fast, but under free-tier per-minute limits. */
@@ -15,10 +15,11 @@ export const BACKGROUND_BATCH_TIMEOUT_MS = 90000;
 
 const PRACTICE_QUESTIONS = 10;
 const PRACTICE_SECONDS = 15 * 60;
-const MOCK_DEFAULT_QUESTIONS = 35;
+/** Used only when the syllabus gives no question count at all. */
+const MOCK_DEFAULT_QUESTIONS = 50;
 const MOCK_DEFAULT_SECONDS = 60 * 60;
-const MOCK_MAX_WITH_SECTIONS = 150;
-const MOCK_MAX = 100;
+/** Largest paper written (NEET UG 180, banking mains up to 200). */
+const MOCK_MAX = 200;
 
 export interface BatchJob {
   /** Section the questions belong to ('' for a paper without sections). */
@@ -80,10 +81,16 @@ const build = (sections: PlanSection[], durationSeconds: number): ExamPlan => ({
   jobs: planJobs(sections),
 });
 
+const statedTotal = (syllabus?: SyllabusData | null) => {
+  const n = parseInt(String(syllabus?.totalQuestions || '').replace(/,/g, '').match(/\d+/)?.[0] || '', 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
 /**
  * How many questions, how long, and which batches to ask for. Mock tests follow
- * the syllabus sections (capped so a paper stays practical); practice is 10
- * questions on one chapter in 15 minutes.
+ * the official pattern from the syllabus: each section's question count, the
+ * stated total for sections without one, and the official duration (up to
+ * MOCK_MAX questions, at the same pace). Practice is 10 questions in 15 minutes.
  */
 export const planExam = (isMock: boolean, syllabus?: SyllabusData | null, practiceSection = ''): ExamPlan => {
   if (!isMock) return build([{ name: practiceSection, planned: PRACTICE_QUESTIONS }], PRACTICE_SECONDS);
@@ -92,10 +99,14 @@ export const planExam = (isMock: boolean, syllabus?: SyllabusData | null, practi
   const sections = (syllabus?.sections || []).filter(s => s && s.name);
 
   if (sections.length) {
-    let dist = sections.map(s => ({ name: s.name, planned: Math.max(1, Number(s.questionCount) || Math.floor(MOCK_DEFAULT_QUESTIONS / sections.length)) }));
+    const known = sections.reduce((a, s) => a + (Number(s.questionCount) || 0), 0);
+    const missing = sections.filter(s => !Number(s.questionCount)).length;
+    const total = statedTotal(syllabus) ?? MOCK_DEFAULT_QUESTIONS;
+    const fill = missing ? Math.max(1, Math.floor(Math.max(total - known, missing * 5) / missing)) : 0;
+    let dist = sections.map(s => ({ name: s.name, planned: Math.max(1, Number(s.questionCount) || fill) }));
     const raw = dist.reduce((a, s) => a + s.planned, 0);
-    if (raw > MOCK_MAX_WITH_SECTIONS) {
-      const scale = MOCK_MAX_WITH_SECTIONS / raw;
+    if (raw > MOCK_MAX) {
+      const scale = MOCK_MAX / raw;
       dist = dist.map(s => ({ ...s, planned: Math.max(1, Math.floor(s.planned * scale)) }));
       // Fewer questions than the real paper: keep the same time per question.
       durationSeconds = Math.max(5 * 60, Math.round(durationSeconds * scale));
@@ -103,8 +114,7 @@ export const planExam = (isMock: boolean, syllabus?: SyllabusData | null, practi
     return build(dist, durationSeconds);
   }
 
-  const stated = parseInt(String(syllabus?.totalQuestions || '').match(/\d+/)?.[0] || '', 10);
-  let total = Number.isFinite(stated) && stated > 0 ? stated : MOCK_DEFAULT_QUESTIONS;
+  let total = statedTotal(syllabus) ?? MOCK_DEFAULT_QUESTIONS;
   if (total > MOCK_MAX) {
     durationSeconds = Math.max(5 * 60, Math.round(durationSeconds * (MOCK_MAX / total)));
     total = MOCK_MAX;

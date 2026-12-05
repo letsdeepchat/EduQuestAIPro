@@ -27,6 +27,20 @@ const count = (v: unknown): number | undefined => {
   return Number.isFinite(n) && n > 0 ? Math.min(500, Math.round(n)) : undefined;
 };
 
+const marks = (v: unknown): number | undefined => {
+  const s = String(v ?? '').trim();
+  const frac = s.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+  const n = frac ? Number(frac[1]) / Number(frac[2]) : parseFloat(s.replace(/[^\d.]/g, ''));
+  return Number.isFinite(n) ? Math.round(Math.abs(n) * 100) / 100 : undefined;
+};
+
+const marking = (raw: any): SyllabusData['marking'] => {
+  const correct = marks(raw?.marksPerCorrect);
+  if (!correct || correct > 20) return undefined;
+  const wrong = marks(raw?.marksPerWrong) ?? 0;
+  return { correct, wrong: wrong <= correct ? wrong : 0 };
+};
+
 /** Turns whatever the model returned into a SyllabusData the view can render as is. */
 export const normalizeSyllabus = (raw: any): SyllabusData => {
   const usedIds = new Set<string>();
@@ -56,6 +70,7 @@ export const normalizeSyllabus = (raw: any): SyllabusData => {
     totalQuestions: text(raw?.totalQuestions) || undefined,
     duration: text(raw?.duration) || undefined,
     negativeMarking: text(raw?.negativeMarking) || undefined,
+    marking: marking(raw),
     cutoff: text(raw?.cutoff) || undefined,
     examPattern: text(raw?.examPattern) || undefined,
     rankAnalysis: text(raw?.rankAnalysis) || undefined,
@@ -83,6 +98,7 @@ export const mergeSyllabusDetails = (quick: SyllabusData, full: SyllabusData): S
     totalQuestions: pick('totalQuestions'),
     duration: pick('duration'),
     negativeMarking: pick('negativeMarking'),
+    marking: full.marking || quick.marking,
     cutoff: pick('cutoff'),
     examPattern: pick('examPattern'),
     rankAnalysis: pick('rankAnalysis'),

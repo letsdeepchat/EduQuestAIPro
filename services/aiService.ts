@@ -1386,7 +1386,8 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
   - DO NOT use generic descriptions. Use data from OFFICIAL sources (SSC, UPSC, State Boards, etc.).
   - ICONS: For the 'icon' field in sections, use ONLY a single relevant EMOJI (e.g., "🧠", "📊", "💻"). DO NOT use image URLs or dummy links.
   - OFFICIAL LINKS: Ensure the search grounding identifies the official notification URL or official board website.
-  - DYNAMIC EXAM: The 'questionCount' for each section MUST accurately reflect the official exam pattern.
+  - DYNAMIC EXAM: The 'questionCount' for each section MUST accurately reflect the official exam pattern, and the counts must add up to 'totalQuestions'.
+  - MARKING: 'marksPerCorrect' is the official marks for a right answer and 'marksPerWrong' the marks lost for a wrong one, as numbers (0 if there is no negative marking).
   - If the exam has specific sections (like Delhi Police Constable has 4 sections), you MUST reflect that in the 'sections' array.
   - Translate everything accurately into ${prefs.language}.
   - Use ONLY valid JSON.`;
@@ -1407,6 +1408,8 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
               duration: { type: Type.STRING },
               totalMarks: { type: Type.STRING },
               negativeMarking: { type: Type.STRING },
+              marksPerCorrect: { type: Type.NUMBER },
+              marksPerWrong: { type: Type.NUMBER },
               cutoff: { type: Type.STRING },
               examPattern: { type: Type.STRING },
               rankAnalysis: { type: Type.STRING },
@@ -1459,6 +1462,8 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
                 totalQuestions: { type: Type.STRING },
                 totalMarks: { type: Type.STRING },
                 negativeMarking: { type: Type.STRING },
+                marksPerCorrect: { type: Type.NUMBER },
+                marksPerWrong: { type: Type.NUMBER },
                 cutoff: { type: Type.STRING },
                 examPattern: { type: Type.STRING },
                 rankAnalysis: { type: Type.STRING },
@@ -1522,6 +1527,8 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
         "totalMarks": "string",
         "duration": "string",
         "negativeMarking": "string",
+        "marksPerCorrect": number,
+        "marksPerWrong": number,
         "cutoff": "string",
         "examPattern": "string",
         "rankAnalysis": "string",
@@ -1635,10 +1642,11 @@ export const buildQuickSyllabusPrompt = (prefs: UserPreferences) => {
   return `Exam: ${exam}. Give the current (${year - 1}-${year}) official paper structure from what you know.
 Return ONLY JSON:
 {"title": "<exam> ${year} Syllabus", "examInfo": one sentence, "examPattern": one sentence, "totalQuestions": "", "totalMarks": "", "duration": "", "negativeMarking": "",
+ "marksPerCorrect": number, "marksPerWrong": marks lost per wrong answer as a number (0 if none),
  "hasInterview": true|false,
  "sections": [{"name": "", "icon": one emoji, "questionCount": number, "description": under 12 words,
    "topics": [{"id": "s1-t1", "name": "", "description": under 12 words}]}]}
-Use the official section names (4-7 sections, 3-4 topics each). Write every value in ${prefs.language}; keep the JSON keys in English.`;
+Use the official section names (4-7 sections, 3-4 topics each) and the official number of questions: the questionCount values add up to totalQuestions (for example 35 for SOF IMO Class 3, 100 for UPSC CSE Prelims GS Paper I, 180 for NEET UG). Write every value in ${prefs.language}; keep the JSON keys in English.`;
 };
 
 /**

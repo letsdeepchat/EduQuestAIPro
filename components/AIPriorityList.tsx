@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, X } from 'lucide-react';
 import type { AIConfig, AIProvider } from '../types';
 import { getModelPauseUntil } from '../services/aiService';
+import { SelectMenu } from './ui/SelectMenu';
 
 export interface PriorityProvider {
   id: AIProvider;
@@ -115,25 +116,12 @@ export const AIPriorityList: React.FC<AIPriorityListProps> = ({ items, custom, p
       </ol>
 
       <div className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] gap-2">
-        <select
-          aria-label="Provider to add"
-          value={addProvider}
-          onChange={e => { setAddProvider(e.target.value as AIProvider); setAddModel(''); }}
-          className="min-w-0 bg-white border border-[#E5E2DC] rounded-xl px-2 py-2 text-[13px] font-bold focus:outline-none focus:border-indigo-500"
-        >
-          {providers.map(p => <option key={p.id} value={p.id} className="bg-white text-[#1F1E1D]">{p.shortName}</option>)}
-        </select>
-        <select
-          aria-label="Model to add"
-          value={addModelId}
-          onChange={e => setAddModel(e.target.value)}
-          disabled={!addable.length}
-          className="min-w-0 bg-white border border-[#E5E2DC] rounded-xl px-2 py-2 text-[13px] font-bold focus:outline-none focus:border-indigo-500 disabled:opacity-40"
-        >
-          {addable.length
-            ? addable.map(m => <option key={m.id} value={m.id} className="bg-white text-[#1F1E1D]">{m.name}</option>)
-            : <option value="" className="bg-white text-[#1F1E1D]">All added</option>}
-        </select>
+        <SelectMenu label="Provider to add" value={addProvider} onChange={v => { setAddProvider(v as AIProvider); setAddModel(''); }}
+          options={providers.map(p => ({ value: p.id, label: p.shortName }))}
+          className="h-10 rounded-xl border border-[#E5E2DC] bg-white pl-2.5 text-[13px] font-bold focus:border-indigo-500" />
+        <SelectMenu label="Model to add" value={addModelId} onChange={setAddModel} disabled={!addable.length} placeholder="All added"
+          options={addable.map(m => ({ value: m.id, label: m.name }))}
+          className="h-10 rounded-xl border border-[#E5E2DC] bg-white pl-2.5 text-[13px] font-bold focus:border-indigo-500" />
         <button
           type="button"
           disabled={!addModelId}

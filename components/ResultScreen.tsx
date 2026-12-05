@@ -10,6 +10,8 @@ interface ResultScreenProps {
   score: number;
   total: number;
   syllabus?: SyllabusData | null;
+  /** Answered but wrong, for negative marking (mock tests only). */
+  wrong?: number;
   examType?: string;
   topicName?: string;
   subject?: string;
@@ -22,6 +24,7 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
   score, 
   total, 
   syllabus, 
+  wrong,
   examType, 
   topicName,
   subject,
@@ -65,6 +68,11 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
           percentage={percentage}
           percentile={loadingPercentile ? null : percentile}
           percentileLabel={examType ? 'Global percentile' : 'Est. percentile'}
+          marks={syllabus?.marking && wrong !== undefined ? {
+            scored: score * syllabus.marking.correct - wrong * syllabus.marking.wrong,
+            max: total * syllabus.marking.correct,
+            ...syllabus.marking,
+          } : undefined}
         />
         {syllabus && <ExamInsights syllabus={syllabus} />}
       </div>

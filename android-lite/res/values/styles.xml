@@ -4,6 +4,7 @@
         <item name="android:colorPrimary">#C96442</item>
         <item name="android:colorPrimaryDark">#FAF9F6</item>
         <item name="android:colorAccent">#C96442</item>
+        <item name="android:dialogCornerRadius">8dp</item>
         <item name="android:windowBackground">@color/canvas</item>
         <item name="android:statusBarColor">#FAF9F6</item>
         <item name="android:navigationBarColor">#FAF9F6</item>

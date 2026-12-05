@@ -31,7 +31,6 @@
     "@mistralai/mistralai": "^1.15.1",
     "clsx": "^2.1.1",
     "firebase": "^12.11.0",
-    "html2canvas": "^1.4.1",
     "jspdf": "^4.2.0",
     "lucide-react": "^0.577.0",
     "motion": "^12.38.0",

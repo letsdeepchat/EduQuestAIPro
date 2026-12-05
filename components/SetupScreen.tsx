@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { UserPreferences, ExamCategory } from '../types';
 import { Globe, BookOpen, Search, Zap, AlertTriangle, X, ArrowRight, Settings, Command, RotateCcw } from 'lucide-react';
+import { LANGUAGES } from '../constants';
+import { MenuOption, SelectMenu } from './ui/SelectMenu';
 
 interface SetupScreenProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -15,11 +17,6 @@ interface SetupScreenProps {
 }
 
 const CUSTOM_EXAM_OPTION = 'Other / Custom Exam (Type Prompt Below)';
-
-const LANGUAGES = [
-  "English", "Hindi", "Bengali", "Telugu", "Marathi", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia", "Punjabi", "Malayalam",
-  "Spanish", "French", "German", "Chinese", "Japanese", "Arabic", "Russian"
-];
 
 const CLASSES = [
   ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`),
@@ -220,9 +217,16 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
   const isCustomModeActive = customExam.trim().length > 0 || prefs.examType === CUSTOM_EXAM_OPTION;
 
-  const fieldClass = (filled: boolean, extra = '') =>
-    `h-11 w-full min-w-0 rounded-xl border bg-white pl-10 text-[14px] font-semibold outline-none transition-colors focus:border-indigo-500 ${filled ? 'text-gray-900' : 'text-gray-500'} ${extra}`;
-  const fieldIcon = 'pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-500';
+  const fieldClass = (extra = 'border-gray-200') =>
+    `h-11 w-full rounded-xl border bg-white pl-3.5 text-[14px] font-semibold text-gray-900 transition-colors focus:border-indigo-500 ${extra}`;
+  const fieldIcon = 'h-4 w-4 shrink-0 text-indigo-500';
+  const examOptions: MenuOption[] = Object.values(ExamCategory).flatMap(cat =>
+    filteredExams.filter(e => e.category === cat).map(e => ({ value: e.name, label: e.name, group: cat })));
+  const pickExam = (value: string) => {
+    setPrefs({ ...prefs, examType: value });
+    setFormError(null);
+    if (value !== CUSTOM_EXAM_OPTION) setCustomExam('');
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col select-none text-gray-900">
@@ -276,69 +280,30 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
 
         {/* The three lists. Placeholders name each field; the labels are for screen readers. */}
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-          <div className="relative min-w-0">
-            <label htmlFor="language" className="sr-only">Study language</label>
-            <Globe className={fieldIcon} aria-hidden="true" />
-            <select id="language" value={prefs.language} onChange={(e) => { setPrefs({ ...prefs, language: e.target.value }); setFormError(null); }} className={fieldClass(!!prefs.language, 'border-gray-200')}>
-              <option value="" disabled>Select Language</option>
-              {LANGUAGES.map(lang => <option key={lang} value={lang}>{lang}</option>)}
-            </select>
-          </div>
-          <div className="relative min-w-0">
-            <label htmlFor="className" className="sr-only">Current class</label>
-            <BookOpen className={fieldIcon} aria-hidden="true" />
-            <select id="className" value={prefs.className} onChange={(e) => { setPrefs({ ...prefs, className: e.target.value }); setFormError(null); }} className={fieldClass(!!prefs.className, 'border-gray-200')}>
-              <option value="" disabled>Select Standard / Class</option>
-              {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </div>
-          <div className="relative min-w-0">
-            <label htmlFor="examType" className="sr-only">Target examination</label>
-            <Search className={fieldIcon} aria-hidden="true" />
-            <select
-              id="examType"
-              value={prefs.examType}
-              onChange={(e) => {
-                setPrefs({ ...prefs, examType: e.target.value });
-                setFormError(null);
-                if (e.target.value !== CUSTOM_EXAM_OPTION) setCustomExam('');
-              }}
-              className={fieldClass(!!prefs.examType, isCustomModeActive && prefs.examType === CUSTOM_EXAM_OPTION ? 'border-amber-300 bg-amber-50/50 text-amber-900' : 'border-gray-200')}
-            >
-              <option value="" disabled>Select Target Exam</option>
-              {Object.values(ExamCategory).map(cat => {
-                const catExams = filteredExams.filter(e => e.category === cat);
-                if (catExams.length === 0) return null;
-                return (
-                  <optgroup key={cat} label={cat}>
-                    {catExams.map(exam => <option key={exam.id} value={exam.name}>{exam.name}</option>)}
-                  </optgroup>
-                );
-              })}
-            </select>
-          </div>
+          <SelectMenu id="language" label="Study language" placeholder="Select Language" value={prefs.language}
+            options={LANGUAGES.map(l => ({ value: l, label: l }))} icon={<Globe className={fieldIcon} />} className={fieldClass()}
+            onChange={language => { setPrefs({ ...prefs, language }); setFormError(null); }} />
+          <SelectMenu id="className" label="Current class" placeholder="Select Standard / Class" value={prefs.className}
+            options={CLASSES.map(c => ({ value: c, label: c }))} icon={<BookOpen className={fieldIcon} />} className={fieldClass()}
+            onChange={className => { setPrefs({ ...prefs, className }); setFormError(null); }} />
+          <SelectMenu id="examType" label="Target examination" placeholder="Select Target Exam" value={prefs.examType}
+            options={examOptions} icon={<Search className={fieldIcon} />} onChange={pickExam}
+            className={fieldClass(isCustomModeActive && prefs.examType === CUSTOM_EXAM_OPTION ? 'border-amber-300 bg-amber-50/50 text-amber-900' : 'border-gray-200')} />
         </div>
 
         {(showStateSelection || (showSubject && !isCustomModeActive)) && selectedExam && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {showStateSelection && (
-              <div className="relative min-w-0">
-                <label htmlFor="state" className="sr-only">State focus</label>
-                <Command className={fieldIcon} aria-hidden="true" />
-                <select id="state" value={prefs.state} onChange={(e) => setPrefs({ ...prefs, state: e.target.value })} className={fieldClass(true, 'border-indigo-100 bg-indigo-50/30')}>
-                  {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
-                </select>
-              </div>
+              <SelectMenu id="state" label="State focus" value={prefs.state || ''} options={INDIAN_STATES.map(s => ({ value: s, label: s }))}
+                icon={<Command className={fieldIcon} />} className={fieldClass('border-indigo-100 bg-indigo-50/30')}
+                onChange={state => setPrefs({ ...prefs, state })} />
             )}
             {showSubject && !isCustomModeActive && (
-              <div className="relative min-w-0">
-                <label htmlFor="subject" className="sr-only">Subject focus</label>
-                <Command className={fieldIcon} aria-hidden="true" />
-                <select id="subject" value={prefs.subject} onChange={(e) => setPrefs({ ...prefs, subject: e.target.value })} className={fieldClass(true, 'border-indigo-100 bg-indigo-50/30')}>
-                  {selectedExam.subjects.map(sub => <option key={sub} value={sub}>{sub}</option>)}
-                  {selectedExam.subjects.length > 1 && <option value={`Combined (${selectedExam.subjects.join(', ')})`}>Combined Syllabus Paper</option>}
-                </select>
-              </div>
+              <SelectMenu id="subject" label="Subject focus" value={prefs.subject || ''}
+                options={[...selectedExam.subjects.map(s => ({ value: s, label: s })),
+                  ...(selectedExam.subjects.length > 1 ? [{ value: `Combined (${selectedExam.subjects.join(', ')})`, label: 'Combined Syllabus Paper' }] : [])]}
+                icon={<Command className={fieldIcon} />} className={fieldClass('border-indigo-100 bg-indigo-50/30')}
+                onChange={subject => setPrefs({ ...prefs, subject })} />
             )}
           </div>
         )}

@@ -65,6 +65,8 @@ export interface SyllabusData {
   totalQuestions?: string;
   duration?: string;
   negativeMarking?: string;
+  /** Official marks for a right answer and marks lost for a wrong one (0 when there is no negative marking). */
+  marking?: { correct: number; wrong: number };
   cutoff?: string;
   examPattern?: string;
   rankAnalysis?: string;

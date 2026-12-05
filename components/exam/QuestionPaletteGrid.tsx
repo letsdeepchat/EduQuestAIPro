@@ -48,9 +48,9 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
   const answeredCount = sections.reduce((n, s) => n + s.questions.filter(q => answers[q.id] !== undefined).length, 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="All questions">
+    <div className="fixed inset-0 z-50 box-border flex w-full max-w-[100vw] items-end justify-center overflow-x-hidden p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label="All questions">
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-900/40" />
-      <div className="relative flex max-h-[80vh] w-full max-w-3xl flex-col rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
+      <div className="menu-in relative box-border flex max-h-[80vh] w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
         <div className="flex items-center justify-between px-5 pb-2 pt-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">All questions</h2>
@@ -67,7 +67,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
             </span>
           ))}
         </div>
-        <div className="flex-1 overflow-y-auto px-5 pb-4">
+        <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 pb-4">
           {sections.map(s => {
             const empty = Math.max(0, s.planned - s.questions.length);
             return (
@@ -83,7 +83,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
                         onClick={() => onJump(q.id)}
                         aria-label={`Question ${s.offset + i + 1}`}
                         aria-current={q.id === currentId ? 'true' : undefined}
-                        className={`flex aspect-square items-center justify-center rounded-xl text-[13px] font-semibold ${CELL[st]}`}
+                        className={`flex aspect-square items-center justify-center rounded-lg text-[13px] font-semibold ${CELL[st]}`}
                       >
                         {s.offset + i + 1}
                       </button>
@@ -93,7 +93,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
                     <span
                       key={`e${k}`}
                       aria-label={`Question ${s.offset + s.questions.length + k + 1} ${loadingBySection[s.name] ? 'loading' : 'not available'}`}
-                      className={`flex aspect-square items-center justify-center rounded-xl border border-dashed border-slate-200 text-[13px] text-slate-300 ${loadingBySection[s.name] ? 'animate-pulse' : ''}`}
+                      className={`flex aspect-square items-center justify-center rounded-lg border border-dashed border-slate-200 text-[13px] text-slate-300 ${loadingBySection[s.name] ? 'animate-pulse' : ''}`}
                     >
                       {s.offset + s.questions.length + k + 1}
                     </span>
@@ -104,7 +104,7 @@ export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, mar
           })}
         </div>
         <div className="border-t border-slate-100 px-5 py-3">
-          <button type="button" onClick={onSubmit} className="h-12 w-full rounded-2xl bg-slate-900 text-[15px] font-semibold text-white active:bg-slate-800">
+          <button type="button" onClick={onSubmit} className="h-12 w-full rounded-lg bg-slate-900 text-[15px] font-semibold text-white active:bg-slate-800">
             Submit exam
           </button>
         </div>

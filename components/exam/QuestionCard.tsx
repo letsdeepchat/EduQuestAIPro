@@ -17,6 +17,8 @@ interface QuestionCardProps {
   onSelect?: (index: number) => void;
   /** For drawing a figure on demand. */
   prefs?: UserPreferences;
+  /** Per-question countdown, shown after the difficulty pill. */
+  timer?: React.ReactNode;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -67,7 +69,7 @@ AssertionReasonBlock.displayName = 'AssertionReasonBlock';
  * One question, whatever its type: passage, assertion-reason, numerical,
  * step-by-step or plain MCQ. The AI only supplies the data; layout is fixed.
  */
-export const QuestionCard = memo(({ question, number, mode, selected, onSelect, prefs }: QuestionCardProps) => {
+export const QuestionCard = memo(({ question, number, mode, selected, onSelect, prefs, timer }: QuestionCardProps) => {
   const answered = selected !== null && selected !== undefined;
   const reveal = mode === 'review' || (mode === 'practice' && answered);
   const locked = mode === 'review' || (mode === 'practice' && answered);
@@ -77,13 +79,14 @@ export const QuestionCard = memo(({ question, number, mode, selected, onSelect, 
 
   return (
     <article className="space-y-4" aria-labelledby={`q-${question.id}`}>
-      {(kindLabel || question.difficulty || question.revision) && (
+      {(kindLabel || question.difficulty || question.revision || timer) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {question.revision && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-semibold text-amber-800">Revision · from past mistakes</span>}
+          {question.revision && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-semibold text-amber-800" title="From your past mistakes">Revision</span>}
           {kindLabel && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[13px] font-semibold text-indigo-700">{kindLabel}</span>}
           {question.difficulty && (
             <span className={`rounded-full px-2.5 py-1 text-[13px] font-semibold ${DIFFICULTY[difficulty] || 'bg-slate-100 text-slate-600'}`}>{question.difficulty}</span>
           )}
+          {timer}
         </div>
       )}
 

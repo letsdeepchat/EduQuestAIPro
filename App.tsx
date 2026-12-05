@@ -643,6 +643,7 @@ const App: React.FC = () => {
             score={lastResult.score}
             total={lastResult.total}
             syllabus={syllabus}
+            wrong={isMockTest && reviewData ? reviewData.userAnswers.filter(a => a !== null && a !== undefined).length - lastResult.score : undefined}
             examType={prefs?.examType}
             topicName={reviewData?.topicName || selectedTopic?.name}
             subject={reviewData?.subject || selectedTopic?.section}

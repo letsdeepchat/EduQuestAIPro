@@ -58,7 +58,7 @@ describe('Review & Solutions screen', () => {
     fireEvent.click(screen.getByRole('button', { name: /All Questions/ }));
     expect(screen.getAllByRole('article', { name: /^Question \d+$/ })).toHaveLength(4);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /PDF Report/ })); });
-    expect(downloadReviewPdf).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ score: 1, total: 4, accuracy: 25 }));
+    expect(downloadReviewPdf).toHaveBeenCalledWith(expect.objectContaining({ score: 1, total: 4, accuracy: 25 }));
   });
 });
 

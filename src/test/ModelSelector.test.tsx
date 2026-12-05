@@ -2,10 +2,12 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ModelSelector from '../../components/ModelSelector';
 import React from 'react';
+import { choose, menuValue } from './selectMenu';
 
 describe('AI Core (ModelSelector)', () => {
   const okResponse = () => new Response('{"data":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-  const pick = (provider: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Select Provider' }), { target: { value: provider } });
+  const NAMES: Record<string, RegExp> = { openrouter: /^OpenRouter/, google: /^Google Gemini/, openai: /^OpenAI/, anthropic: /^Anthropic Claude|^Claude/ };
+  const pick = (provider: string) => choose('Select Provider', NAMES[provider]);
   const keyBox = () => screen.getByPlaceholderText(/Paste your/i);
   const save = () => fireEvent.click(screen.getByRole('button', { name: /Start with these keys|Save and continue/ }));
 
@@ -20,18 +22,20 @@ describe('AI Core (ModelSelector)', () => {
   it('shows one provider at a time, OpenRouter first, with only its steps, link and masked key', () => {
     render(<ModelSelector onSelect={() => {}} />);
     expect(screen.getByRole('heading', { name: 'Configure AI Core' })).toBeInTheDocument();
-    const select = screen.getByRole('combobox', { name: 'Select Provider' }) as HTMLSelectElement;
-    expect(Array.from(select.options).map(o => o.value)).toEqual(['openrouter', 'google', 'openai', 'anthropic']);
-    expect(select.value).toBe('openrouter');
+    expect(menuValue('Select Provider')).toBe('openrouter');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Select Provider' }));
+    const names = within(screen.getByRole('listbox', { name: 'Select Provider' })).getAllByRole('option').map(o => o.textContent);
+    expect(names.map(n => n?.split(' · ')[0])).toEqual(['OpenRouter', 'Google Gemini', 'OpenAI', expect.stringMatching(/Claude/)]);
+    fireEvent.keyDown(screen.getByRole('listbox', { name: 'Select Provider' }), { key: 'Escape' });
     expect(screen.getAllByPlaceholderText(/Paste your/i)).toHaveLength(1);
     expect(keyBox()).toHaveAttribute('type', 'password');
     expect(keyBox()).not.toHaveAttribute('maxLength');
     expect(screen.getByText(/Free models only, NVIDIA Nemotron first/)).toBeInTheDocument();
-    expect((screen.getByRole('combobox', { name: 'OpenRouter model' }) as HTMLSelectElement).value).toBe('nvidia/nemotron-3.5-super-vl:free');
+    expect(menuValue('OpenRouter model')).toBe('nvidia/nemotron-3.5-super-vl:free');
     pick('google');
     expect(screen.getByPlaceholderText(/Paste your Google Gemini/i)).toBeInTheDocument();
     expect(screen.queryByText(/Free models only, NVIDIA Nemotron first/)).toBeNull();
-    expect((screen.getByRole('combobox', { name: 'Gemini model' }) as HTMLSelectElement).value).toBe('gemini-3-flash-preview');
+    expect(menuValue('Gemini model')).toBe('gemini-3-flash-preview');
   });
 
   it('reveals a key only with the eye toggle', () => {
@@ -107,8 +111,8 @@ describe('AI Core (ModelSelector)', () => {
     localStorage.setItem('edu_quest_ai_config', JSON.stringify({ provider: 'anthropic', model: 'claude-sonnet-5-5' }));
     localStorage.setItem('edu_quest_all_keys', JSON.stringify({ anthropic: 'ant-test-key' }));
     render(<ModelSelector onSelect={() => {}} />);
-    expect((screen.getByRole('combobox', { name: 'Select Provider' }) as HTMLSelectElement).value).toBe('anthropic');
-    expect((screen.getByRole('combobox', { name: 'Claude model' }) as HTMLSelectElement).value).toBe('claude-sonnet-5-5');
+    expect(menuValue('Select Provider')).toBe('anthropic');
+    expect(menuValue('Claude model')).toBe('claude-sonnet-5-5');
     expect(screen.getByDisplayValue('ant-test-key')).toHaveAttribute('type', 'password');
   });
 
@@ -165,8 +169,8 @@ describe('AI Core (ModelSelector)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Failover order/ }));
     const items = () => screen.getByRole('list', { name: 'Failover order' }).querySelectorAll('li');
     const before = items().length;
-    fireEvent.change(screen.getByRole('combobox', { name: 'Provider to add' }), { target: { value: 'anthropic' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Model to add' }), { target: { value: 'claude-opus-5-5' } });
+    choose('Provider to add', 'Claude');
+    choose('Model to add', 'Claude Opus 5.5');
     fireEvent.click(screen.getByRole('button', { name: 'Add model to the order' }));
     expect(items()).toHaveLength(before + 1);
     expect(items()[before].textContent).toMatch(/Claude Opus 5\.5/);

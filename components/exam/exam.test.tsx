@@ -7,6 +7,8 @@ import { ExamPaperView } from './ExamPaperView';
 import { explanationFlavour } from './ReasoningExplanationDrawer';
 import { layoutPaper } from './paperLayout';
 import type { Question, UserPreferences } from '../../types';
+import { choose, menuValue } from '../../src/test/selectMenu';
+import { timerTone } from './ExamToolbar';
 
 const q = (over: Partial<Question> = {}): Question => ({
   id: over.id || 'q1',
@@ -96,7 +98,10 @@ describe('ExamPaperView', () => {
     setup();
     expect(screen.getByText('Mock')).toBeInTheDocument();
     expect(screen.getByText('Q 1/2')).toBeInTheDocument();
-    expect(screen.getByRole('timer')).toHaveTextContent('10:00');
+    expect(screen.getByRole('timer', { name: 'Time left' })).toHaveTextContent('10:00');
+    // 10 minutes for 2 questions: 5 minutes each, beside the difficulty pill.
+    expect(screen.getByRole('timer', { name: 'Time for this question' })).toHaveTextContent('05:00');
+    expect(menuValue('Question language')).toBe('English');
     expect(screen.getByRole('button', { name: /Previous/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Mark for Review/ })).toBeInTheDocument();
     expect(screen.queryByText(/gemini|openrouter|api key/i)).not.toBeInTheDocument();
@@ -156,21 +161,22 @@ describe('sections', () => {
     expect(paper.entries.map(e => `${e.question.id}:${e.number}`)).toEqual(['a1:1', 'b1:4']);
   });
 
-  it('switches sections from the tabs, even before a section has questions', () => {
+  it('switches sections from the dropdown, even before a section has questions', () => {
     const props = {
       title: 'Mock', mode: 'exam' as const, sections: plan, pending: 2, failed: 0, onRetryFailed: () => {},
       durationSeconds: 600, prefs, onSubmit: () => {}, onExit: () => {},
     };
     const { rerender } = render(<ExamPaperView {...props} questions={[A1, A2]} bySection={{ GK: { pending: 2, failed: 0 } }} />);
-    expect(screen.getByRole('tab', { name: /Maths/ })).toHaveAttribute('aria-selected', 'true');
+    expect(menuValue('Section')).toBe('Maths');
+    expect(screen.getByRole('combobox', { name: 'Section' })).toHaveTextContent(/Maths\s*· 0\/3/);
     expect(screen.getByText('Q 1/5')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /GK/ }));
+    choose('Section', /^GK · writing/);
     expect(screen.getByText(/Writing GK questions/)).toBeInTheDocument();
     // GK questions arrive: the waiting tab shows them straight away, numbered from 4.
     rerender(<ExamPaperView {...props} questions={[A1, A2, B1]} bySection={{ GK: { pending: 1, failed: 0 } }} />);
     expect(screen.getByText('Capital of France?')).toBeInTheDocument();
     expect(screen.getByText('Q 4/5')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /Maths/ }));
+    choose('Section', /^Maths/);
     expect(screen.getByText('Algebra one?')).toBeInTheDocument();
   });
 
@@ -178,7 +184,42 @@ describe('sections', () => {
     const onSectionFocus = vi.fn();
     render(<ExamPaperView title="Mock" mode="exam" sections={plan} questions={[A1, B1]} pending={2} failed={0} onRetryFailed={() => {}}
       onSectionFocus={onSectionFocus} durationSeconds={600} prefs={prefs} onSubmit={() => {}} onExit={() => {}} />);
-    fireEvent.click(screen.getByRole('tab', { name: /GK/ }));
+    choose('Section', /^GK/);
     expect(onSectionFocus).toHaveBeenLastCalledWith('GK');
+  });
+});
+
+describe('per-question timer', () => {
+  it('is neutral above half time, yellow at half or less and red under 10 seconds', () => {
+    expect(timerTone(31, 60)).toContain('slate');
+    expect(timerTone(30, 60)).toContain('amber');
+    expect(timerTone(10, 60)).toContain('amber');
+    expect(timerTone(9, 60)).toContain('rose');
+  });
+
+  it('counts down and keeps the time already spent on a question', () => {
+    vi.useFakeTimers();
+    const onSubmit = vi.fn();
+    render(<ExamPaperView title="Mock" mode="exam" sections={[{ name: '', planned: 2 }]} questions={[q(), q({ id: 'q2', text: 'Second question?' })]}
+      pending={0} failed={0} onRetryFailed={() => {}} durationSeconds={120} prefs={prefs} onSubmit={onSubmit} onExit={() => {}} />);
+    const timer = () => screen.getByRole('timer', { name: 'Time for this question' });
+    expect(timer()).toHaveTextContent('01:00');
+    act(() => { vi.advanceTimersByTime(31000); });
+    expect(timer()).toHaveTextContent('00:29');
+    expect(timer().className).toContain('amber');
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(timer()).toHaveTextContent('01:00');
+    fireEvent.click(screen.getByRole('button', { name: /Previous/ }));
+    expect(timer()).toHaveTextContent('00:29');
+    act(() => { vi.advanceTimersByTime(21000); });
+    expect(timer()).toHaveTextContent('00:08');
+    expect(timer().className).toContain('rose');
+    vi.useRealTimers();
+  });
+
+  it('labels revision questions with a short tag', () => {
+    render(<QuestionCard mode="exam" selected={null} question={q({ revision: true })} />);
+    expect(screen.getByText('Revision')).toBeInTheDocument();
+    expect(screen.queryByText(/from past mistakes/)).not.toBeInTheDocument();
   });
 });

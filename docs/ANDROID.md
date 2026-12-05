@@ -211,6 +211,36 @@ at 320, 360 and 412 px.
   correct option (no "None of these" / "All of these"), and to write like an
   experienced paper-setter.
 
+## Exam screen and report (1.0.11)
+
+- **Official pattern**: the syllabus gives each section's official question
+  count, the total, the duration and the marking (`marksPerCorrect`,
+  `marksPerWrong`). `planExam` uses the section counts, shares the stated total
+  among sections without one, and caps a paper at 200 questions at the same
+  pace. The result screen shows marks under the official scheme.
+- **Batches**: 2 starter questions per section first, then 10 per request, so a
+  100-question paper takes about 16 requests and a 200-question paper about 24
+  (OpenRouter's free tier allows 50 a day).
+- **Toolbar**: a section dropdown (with answered / planned counts) replaces the
+  scrolling section tabs, next to a question-language dropdown. Switching
+  language translates the question on screen and the next few in one request
+  (`services/translate.ts`); translations are cached on the device, so going
+  back and forth never asks again. Answers are kept by option position.
+- **Per-question timer** beside the difficulty pill: the paper's time divided by
+  its questions (a minute when unknown), neutral above half, yellow at half or
+  less, red under 10 seconds. Time already spent on a question is kept.
+  The revision badge now reads "Revision".
+- **Dropdowns and popups**: every list opens in `components/ui/SelectMenu`
+  (8px corners, search for long lists, keyboard support) instead of the
+  native picker; sheets and dialogs float with 8px corners; the lite shell sets
+  `android:dialogCornerRadius` to 8dp for system dialogs (Android 9+).
+- **PDF report** (`components/review/reviewPdf.ts`): drawn page by page on a
+  canvas in the app's colours (banner, score / accuracy / correct / wrong /
+  skipped cards, section badges, green and red answers, solution blocks), using
+  the device's fonts so every language prints. The old version captured the
+  page with html2canvas, which cannot read the theme's `oklch()` colours and
+  fell back to a black-and-white text PDF.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

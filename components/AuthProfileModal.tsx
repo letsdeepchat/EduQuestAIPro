@@ -47,7 +47,7 @@ export const AuthProfileModal: React.FC<AuthProfileModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-[2.5rem] p-8 max-w-md w-full shadow-2xl border border-gray-100 relative overflow-hidden space-y-6">
+      <div className="bg-white rounded-lg p-8 max-w-md w-full shadow-2xl border border-gray-100 relative overflow-hidden space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">

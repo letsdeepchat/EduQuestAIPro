@@ -107,7 +107,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-[2.5rem] max-w-2xl w-full p-6 md:p-8 text-white shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-slate-900 border border-slate-700/80 rounded-lg max-w-2xl w-full p-6 md:p-8 text-white shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
         
         {/* Glow behind modal */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>

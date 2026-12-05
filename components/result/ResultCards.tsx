@@ -34,16 +34,20 @@ interface ScoreTilesProps {
   percentage: number;
   percentile: number | null;
   percentileLabel: string;
+  /** Marks under the official scheme, when the exam has one. */
+  marks?: { scored: number; max: number; correct: number; wrong: number };
 }
 
+const num = (n: number) => String(Math.round(n * 100) / 100);
+
 const Tile = ({ value, label, tone }: { value: React.ReactNode; label: string; tone: string }) => (
-  <div className={`min-w-0 rounded-2xl border p-3 text-center sm:p-5 ${tone}`}>
+  <div className={`min-w-0 rounded-2xl border px-2 py-3 text-center sm:p-5 ${tone}`}>
     <div className="break-words text-[24px] font-black leading-tight sm:text-4xl">{value}</div>
-    <div className="mt-1 text-[13px] font-black uppercase leading-tight tracking-wider opacity-80">{label}</div>
+    <div className="mt-1 text-[13px] font-bold leading-tight opacity-80 [overflow-wrap:anywhere]">{label}</div>
   </div>
 );
 
-export const ScoreTiles = memo(({ score, total, percentage, percentile, percentileLabel }: ScoreTilesProps) => (
+export const ScoreTiles = memo(({ score, total, percentage, percentile, percentileLabel, marks }: ScoreTilesProps) => (
   <section aria-label="Your score" className="min-w-0 space-y-5 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
     <div className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2 sm:gap-4">
       <Tile value={`${score}/${total}`} label="Score" tone="border-indigo-100 bg-indigo-50 text-indigo-700" />
@@ -54,6 +58,12 @@ export const ScoreTiles = memo(({ score, total, percentage, percentile, percenti
         tone="border-emerald-100 bg-emerald-50 text-emerald-700"
       />
     </div>
+    {marks && (
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+        <span className="text-[14px] font-bold">Marks <span className="text-[18px] font-black tabular-nums">{num(marks.scored)}</span> / {num(marks.max)}</span>
+        <span className="text-[13px] font-medium">+{num(marks.correct)} right{marks.wrong ? `, −${num(marks.wrong)} wrong` : ', no negative marking'}</span>
+      </p>
+    )}
     <div className="space-y-2">
       <div className="flex justify-between px-1 text-[13px] font-black uppercase tracking-widest text-slate-500">
         <span>Progress</span>

@@ -3,6 +3,7 @@ import { ChevronDown, ExternalLink, Eye, EyeOff, Pencil, X } from 'lucide-react'
 import type { AIProvider } from '../../types';
 import type { KeyCheckResult } from '../../services/aiService';
 import { MASK, PROVIDERS, type ProviderInfo } from './providers';
+import { SelectMenu } from '../ui/SelectMenu';
 
 /*
  * Pre-built pieces of the AI Core screen. ModelSelector holds the state;
@@ -108,17 +109,10 @@ export const ProviderSetupCard = memo(({ provider, keys, onProvider, keyValue, e
   return (
     <section className="min-w-0 space-y-4 rounded-3xl border border-[#E5E2DC] bg-white p-4 shadow-[0_1px_2px_rgba(31,30,29,0.04)] sm:p-6">
       <div className="space-y-1.5">
-        <label htmlFor="provider-select" className={LABEL}>Select Provider</label>
-        <select
-          id="provider-select"
-          value={provider.id}
-          onChange={e => onProvider(e.target.value as AIProvider)}
-          className="h-12 w-full rounded-xl border border-[#E5E2DC] bg-white pl-4 text-[15px] font-bold text-[#1F1E1D] outline-none focus:border-indigo-500"
-        >
-          {PROVIDERS.map(p => (
-            <option key={p.id} value={p.id}>{p.name} · {p.badge}{keys[p.id] ? ' ✓' : ''}</option>
-          ))}
-        </select>
+        <p className={LABEL} aria-hidden="true">Select Provider</p>
+        <SelectMenu id="provider-select" label="Select Provider" value={provider.id} onChange={v => onProvider(v as AIProvider)}
+          options={PROVIDERS.map(p => ({ value: p.id, label: `${p.name} · ${p.badge}${keys[p.id] ? ' ✓' : ''}` }))}
+          className="h-12 w-full rounded-xl border border-[#E5E2DC] bg-white pl-4 text-[15px] font-bold text-[#1F1E1D] focus:border-indigo-500" />
       </div>
 
       <div className="flex min-w-0 items-start justify-between gap-3">
@@ -152,16 +146,10 @@ export const ProviderSetupCard = memo(({ provider, keys, onProvider, keyValue, e
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="provider-model" className={LABEL}>{provider.shortName} model</label>
-        <select
-          id="provider-model"
-          value={model}
-          onChange={e => onModel(e.target.value)}
-          className="h-12 w-full rounded-xl border border-[#E5E2DC] bg-white pl-4 text-[14px] font-semibold text-[#1F1E1D] outline-none focus:border-indigo-500"
-        >
-          {!models.some(m => m.id === model) && <option value={model}>{model}</option>}
-          {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
+        <p className={LABEL} aria-hidden="true">{provider.shortName} model</p>
+        <SelectMenu id="provider-model" label={`${provider.shortName} model`} value={model} onChange={onModel}
+          options={[...(models.some(m => m.id === model) ? [] : [{ value: model, label: model }]), ...models.map(m => ({ value: m.id, label: m.name }))]}
+          className="h-12 w-full rounded-xl border border-[#E5E2DC] bg-white pl-4 text-[14px] font-semibold text-[#1F1E1D] focus:border-indigo-500" />
         {modelNote && <p className="text-[13px] leading-snug text-[#5C5A55]">{modelNote}</p>}
       </div>
     </section>

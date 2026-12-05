@@ -230,29 +230,47 @@ describe('planExam', () => {
     const plan = planExam(false, null, 'Algebra');
     expect(plan.total).toBe(10);
     expect(plan.sections).toEqual([{ name: 'Algebra', planned: 10 }]);
-    expect(plan.jobs.map(j => j.count)).toEqual([STARTER_SIZE, 5, 2]);
+    expect(plan.jobs.map(j => j.count)).toEqual([2, 8]);
+    expect(STARTER_SIZE).toBe(2);
+    expect(BATCH_SIZE).toBe(10);
     expect(plan.jobs[0].starter).toBe(true);
   });
 
   it('mock tests ask for starter questions in every section first, then fill each section', () => {
     const plan = planExam(true, {
       title: 'T', examInfo: '', duration: '1 hour',
-      sections: [{ name: 'Maths', icon: '', description: '', topics: [], questionCount: 12 }, { name: 'GK', icon: '', description: '', topics: [], questionCount: 3 }],
+      sections: [{ name: 'Maths', icon: '', description: '', topics: [], questionCount: 22 }, { name: 'GK', icon: '', description: '', topics: [], questionCount: 3 }],
     });
-    expect(plan.total).toBe(15);
+    expect(plan.total).toBe(25);
     expect(plan.durationSeconds).toBe(3600);
-    expect(plan.sections).toEqual([{ name: 'Maths', planned: 12 }, { name: 'GK', planned: 3 }]);
+    expect(plan.sections).toEqual([{ name: 'Maths', planned: 22 }, { name: 'GK', planned: 3 }]);
     expect(plan.jobs).toEqual([
-      { section: 'Maths', count: 3, starter: true }, { section: 'GK', count: 3, starter: true },
-      { section: 'Maths', count: 5 }, { section: 'Maths', count: 4 },
+      { section: 'Maths', count: 2, starter: true }, { section: 'GK', count: 2, starter: true },
+      { section: 'Maths', count: 10 }, { section: 'Maths', count: 10 }, { section: 'GK', count: 1 },
     ]);
     expect(plan.jobs.every(j => j.count <= BATCH_SIZE)).toBe(true);
   });
 
-  it('caps very long papers and keeps the same time per question', () => {
-    const plan = planExam(true, { title: 'T', examInfo: '', totalQuestions: '200', duration: '200 minutes', sections: [] });
-    expect(plan.total).toBe(100);
-    expect(plan.durationSeconds).toBe(100 * 60);
+  it('follows the official question count, not a fixed 35', () => {
+    const sec = (name: string, questionCount?: number) => ({ name, icon: '', description: '', topics: [], questionCount });
+    const imo = planExam(true, { title: 'IMO', examInfo: '', totalQuestions: '35', duration: '60 minutes', sections: [sec('Logical Reasoning', 10), sec('Mathematical Reasoning', 10), sec('Everyday Mathematics', 10), sec("Achievers' Section", 5)] });
+    expect(imo.total).toBe(35);
+    const neet = planExam(true, { title: 'NEET', examInfo: '', totalQuestions: '180', duration: '3 hours 20 minutes', sections: [sec('Physics', 45), sec('Chemistry', 45), sec('Biology', 90)] });
+    expect(neet.total).toBe(180);
+    expect(neet.durationSeconds).toBe(200 * 60);
+    // Sections without a count share what the stated total leaves.
+    const upsc = planExam(true, { title: 'UPSC', examInfo: '', totalQuestions: '100', duration: '2 hours', sections: [sec('History', 20), sec('Polity'), sec('Economy'), sec('Geography')] });
+    expect(upsc.sections.map(s => s.planned)).toEqual([20, 26, 26, 26]);
+    // 200 questions fit in about 20 requests plus one starter per section.
+    const bank = planExam(true, { title: 'Bank', examInfo: '', totalQuestions: '200', duration: '120 minutes', sections: [sec('Reasoning', 50), sec('English', 50), sec('Quant', 50), sec('GA', 50)] });
+    expect(bank.total).toBe(200);
+    expect(bank.jobs.length).toBeLessThanOrEqual(24);
+  });
+
+  it('caps very long papers at 200 and keeps the same time per question', () => {
+    const plan = planExam(true, { title: 'T', examInfo: '', totalQuestions: '300', duration: '300 minutes', sections: [] });
+    expect(plan.total).toBe(200);
+    expect(plan.durationSeconds).toBe(200 * 60);
   });
 });
 

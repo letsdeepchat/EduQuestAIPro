@@ -33,20 +33,20 @@ export const ScoreSummaryView = memo(({ open, tally, showScore, loadingMore, onC
   if (notLoaded > 0) rows.push([loadingMore ? 'Still loading' : 'Not loaded', notLoaded, 'text-slate-500']);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Submit exam">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:items-center" role="dialog" aria-modal="true" aria-label="Submit exam">
       <button type="button" aria-label="Close" onClick={onCancel} className="absolute inset-0 bg-slate-900/40" />
-      <div className="relative w-full max-w-md rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl">
+      <div className="menu-in relative w-full max-w-md rounded-lg bg-white p-5 shadow-2xl">
         <h2 className="text-lg font-semibold text-slate-900">Submit exam?</h2>
         <p className="mt-1 text-[13px] text-slate-500">You can't change answers after submitting.</p>
 
         {showScore && tally.correct !== undefined && (
-          <div className="mt-4 rounded-2xl bg-indigo-50 px-4 py-3">
+          <div className="mt-4 rounded-lg bg-indigo-50 px-4 py-3">
             <p className="text-[13px] font-medium text-indigo-700">Score so far</p>
             <p className="text-2xl font-bold tabular-nums text-indigo-950">{tally.correct}<span className="text-base font-medium text-indigo-700"> / {tally.answered} answered</span></p>
           </div>
         )}
 
-        <dl className="mt-4 divide-y divide-slate-100 rounded-2xl border border-slate-200">
+        <dl className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">
           {rows.map(([label, value, tone]) => (
             <div key={label} className="flex items-center justify-between px-4 py-3">
               <dt className="text-[14px] text-slate-600">{label}</dt>
@@ -56,10 +56,10 @@ export const ScoreSummaryView = memo(({ open, tally, showScore, loadingMore, onC
         </dl>
 
         <div className="mt-5 grid grid-cols-2 gap-3">
-          <button type="button" onClick={onCancel} className="h-12 rounded-2xl border border-slate-200 text-[15px] font-semibold text-slate-700 active:bg-slate-50">
+          <button type="button" onClick={onCancel} className="h-12 rounded-lg border border-slate-200 text-[15px] font-semibold text-slate-700 active:bg-slate-50">
             Keep going
           </button>
-          <button type="button" onClick={onConfirm} className="h-12 rounded-2xl bg-indigo-600 text-[15px] font-semibold text-white active:bg-indigo-700">
+          <button type="button" onClick={onConfirm} className="h-12 rounded-lg bg-indigo-600 text-[15px] font-semibold text-white active:bg-indigo-700">
             Submit
           </button>
         </div>

@@ -9,7 +9,8 @@ import { QuestionCard } from './QuestionCard';
 import { QuestionPaletteGrid } from './QuestionPaletteGrid';
 import { ScoreSummaryView, ExamTally } from './ScoreSummaryView';
 import { ConfirmSheet } from './ConfirmSheet';
-import { SectionTabs } from './SectionTabs';
+import { ExamToolbar, QuestionTimer } from './ExamToolbar';
+import { useTranslatedQuestion } from './useTranslation';
 import { layoutPaper } from './paperLayout';
 
 export interface ExamSubmission {
@@ -70,6 +71,10 @@ export const ExamPaperView = memo(({
   const deadline = useMemo(() => startedAt.current + durationSeconds * 1000, [durationSeconds]);
   const submitted = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const spent = useRef<Record<string, number>>({});
+  const [language, setLanguage] = useState(prefs.language || 'English');
+  // Official pace: the paper's time shared by its questions (a minute when unknown).
+  const perQuestion = useMemo(() => Math.min(600, Math.max(20, Math.round((durationSeconds / Math.max(1, total || 1)) / 5) * 5 || 60)), [durationSeconds, total]);
 
   const pos = useMemo(() => {
     const i = entries.findIndex(e => e.question.id === currentId);
@@ -78,6 +83,8 @@ export const ExamPaperView = memo(({
   const entry = waitingSection === null ? entries[pos] : undefined;
   const question = entry?.question;
   const currentSection = waitingSection ?? entry?.section ?? '';
+  const upcoming = useMemo(() => entries.slice(pos + 1, pos + 8).map(e => e.question), [entries, pos]);
+  const view = useTranslatedQuestion(prefs, question, upcoming, language);
 
   // Latest values for callbacks that must stay stable (timer, memoised children).
   const live = useRef({ entries, answers, pending, pos, waitingSection, paper, marked, visited });
@@ -216,14 +223,19 @@ export const ExamPaperView = memo(({
         loadingMore={pending > 0}
         progress={total ? number / total : 0}
       />
-      {multiSection && (
-        <SectionTabs sections={paper.sections} current={currentSection} answeredBySection={answeredBySection} loadingBySection={loadingBySection} onSelect={openSection} />
-      )}
+      <ExamToolbar sections={paper.sections} current={currentSection} answeredBySection={answeredBySection} loadingBySection={loadingBySection}
+        onSection={openSection} language={language} onLanguage={setLanguage} />
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         <div className="mx-auto w-full max-w-3xl px-4 py-5">
+          {question && (view.translating || view.error) && (
+            <p role="status" className="mb-3 flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-[13px] font-medium text-indigo-800">
+              {view.translating && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}{view.error || `Translating into ${language}…`}
+            </p>
+          )}
           {question ? (
-            <QuestionCard key={question.id} question={question} number={number} mode={mode} selected={answers[question.id]} onSelect={select} prefs={prefs} />
+            <QuestionCard key={question.id} question={view.question || question} number={number} mode={mode} selected={answers[question.id]} onSelect={select} prefs={prefs}
+              timer={<QuestionTimer id={question.id} limit={perQuestion} spent={spent} />} />
           ) : (
             <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center" role="status">
               {sectionState && sectionState.pending === 0 && sectionState.failed > 0 ? (

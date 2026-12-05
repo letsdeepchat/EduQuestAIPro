@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react';
 import { Question } from '../types';
 import {
-  ReviewEmpty, ReviewFilters, ReviewHeader, ReviewListItem, ReviewPalette, ReviewPrintSheet, ReviewQuestionPanel, ReviewSummary,
+  ReviewEmpty, ReviewFilters, ReviewHeader, ReviewListItem, ReviewPalette, ReviewQuestionPanel, ReviewSummary,
 } from './review/ReviewCards';
 import {
   ReviewFilter, ReviewViewMode, accuracyOf, attemptTrend, filterIndices, nextMistakeIndex, reviewStats, sectionsOf,
@@ -41,7 +41,6 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
   previousAttemptPercentage,
   onBack,
 }) => {
-  const printRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -102,7 +101,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const download = useCallback(async () => {
     setExporting(true);
     try {
-      await downloadReviewPdf(printRef.current, { questions, answers: userAnswers, score, total, accuracy, examType, topicName });
+      await downloadReviewPdf({ questions, answers: userAnswers, score, total, accuracy, examType, topicName });
     } finally {
       setExporting(false);
     }
@@ -113,7 +112,7 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const question = questions[current];
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 pb-16 sm:space-y-6">
+    <div className="mx-auto box-border w-full min-w-0 max-w-[min(100vw,64rem)] space-y-4 overflow-x-hidden pb-16 sm:space-y-6">
       <ReviewHeader
         examType={examType}
         topicName={topicName}
@@ -178,7 +177,6 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
         </button>
       </div>
 
-      <ReviewPrintSheet ref={printRef} questions={questions} answers={userAnswers} score={score} total={total} accuracy={accuracy} examType={examType} topicName={topicName} />
     </div>
   );
 };

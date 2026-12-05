@@ -1,10 +1,11 @@
-import React, { forwardRef, memo } from 'react';
+import React, { memo } from 'react';
 import {
   AlertCircle, ArrowLeft, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, FastForward,
   HelpCircle, Layers, List, Minus, Sparkles, TrendingDown, TrendingUp, Trophy, XCircle,
 } from 'lucide-react';
 import type { Question } from '../../types';
 import { QuestionCard } from '../exam/QuestionCard';
+import { SelectMenu } from '../ui/SelectMenu';
 import { AttemptTrend, ReviewFilter, ReviewStats, ReviewStatus, ReviewViewMode, formatDuration, statusOf } from './reviewModel';
 
 /*
@@ -208,17 +209,12 @@ export const ReviewFilters = memo(({ filter, onFilter, stats, total, sections, s
         ))}
       </div>
       {sections.length > 1 && (
-        <label className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-[13px] font-bold text-slate-500">Section</span>
-          <select
-            value={section}
-            onChange={e => onSection(e.target.value)}
-            className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-[13px] font-semibold text-slate-700 sm:w-auto"
-          >
-            <option value="all">All sections ({sections.length})</option>
-            {sections.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-[13px] font-bold text-slate-500" aria-hidden="true">Section</span>
+          <SelectMenu label="Section" value={section} onChange={onSection}
+            options={[{ value: 'all', label: `All sections (${sections.length})` }, ...sections.map(s => ({ value: s, label: s }))]}
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-2.5 text-[13px] font-semibold text-slate-700 sm:w-64" />
+        </div>
       )}
     </div>
   );
@@ -241,7 +237,7 @@ interface ReviewPaletteProps {
 }
 
 export const ReviewPalette = memo(({ questions, answers, visible, current, shownCount, filter, onJump }: ReviewPaletteProps) => (
-  <section aria-label="Question palette" className="min-w-0 space-y-3 rounded-3xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
+  <section aria-label="Question palette" className="box-border w-full min-w-0 max-w-[100vw] space-y-3 overflow-x-hidden rounded-3xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[13px] font-bold text-slate-600">
       <span className="min-w-0">Question palette · {shownCount}{filter !== 'all' ? ` ${filter}` : ''} of {questions.length}</span>
       <span className="whitespace-nowrap text-slate-400">Q{current + 1} of {questions.length}</span>
@@ -330,57 +326,3 @@ export const ReviewEmpty = memo(({ onBack }: { onBack: () => void }) => (
   </div>
 ));
 
-interface ReviewPrintSheetProps {
-  questions: Question[];
-  answers: (number | null)[];
-  score: number;
-  total: number;
-  accuracy: number;
-  examType?: string;
-  topicName?: string;
-}
-
-/** Off-screen A4-width copy of every question, captured for the PDF report. */
-export const ReviewPrintSheet = forwardRef<HTMLDivElement, ReviewPrintSheetProps>(({ questions, answers, score, total, accuracy, examType, topicName }, ref) => (
-  <div className="absolute left-[-9999px] top-0 overflow-hidden" aria-hidden="true">
-    <div ref={ref} className="w-[800px] space-y-6 bg-white p-8 text-gray-900">
-      <div className="mb-6 flex items-end justify-between border-b-2 border-indigo-600 pb-4">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight text-indigo-700">EduQuestAI Solutions Report</h1>
-          <p className="mt-1 text-xs font-bold text-gray-500">{examType || 'Exam Paper'} {topicName ? `• ${topicName}` : ''}</p>
-        </div>
-        <div className="text-right">
-          <span className="text-lg font-black text-indigo-600">{score} / {total} ({accuracy}%)</span>
-          <p className="mt-0.5 text-[13px] uppercase tracking-widest text-gray-400">Generated {new Date().toLocaleDateString()}</p>
-        </div>
-      </div>
-      {questions.map((q, idx) => {
-        const userAnswer = answers[idx];
-        const status = statusOf(q, userAnswer);
-        return (
-          <div key={q.id || idx} className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-2">
-                <span className="text-sm font-bold text-indigo-600">{idx + 1}.</span>
-                <h3 className="text-sm font-bold leading-snug text-gray-900">{q.text || (q as any).question || ''}</h3>
-              </div>
-              <span className={`rounded-full px-2 py-0.5 text-[13px] font-bold ${status === 'unanswered' ? 'bg-gray-100 text-gray-600' : status === 'correct' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                {status === 'unanswered' ? 'Unanswered' : status === 'correct' ? 'Correct' : 'Incorrect'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {q.options.map((option, optIdx) => (
-                <div key={optIdx} className={`rounded-lg border p-2 ${optIdx === q.correctAnswer ? 'border-green-500 bg-green-50 font-bold text-green-900' : optIdx === userAnswer ? 'border-red-500 bg-red-50 text-red-900' : 'border-gray-100 bg-gray-50 text-gray-700'}`}>
-                  {String.fromCharCode(65 + optIdx)}) {option}
-                </div>
-              ))}
-            </div>
-            {q.explanation && (
-              <div className="rounded border-l-2 border-amber-400 bg-amber-50 p-2.5 text-xs text-amber-900"><span className="font-bold">Explanation: </span>{q.explanation}</div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  </div>
-));
