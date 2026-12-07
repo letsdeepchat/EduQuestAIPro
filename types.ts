@@ -112,6 +112,8 @@ export interface Question {
   concept?: string;
   /** True when written as revision of a concept the student got wrong before. */
   revision?: boolean;
+  /** Set on questions served from the Mistake Repository (revision sets). */
+  mistakeId?: string;
 }
 
 export interface QuizState {

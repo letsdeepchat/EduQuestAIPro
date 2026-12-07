@@ -35,6 +35,19 @@ import {
 } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
+import { StudyHub, type StudyTab } from './components/study/StudyHub';
+import { StudyStrip } from './components/study/StudyStrip';
+import { StreakChip } from './components/study/StreakCard';
+import { RevisionSession } from './components/study/RevisionSession';
+import { RewardBanner, type SessionSummary } from './components/study/RewardBanner';
+import { useStudy, useSyncStatus } from './components/study/useStudy';
+import { logPaperMistakes, gradeRevision } from './services/study/mistakes';
+import { recordSession } from './services/study/gamification';
+import { loadSettings, loadSlots, markDirty, subscribeStudy } from './services/study/store';
+import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
+import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
+import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
+import type { SyncedPrefs } from './services/sync/types';
 
 enum View {
   MODEL_SELECT,
@@ -45,8 +58,16 @@ enum View {
   RESULT,
   REVIEW,
   INTERVIEW,
-  HISTORY
+  HISTORY,
+  STUDY,
+  REVISION
 }
+
+const readLastPrefs = (): SyncedPrefs | null => {
+  try { return JSON.parse(safeGetItem(LAST_PREFS_KEY) || 'null'); } catch { return null; }
+};
+
+const DEFAULT_PREFS: UserPreferences = { language: 'English', className: '', examType: 'General' };
 
 // Add global type for window.aistudio
 declare global {
@@ -126,6 +147,45 @@ const App: React.FC = () => {
   const [localPapers, setLocalPapers] = useState<LocalExamPaper[]>([]);
   useEffect(() => { listLocalPapers().then(setLocalPapers).catch(() => {}); }, []);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+
+  // Study plan: timetable, mistakes/revision, streaks, cloud backup.
+  const [studyTab, setStudyTab] = useState<StudyTab>('today');
+  const [revisionKind, setRevisionKind] = useState<'daily' | 'weekly'>('daily');
+  const [isRevision, setIsRevision] = useState(false);
+  const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<SyncedPrefs | null>(readLastPrefs);
+  const sessionStart = useRef<{ at: number; scheduled: boolean }>({ at: Date.now(), scheduled: false });
+  const [pendingSlot, setPendingSlot] = useState<StudySlot | null>(null);
+  const [syncEngine, setSyncEngine] = useState<SyncEngine | null>(null);
+  const syncStatus = useSyncStatus(syncEngine);
+  const study = useStudy();
+
+  // Cloud sync: after sign-in or a restore, reload what came back.
+  useEffect(() => {
+    let alive = true;
+    initSync(() => {
+      listLocalPapers().then(setLocalPapers).catch(() => {});
+      setTopicProgress(loadTopicProgressFromStorage().progress);
+      setLastPrefs(readLastPrefs());
+    }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  // Any change to the study data: re-arm the alarms and schedule a batched push.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const apply = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        syncAlarms(Object.values(loadSlots()), loadSettings().snoozeMinutes).catch(err => console.warn('Alarm sync failed', err));
+      }, 400);
+    };
+    apply(); // also re-arms after an update or a storage clear + restore
+    const unsub = subscribeStudy(() => { apply(); syncEngineRef.current?.schedulePush(); });
+    return () => { unsub(); if (timer) clearTimeout(timer); };
+  }, []);
+  const syncEngineRef = useRef<SyncEngine | null>(null);
+  useEffect(() => { syncEngineRef.current = syncEngine; }, [syncEngine]);
 
   // Auto-listen to Firebase Auth State changes & sync user profile
   useEffect(() => {
@@ -235,6 +295,13 @@ const App: React.FC = () => {
       aiPriority: loadAIPriority(),
     };
     setPrefs(finalPrefs);
+    const synced: SyncedPrefs = { language: userPrefs.language, className: userPrefs.className, examType: userPrefs.examType, subject: userPrefs.subject, state: userPrefs.state };
+    if (JSON.stringify(synced) !== JSON.stringify(readLastPrefs())) {
+      safeSetItem(LAST_PREFS_KEY, JSON.stringify(synced));
+      setLastPrefs(synced);
+      markDirty('state');
+      syncEngine?.schedulePush();
+    }
 
     // If using Google, ensure API Key is selected
     const isProModel = aiConfig?.model?.toLowerCase()?.includes('pro');
@@ -314,17 +381,87 @@ const App: React.FC = () => {
     }
   };
 
-  const handleStartPractice = (topic: Topic) => {
+  /** Marks when a session starts and whether it is one of the timetable's (for on-time rewards). */
+  const beginSession = (fromReminder = false) => {
+    const at = Date.now();
+    sessionStart.current = { at, scheduled: fromReminder || !!matchScheduledSlot(Object.values(loadSlots()), at) };
+    setSessionSummary(null);
+  };
+
+  const handleStartPractice = (topic: Topic, fromReminder = false) => {
+    beginSession(fromReminder);
+    setIsRevision(false);
     setSelectedTopic(topic);
     setIsMockTest(false);
     setCurrentView(View.QUIZ);
   };
 
-  const handleStartMock = () => {
+  const handleStartMock = (fromReminder = false) => {
+    beginSession(fromReminder);
+    setIsRevision(false);
     setSelectedTopic(undefined);
     setIsMockTest(true);
     setCurrentView(View.QUIZ);
   };
+
+  const handleStartRevision = (kind: 'daily' | 'weekly', fromReminder = false) => {
+    beginSession(fromReminder);
+    setRevisionKind(kind);
+    setIsRevision(true);
+    setIsMockTest(false);
+    setSelectedTopic(undefined);
+    setCurrentView(View.REVISION);
+  };
+
+  const openStudy = (tab: StudyTab = 'today') => {
+    setStudyTab(tab);
+    setCurrentView(View.STUDY);
+  };
+
+  /** Starts a timetable slot's session: revision needs nothing; practice and mock need the syllabus. */
+  const startSlot = (slot: StudySlot, fromReminder = false) => {
+    if (slot.mode === 'revision') { handleStartRevision('daily', fromReminder); return; }
+    if (!syllabus || !prefs) {
+      const base = prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : null);
+      if (base) {
+        setPendingSlot({ ...slot, enabled: fromReminder });
+        handleSetupComplete(base);
+      } else {
+        openStudy('timetable');
+      }
+      return;
+    }
+    if (slot.mode === 'mock') { handleStartMock(fromReminder); return; }
+    const want = (slot.topicId || slot.topic || '').toLowerCase();
+    const sections = syllabus.sections || [];
+    const topic = sections.flatMap(s => s.topics || []).find(t => t.id === slot.topicId || t.name.toLowerCase() === want)
+      || (() => {
+        const sec = sections.find(s => s.name.toLowerCase() === (slot.section || slot.topic).toLowerCase())
+          || sections.find(s => s.name.toLowerCase().includes(want) || want.includes(s.name.toLowerCase()));
+        return sec ? { id: `section-${sec.name}`, name: sec.name, description: `Mixed practice across ${sec.name}`, section: sec.name } : undefined;
+      })();
+    handleStartPractice(topic || { id: `slot-${slot.id}`, name: slot.topic, description: `Scheduled practice: ${slot.topic}`, section: slot.section || slot.topic }, fromReminder);
+  };
+
+  // A slot waiting for the syllabus (opened from a reminder on a cold start).
+  useEffect(() => {
+    if (pendingSlot && syllabus && prefs && currentView === View.DASHBOARD) {
+      const slot = pendingSlot;
+      setPendingSlot(null);
+      startSlot(slot, slot.enabled);
+    }
+  }, [pendingSlot, syllabus, prefs, currentView]);
+
+  // Reminder notification tapped (Start practice): jump straight into the session.
+  const alarmRef = useRef<(a: AlarmAction) => void>(() => {});
+  alarmRef.current = (a: AlarmAction) => {
+    if (currentView === View.QUIZ || currentView === View.REVISION) return; // never interrupt a running test
+    const slot = loadSlots()[a.slotId];
+    if (!slot || slot.deleted) { openStudy('today'); return; }
+    if (a.action === 'open') { openStudy('today'); return; }
+    startSlot(slot, true);
+  };
+  useEffect(() => onAlarmAction(a => alarmRef.current(a)), []);
 
   // Safe topic progress and config hydration
   useEffect(() => {
@@ -413,7 +550,20 @@ const App: React.FC = () => {
     setLocalPapers(prev => [localPaper, ...prev]);
     saveLocalPaper(localPaper).catch(() => {});
 
-    // Update and persist topic mastery
+    // Mistake Repository + streak/badges, then one batched cloud push.
+    const logged = logPaperMistakes(localPaper);
+    const answered = userAnswers.filter(a => a !== null && a !== undefined).length;
+    const reward = recordSession({
+      kind: isMockTest ? 'mock' : 'practice',
+      questions: answered,
+      correct: score,
+      scheduled: sessionStart.current.scheduled,
+    });
+    setSessionSummary({ reward, logged, scheduled: sessionStart.current.scheduled });
+    markDirty('state', `p:${localPaper.id}`);
+    syncEngine?.schedulePush();
+
+    // Update and persist topic mastery (synced with the state document)
     if (selectedTopic) {
       const existing = topicProgress.find(p => p.topicId === selectedTopic.id);
       const newProgress: TopicProgress = {
@@ -481,11 +631,38 @@ const App: React.FC = () => {
     setCurrentView(View.RESULT);
   };
 
+  const handleRevisionComplete = (submission: { questions: Question[]; answers: (number | null)[]; marked: string[]; timeSpentSeconds: number }) => {
+    const outcome = gradeRevision(submission.questions, submission.answers, submission.marked);
+    const reward = recordSession({
+      kind: 'revision',
+      questions: outcome.reviewed,
+      correct: outcome.correct,
+      mastered: outcome.mastered,
+      scheduled: sessionStart.current.scheduled,
+    });
+    setSessionSummary({ reward, revision: outcome, scheduled: sessionStart.current.scheduled });
+    syncEngine?.schedulePush();
+    setLastResult({ score: outcome.correct, total: outcome.reviewed });
+    setReviewData({
+      questions: submission.questions,
+      userAnswers: submission.answers,
+      score: outcome.correct,
+      total: outcome.reviewed,
+      timeSpentSeconds: submission.timeSpentSeconds,
+      topicName: revisionKind === 'daily' ? "Today's revision" : 'Weekly review',
+      section: 'Revision',
+      subject: 'Revision',
+      attemptNumber: 1,
+    });
+    setCurrentView(View.RESULT);
+  };
+
   // Until a key is added, AI Core setup is the only screen: no header navigation, logo stays put.
   const setupLocked = currentView === View.MODEL_SELECT && !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
 
   const handleGoHome = () => {
     if (setupLocked) return;
+    setIsRevision(false);
     setCurrentView(syllabus ? View.DASHBOARD : View.SETUP);
     setSelectedTopic(undefined);
     setIsMockTest(false);
@@ -498,7 +675,9 @@ const App: React.FC = () => {
     setBackButtonHandler(() => {
       switch (currentView) {
         case View.QUIZ:
+        case View.REVISION:
           return window.confirm('Leave this test? Your answers will be lost.') ? (handleGoHome(), true) : true;
+        case View.STUDY:
         case View.RESULT:
         case View.REVIEW:
         case View.INTERVIEW:
@@ -572,11 +751,15 @@ const App: React.FC = () => {
       onOpenHistory={() => setCurrentView(View.HISTORY)}
       hasReviewData={!!reviewData}
       title={syllabus?.title}
-      disableScroll={currentView === View.QUIZ}
-      focusMode={currentView === View.QUIZ}
+      disableScroll={currentView === View.QUIZ || currentView === View.REVISION}
+      focusMode={currentView === View.QUIZ || currentView === View.REVISION}
       user={currentUser}
       onSignIn={handleGoogleSignIn}
       onSignOut={handleSignOut}
+      onOpenStudy={() => openStudy('today')}
+      headerExtra={!setupLocked && currentView !== View.STUDY ? (
+        <StreakChip game={study.game} due={study.due.length} onClick={() => openStudy('today')} />
+      ) : null}
     >
       <ErrorBoundary>
         {storageNotice && (
@@ -592,6 +775,10 @@ const App: React.FC = () => {
           />
         )}
 
+        {(currentView === View.SETUP || currentView === View.DASHBOARD) && !setupLocked && (
+          <StudyStrip onOpen={() => openStudy('today')} />
+        )}
+
         {currentView === View.SETUP && (
           <SetupScreen
             onComplete={handleSetupComplete}
@@ -599,7 +786,7 @@ const App: React.FC = () => {
             errorMessage={error}
             onDismissError={() => setError(null)}
             onRetry={prefs ? () => { clearCooldowns(); handleSetupComplete(prefs); } : undefined}
-            initialValues={prefs || undefined}
+            initialValues={prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : undefined)}
             coreVerified={coreVerified}
           />
         )}
@@ -620,8 +807,8 @@ const App: React.FC = () => {
               prefs={prefs}
               topicProgress={topicProgress}
               researchedAt={researchedAt}
-              onStartPractice={handleStartPractice}
-              onStartMock={handleStartMock}
+              onStartPractice={t => handleStartPractice(t)}
+              onStartMock={() => handleStartMock()}
               onStartInterview={() => setCurrentView(View.INTERVIEW)}
               onOpenHistory={() => setCurrentView(View.HISTORY)}
               onRefresh={() => { clearCooldowns(); handleSetupComplete(prefs, { refresh: true }); }}
@@ -652,16 +839,40 @@ const App: React.FC = () => {
           />
         )}
 
+        {currentView === View.STUDY && (
+          <StudyHub
+            key={studyTab}
+            initialTab={studyTab}
+            examType={prefs?.examType || lastPrefs?.examType}
+            syllabus={syllabus}
+            engine={syncEngine}
+            syncStatus={syncStatus}
+            onBack={handleGoHome}
+            onStartRevision={kind => handleStartRevision(kind)}
+            onStartSlot={slot => startSlot(slot)}
+          />
+        )}
+
+        {currentView === View.REVISION && (
+          <RevisionSession
+            kind={revisionKind}
+            prefs={prefs || { ...DEFAULT_PREFS, ...(lastPrefs || {}) }}
+            onSubmit={(_, sub) => handleRevisionComplete(sub)}
+            onExit={() => openStudy('today')}
+          />
+        )}
+
         {currentView === View.RESULT && lastResult && (
           <ResultScreen
             score={lastResult.score}
             total={lastResult.total}
-            syllabus={syllabus}
+            syllabus={isRevision ? null : syllabus}
             wrong={isMockTest && reviewData ? reviewData.userAnswers.filter(a => a !== null && a !== undefined).length - lastResult.score : undefined}
-            examType={prefs?.examType}
+            examType={isRevision ? undefined : prefs?.examType}
             topicName={reviewData?.topicName || selectedTopic?.name}
             subject={reviewData?.subject || selectedTopic?.section}
-            onRestart={() => setCurrentView(View.QUIZ)}
+            extra={sessionSummary ? <RewardBanner summary={sessionSummary} onOpenStudy={() => openStudy('mistakes')} /> : null}
+            onRestart={() => (isRevision ? handleStartRevision(revisionKind) : (beginSession(), setCurrentView(View.QUIZ)))}
             onGoHome={handleGoHome}
             onReview={() => setCurrentView(View.REVIEW)}
           />
@@ -679,7 +890,7 @@ const App: React.FC = () => {
             attemptNumber={reviewData.attemptNumber}
             previousBestPercentage={reviewData.previousBestPercentage}
             previousAttemptPercentage={reviewData.previousAttemptPercentage}
-            onBack={() => setCurrentView(syllabus ? View.DASHBOARD : View.RESULT)}
+            onBack={() => setCurrentView(isRevision ? View.RESULT : syllabus ? View.DASHBOARD : View.RESULT)}
           />
         )}
 

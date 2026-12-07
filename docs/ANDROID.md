@@ -299,6 +299,102 @@ From the 1.0.12 run on 8 real devices (`browserstack-1.0.12/REPORT.md`):
   the new web bundle, version code 14. It is signed with a new debug key, so
   1.0.12 must be uninstalled before installing it.
 
+## Study plan, revision, streaks and cloud backup (1.0.14)
+
+A **Study plan** screen (header flame chip, the strip above setup and the
+dashboard, or *Study plan* in the desktop header) with five tabs: Today,
+Timetable, Mistakes, Badges, Backup. Everything is local-first: the device
+store (`services/study/store.ts`, small JSON documents in localStorage) is
+what the UI reads, so it is instant and works offline; cloud sync runs behind
+the `SyncBackend` interface (`services/sync/types.ts`).
+
+**Mistake Repository and revision** (`services/study/mistakes.ts`, `srs.ts`)
+
+- Every submitted paper logs each wrong answer and each question the student
+  opened but skipped (never-opened questions are ignored), with the question,
+  solution, concept, section, paper and day. The same question in a later paper
+  maps to the same item (hash of text and options).
+- Pattern analysis groups items by concept: misses, distinct papers and days,
+  lapses, trend (last 14 days vs the 14 before) and a recency-weighted severity.
+  A concept missed in 2+ papers on 2+ days and not yet fixed is **persistent**.
+- Adaptive spaced repetition (SM-2 variant, per-item ease): wrong or skipped =
+  lapse (back tomorrow, ease -0.2); right but marked for review = hard
+  (x1.2, ease -0.15); right = good (2, 6, then x ease days). Persistent
+  weaknesses come back 30% sooner. Three right in a row at 21+ days = mastered.
+  A right answer to a known mistake inside a normal paper also counts as a review.
+- **Daily set**: items due today, ranked by overdue days, lapses, persistence and
+  ease, interleaved across concepts (size 15, topped up from persistent concepts
+  on light days). **Weekly review**: this week's misses plus the worst concepts'
+  open items (up to 30). Sets run on the normal exam screen in practice mode
+  with the stored solutions, so they need no AI key and work offline.
+
+**Timetable and alarms** (`services/study/timetable.ts`, `alarms.ts`,
+`android-lite/.../StudyAlarms.java`)
+
+- Slots: time, repeat (every day, chosen weekdays, every N days from a date),
+  length, and what to do (a syllabus topic or section, a revision set, or a mock).
+- The whole timetable goes to the native `StudyAlarms` plugin, stored in
+  SharedPreferences; each slot's next occurrence is set with
+  `setExactAndAllowWhileIdle` when *Alarms & reminders* is allowed (Android 12+
+  asks; the Timetable tab links to the setting), otherwise
+  `setAndAllowWhileIdle`. On fire the receiver shows a high-priority reminder
+  and arms the following occurrence. `StudyAlarmRearmReceiver` re-arms after
+  reboot, app update, clock or time-zone change and when exact alarms are
+  allowed.
+- The reminder has **Start practice / Start revision / Start mock test** and
+  **Snooze N min** (5 to 60, Timetable tab). Start (or tapping the reminder)
+  opens the app straight into that session: practice finds the topic or section
+  in the cached syllabus (researching it first after a cold start), revision
+  starts today's set. A running test is never interrupted.
+- The Capacitor (Gradle) build has no StudyAlarms plugin and falls back to
+  `@capacitor/local-notifications` (next 6 occurrences per slot); the web app
+  reminds only while the tab is open.
+
+**Streaks and badges** (`services/study/gamification.ts`)
+
+- A day counts when a practice paper, mock or revision set is finished that day.
+  Every 7-day milestone earns a streak freeze (max 2) that bridges one missed day.
+- XP: session base (practice 10, revision 15, mock 25) + 1 per right answer + 2
+  per mastered mistake + 10 for a scheduled session done on time (started from
+  the reminder or within an hour of the slot) + a streak bonus. 20 badges
+  (streaks, revision sets, mistakes mastered, on-time sessions, questions,
+  mocks, a perfect paper). The result screen shows the streak, XP, new badges and
+  what went into the revision deck.
+
+**Cloud backup and sync** (`services/sync/syncEngine.ts`, `firestoreBackend.ts`)
+
+- Firebase Auth email/password (works inside the WebView, unlike popup Google
+  sign-in) and Firestore, owner-only rules (`firestore.rules`):
+  `users/{uid}/sync/state` (profile, exam setup, timetable, streaks, badges,
+  settings, topic progress, attempt list, paper index),
+  `users/{uid}/mistakes/b0..b15` (repository in 16 hash buckets) and
+  `users/{uid}/papers/{id}`. AI keys are never uploaded.
+- Writes mark what changed; one batched commit carries the state doc plus only
+  the dirty buckets and new papers, debounced 20 s, at most one a minute, flushed
+  when the app goes to the background. Start-up reads 1 document, then only the
+  buckets whose revision changed and papers the device lacks. Merges: newest
+  item wins (with tombstones), streak days and badges are unions, progress keeps
+  the best.
+- After "Clear storage" or on a new phone the student signs in (the password
+  field supports autofill) and history, mistakes, timetable (alarms re-armed),
+  streak, badges, progress and exam setup come back.
+- Budget: about 5 reads and 15-20 writes per student per study day, so the
+  Spark free tier (50k reads / 20k writes a day) covers roughly 1,000 daily
+  students. A per-device cap (300 reads, 400 writes, 60 commits a day) stops a
+  runaway client. The global percentile now uses two count queries (1 read per
+  1,000 scores each) cached for 6 hours, instead of downloading up to 1,000
+  score documents per result screen.
+
+### Building the lite APK without Google's servers
+
+When `dl.google.com` is unreachable the SDK pieces can come from Ubuntu
+(`aapt`/`aapt2`, `apksigner`, `zipalign`, `dalvik-exchange`) and Maven Central
+(Robolectric `android-all` jars for the API 35 classes and API 29 framework
+resources). `build.sh` accepts `LITE_JAVAC_RELEASE=1` (compile with
+`--release 8` against a jar without `java.*`) and `LITE_RES_JAR` (framework
+resources to link against). The shell's Java therefore avoids lambdas: Debian's
+`dx` cannot dex `invokedynamic` below API 26.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`
@@ -311,9 +407,10 @@ From the 1.0.12 run on 8 real devices (`browserstack-1.0.12/REPORT.md`):
 
 ## Known limits
 
-- Cloud exam history and Google sign-in are web-only for now (native Google
-  sign-in needs a SHA-1-registered Android OAuth client in the Firebase project).
-  The global percentile still works because it reads Firestore without sign-in.
+- Google sign-in is web-only (native Google sign-in needs a SHA-1-registered
+  Android OAuth client and Play Services); the Android app backs up with an
+  email/password account instead. The Firebase project must have the
+  Email/Password provider enabled and the `firestore.rules` in this repo published.
 - Image generation needs a paid Gemini tier; questions fall back to text only.
 - The natural interviewer voice uses the student's Gemini text-to-speech quota;
   when it runs out the phone's best voice is used instead.

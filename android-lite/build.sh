@@ -19,6 +19,8 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
 PLATFORM="$(ls -d "$SDK"/platforms/android-* | grep -E 'android-[0-9]+$' | sort -V | tail -1)"
 ANDROID_JAR="$PLATFORM/android.jar"
+# Framework resources to link against (default: the platform jar).
+RES_JAR="${LITE_RES_JAR:-$ANDROID_JAR}"
 VERSION_CODE="${APP_VERSION_CODE:-1}"
 VERSION_NAME="${APP_VERSION_NAME:-1.0-lite}"
 echo "build-tools: $BT"
@@ -42,15 +44,20 @@ for d in "$ICONS"/mipmap-*; do cp -r "$d" "$OUT/res/"; done
 cp "$ICONS/values/ic_launcher_background.xml" "$OUT/res/values/"
 
 "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/res.zip"
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$ANDROID_JAR" \
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$RES_JAR" \
   --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" --java "$OUT/gen" \
   --min-sdk-version 24 --target-sdk-version 35 \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   "$OUT/res.zip"
 
 find "$LITE/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 \
-  -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -classpath "$ANDROID_JAR" \
+if [ "${LITE_JAVAC_RELEASE:-}" = "1" ]; then
+  # For an android.jar without java.* (e.g. Robolectric's android-all): JDK 8 API + Android classes.
+  JAVA_TARGET=(--release 8 -classpath "$ANDROID_JAR")
+else
+  JAVA_TARGET=(-source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -classpath "$ANDROID_JAR")
+fi
+javac -nowarn -Xlint:-options -encoding UTF-8 "${JAVA_TARGET[@]}" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 "$BT/d8" --release --min-api 24 --lib "$ANDROID_JAR" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')

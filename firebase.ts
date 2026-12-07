@@ -12,7 +12,8 @@ import {
   doc,
   getDoc,
   setDoc,
-  deleteDoc
+  deleteDoc,
+  getCountFromServer
 } from 'firebase/firestore';
 import { 
   getAuth, 
@@ -249,37 +250,54 @@ export const saveScore = async (examType: string, score: number, total: number, 
 };
 
 /**
- * Global rank percentile calculation
+ * Global rank percentile. Two count queries (billed as 1 read per 1,000
+ * matching scores) instead of downloading up to 1,000 score documents, and
+ * cached per exam and accuracy for 6 hours, so a result screen costs at most
+ * 2 reads of the free daily quota.
  */
-export const getPercentile = async (examType: string, accuracy: number): Promise<number> => {
-  try {
-    const q = query(
-      collection(db, 'scores'),
-      where('examType', '==', examType),
-      orderBy('accuracy', 'desc'),
-      limit(1000)
-    );
-    const snapshot = await getDocs(q);
-    const scores = snapshot.docs.map(doc => doc.data() as ScoreRecord);
-    
-    if (scores.length === 0) {
-      return Math.max(0.1, Math.min(99.9, accuracy));
-    }
+const PERCENTILE_CACHE_KEY = 'eq_percentile_cache';
+const PERCENTILE_TTL = 6 * 60 * 60 * 1000;
 
-    const below = scores.filter(s => s.accuracy < accuracy).length;
-    const same = scores.filter(s => s.accuracy === accuracy).length;
-    
-    const rankPercentile = ((below + same) / scores.length) * 100;
-    const sampleWeight = Math.min(1, scores.length / 50);
-    let percentileValue = (rankPercentile * sampleWeight) + (accuracy * (1 - sampleWeight));
-    
-    if (percentileValue >= 99.9 && accuracy < 100) {
-      percentileValue = 99.8;
+const blendPercentile = (below: number, total: number, accuracy: number): number => {
+  if (total === 0) return Math.max(0.1, Math.min(99.9, accuracy));
+  const rankPercentile = (below / total) * 100;
+  const sampleWeight = Math.min(1, total / 50);
+  let value = rankPercentile * sampleWeight + accuracy * (1 - sampleWeight);
+  if (value >= 99.9 && accuracy < 100) value = 99.8;
+  return Math.max(0.1, Math.min(99.9, value));
+};
+
+export const getPercentile = async (examType: string, accuracy: number): Promise<number> => {
+  const cacheKey = `${examType.toLowerCase()}|${Math.round(accuracy)}`;
+  let cache: Record<string, { v: number; at: number }> = {};
+  try { cache = JSON.parse(localStorage.getItem(PERCENTILE_CACHE_KEY) || '{}'); } catch { /* fresh */ }
+  const hit = cache[cacheKey];
+  if (hit && Date.now() - hit.at < PERCENTILE_TTL) return hit.v;
+  const remember = (v: number) => {
+    try {
+      const fresh = Object.fromEntries(Object.entries(cache).filter(([, e]) => Date.now() - e.at < PERCENTILE_TTL).slice(-40));
+      fresh[cacheKey] = { v, at: Date.now() };
+      localStorage.setItem(PERCENTILE_CACHE_KEY, JSON.stringify(fresh));
+    } catch { /* storage full */ }
+    return v;
+  };
+  try {
+    const scores = collection(db, 'scores');
+    const [all, atOrBelow] = await Promise.all([
+      getCountFromServer(query(scores, where('examType', '==', examType))),
+      getCountFromServer(query(scores, where('examType', '==', examType), where('accuracy', '<=', accuracy))),
+    ]);
+    return remember(blendPercentile(atOrBelow.data().count, all.data().count, accuracy));
+  } catch (countError) {
+    // Older SDK or missing index: the original sampled query, smaller.
+    try {
+      const q = query(collection(db, 'scores'), where('examType', '==', examType), orderBy('accuracy', 'desc'), limit(200));
+      const snapshot = await getDocs(q);
+      const list = snapshot.docs.map(d => d.data() as ScoreRecord);
+      return remember(blendPercentile(list.filter(s => s.accuracy <= accuracy).length, list.length, accuracy));
+    } catch (error) {
+      console.error("Error fetching ranking:", error);
+      return 0;
     }
-    
-    return Math.max(0.1, Math.min(99.9, percentileValue));
-  } catch (error) {
-    console.error("Error fetching ranking:", error);
-    return 0;
   }
 };

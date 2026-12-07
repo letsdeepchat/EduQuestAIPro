@@ -23,6 +23,25 @@ service cloud.firestore {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId);
       allow delete: if false;
+
+      // Cloud backup and sync (services/sync): only the signed-in student
+      // reads or writes their own data.
+      //   sync/state        profile, timetable, streaks, badges, progress
+      //   mistakes/b0..b15  the Mistake Repository in 16 buckets
+      //   papers/{id}       finished papers with answers and solutions
+      match /sync/{docId} {
+        allow read, write: if isOwner(userId) && docId == 'state';
+      }
+      match /mistakes/{bucket} {
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && bucket.matches('b([0-9]|1[0-5])');
+      }
+      match /papers/{paperId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.questions is list
+          && request.resource.data.questions.size() <= 250;
+      }
     }
 
     // Full attempted exam papers and user test history

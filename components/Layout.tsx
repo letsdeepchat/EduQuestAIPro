@@ -23,6 +23,10 @@ interface LayoutProps {
   user: UserProfile | null;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
+  /** Opens the Study plan (timetable, revision, streaks, backup). */
+  onOpenStudy?: () => void;
+  /** Shown in the header on every screen (the streak chip). */
+  headerExtra?: React.ReactNode;
 }
 
 const Layout: React.FC<LayoutProps> = ({ 
@@ -37,7 +41,9 @@ const Layout: React.FC<LayoutProps> = ({
   focusMode,
   user,
   onSignIn,
-  onSignOut
+  onSignOut,
+  onOpenStudy,
+  headerExtra
 }) => {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
@@ -62,6 +68,11 @@ const Layout: React.FC<LayoutProps> = ({
                 <button onClick={onGoHome} className="text-gray-600 hover:text-indigo-600 text-xs font-bold transition-colors">
                   Dashboard
                 </button>
+                {onOpenStudy && (
+                  <button onClick={onOpenStudy} className="text-gray-600 hover:text-indigo-600 text-xs font-bold transition-colors">
+                    Study plan
+                  </button>
+                )}
                 {onOpenHistory && (
                   <button 
                     onClick={onOpenHistory} 
@@ -82,6 +93,7 @@ const Layout: React.FC<LayoutProps> = ({
                 </button>
               </nav>}
 
+              {headerExtra}
               {/* User Account / API Key Status pill */}
               {user ? (
                 <div className="flex items-center gap-2">
@@ -129,7 +141,7 @@ const Layout: React.FC<LayoutProps> = ({
 
       <footer className="bg-[#FAF9F6] border-t border-[#E5E2DC] py-2 shrink-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-[#75716A] text-[13px] font-medium">
-          Your keys and practice history stay on this device.
+          Your AI keys stay on this device. Sign in under Study plan → Backup to keep your progress safe.
         </div>
       </footer>
 

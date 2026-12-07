@@ -18,6 +18,8 @@ interface ResultScreenProps {
   onRestart: () => void;
   onGoHome: () => void;
   onReview: () => void;
+  /** Streak, XP and badges from this session (study plan). */
+  extra?: React.ReactNode;
 }
 
 const ResultScreen: React.FC<ResultScreenProps> = ({ 
@@ -30,7 +32,8 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
   subject,
   onRestart, 
   onGoHome, 
-  onReview 
+  onReview,
+  extra
 }) => {
   const [percentile, setPercentile] = useState<number>(0);
   const [loadingPercentile, setLoadingPercentile] = useState(true);
@@ -60,6 +63,7 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
   return (
     <div className="mx-auto w-full min-w-0 max-w-4xl space-y-6 py-4 sm:space-y-8 sm:py-8">
       <ResultHero percentage={percentage} topicName={topicName} />
+      {extra}
 
       <div className="grid min-w-0 gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <ScoreTiles

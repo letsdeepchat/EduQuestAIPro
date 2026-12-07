@@ -92,6 +92,10 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingWebAudio;
     private JSONObject pendingSpeech;
     private final ArrayList<JSONObject> backButtonListeners = new ArrayList<>();
+    /** StudyAlarms 'alarmAction' listeners from the web app. */
+    private final ArrayList<JSONObject> alarmListeners = new ArrayList<>();
+    /** A reminder that opened the app before the web app was listening. */
+    private JSONObject pendingAlarmAction;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,8 +123,8 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new LocalAssetClient());
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
-            public void onPermissionRequest(PermissionRequest request) {
-                runOnUiThread(() -> grantMicrophone(request));
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(new Runnable() { @Override public void run() { grantMicrophone(request); } });
             }
 
             @Override
@@ -135,10 +139,13 @@ public class MainActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(i.left, i.top, i.right, i.bottom);
-                return WindowInsets.CONSUMED;
+            root.setOnApplyWindowInsetsListener(new android.view.View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(android.view.View v, WindowInsets insets) {
+                    android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    v.setPadding(i.left, i.top, i.right, i.bottom);
+                    return WindowInsets.CONSUMED;
+                }
             });
         }
         setContentView(root);
@@ -147,7 +154,9 @@ public class MainActivity extends Activity {
         styleSystemBars(w);
         showLastCrashIfAny();
 
-        tts = new TextToSpeech(this, status -> ttsReady = status == TextToSpeech.SUCCESS);
+        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override public void onInit(int status) { ttsReady = status == TextToSpeech.SUCCESS; }
+        });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
             @Override public void onDone(String id) { finishTts(id, true, null); }
@@ -157,6 +166,7 @@ public class MainActivity extends Activity {
         });
 
         if (savedInstanceState == null) {
+            captureAlarmAction(getIntent());
             webView.loadUrl(ORIGIN + "/");
         } else {
             webView.restoreState(savedInstanceState);
@@ -189,7 +199,9 @@ public class MainActivity extends Activity {
         try {
             final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
             if (previous != null && previous.getClass().getName().startsWith(getPackageName())) return;
-            Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+            Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+              @Override
+              public void uncaughtException(Thread thread, Throwable e) {
                 try {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
@@ -201,6 +213,7 @@ public class MainActivity extends Activity {
                         .commit();
                 } catch (Throwable ignored) { }
                 if (previous != null) previous.uncaughtException(thread, e);
+              }
             });
         } catch (Throwable ignored) { }
     }
@@ -223,15 +236,47 @@ public class MainActivity extends Activity {
             new android.app.AlertDialog.Builder(this)
                 .setTitle("EduQuestAI closed unexpectedly last time")
                 .setMessage("Copy the details and send them to the developer so it can be fixed.")
-                .setPositiveButton("Copy details", (d, which) -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("EduQuestAI crash", trace));
-                    android.widget.Toast.makeText(this, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
+                .setPositiveButton("Copy details", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("EduQuestAI crash", trace));
+                        android.widget.Toast.makeText(MainActivity.this, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
+                    }
                 })
                 .setNegativeButton("Close", null)
                 .show();
         } catch (Throwable t) {
             Log.w(TAG, "Could not show the last crash", t);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        captureAlarmAction(intent);
+    }
+
+    /** "Start practice" (or the reminder itself) was tapped: tell the web app which slot. */
+    private void captureAlarmAction(Intent intent) {
+        if (intent == null || !StudyAlarms.ACTION_START.equals(intent.getAction())) return;
+        try {
+            String slotId = intent.getStringExtra(StudyAlarms.EXTRA_SLOT_ID);
+            JSONObject slot = slotId == null ? null : StudyAlarms.findSlot(this, slotId);
+            StudyAlarms.dismiss(this, slot != null ? slot : new JSONObject().put("alarmId", 0));
+            JSONObject action = new JSONObject()
+                .put("action", "start")
+                .put("slotId", slotId == null ? "" : slotId)
+                .put("topic", intent.getStringExtra("topic"))
+                .put("mode", intent.getStringExtra("mode"));
+            setIntent(new Intent(this, MainActivity.class)); // a recreate must not start it again
+            if (alarmListeners.isEmpty()) {
+                pendingAlarmAction = action;
+            } else {
+                for (JSONObject call : alarmListeners) resolve(call, action, true);
+            }
+        } catch (JSONException e) {
+            Log.w(TAG, "Bad alarm intent", e);
         }
     }
 
@@ -284,6 +329,7 @@ public class MainActivity extends Activity {
         addHeader(headers, "TextToSpeech", "speak", "stop", "isLanguageSupported");
         addHeader(headers, "SpeechRecognition", "available", "start", "stop", "checkPermissions", "requestPermissions");
         addHeader(headers, "KeepAwake", "keepAwake", "allowSleep", "isSupported");
+        addHeader(headers, "StudyAlarms", "sync", "status", "openExactAlarmSettings", "getLaunchAction", "test");
         boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
             "window.WEBVIEW_SERVER_URL = '" + ORIGIN + "';\n" +
@@ -348,9 +394,9 @@ public class MainActivity extends Activity {
             }
             lastRendererRestart = now;
             if (rendererRestarts < 2) {
-                runOnUiThread(MainActivity.this::recreate);
+                runOnUiThread(new Runnable() { @Override public void run() { recreate(); } });
             } else {
-                runOnUiThread(() -> {
+                runOnUiThread(new Runnable() { @Override public void run() {
                     android.widget.TextView t = new android.widget.TextView(MainActivity.this);
                     t.setText("EduQuestAI could not display its screen. Close the app and open it again.");
                     t.setTextColor(Color.parseColor("#1F1E1D"));
@@ -358,7 +404,7 @@ public class MainActivity extends Activity {
                     t.setPadding(48, 96, 48, 48);
                     t.setBackgroundColor(CANVAS);
                     setContentView(t);
-                });
+                } });
             }
             return true;
         }
@@ -393,8 +439,8 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
-        public void postMessage(String json) {
-            main.post(() -> {
+        public void postMessage(final String json) {
+            main.post(new Runnable() { @Override public void run() {
                 try {
                     JSONObject call = new JSONObject(json);
                     if (!call.has("pluginId")) return; // logging / js.error messages
@@ -402,7 +448,7 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     Log.e(TAG, "Bad bridge message", e);
                 }
-            });
+            } });
         }
     }
 
@@ -438,6 +484,22 @@ public class MainActivity extends Activity {
                 case "KeepAwake.keepAwake": getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
                 case "KeepAwake.allowSleep": getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
                 case "KeepAwake.isSupported": resolve(call, new JSONObject().put("isSupported", true), false); break;
+                case "StudyAlarms.sync": syncAlarms(call, o); break;
+                case "StudyAlarms.status": alarmStatus(call); break;
+                case "StudyAlarms.openExactAlarmSettings": openExactAlarmSettings(); resolve(call, null, false); break;
+                case "StudyAlarms.getLaunchAction": {
+                    JSONObject r = new JSONObject();
+                    if (pendingAlarmAction != null) r.put("action", pendingAlarmAction);
+                    pendingAlarmAction = null;
+                    resolve(call, r, false);
+                    break;
+                }
+                case "StudyAlarms.test": {
+                    StudyAlarms.ensureChannel(this);
+                    StudyAlarms.test(this, o.getJSONObject("slot"), o.optInt("delaySeconds", 5));
+                    resolve(call, null, false);
+                    break;
+                }
                 default: reject(call, plugin + "." + method + " is not implemented in the lite shell");
             }
         } catch (Throwable e) {
@@ -447,6 +509,7 @@ public class MainActivity extends Activity {
 
     private void addListener(JSONObject call, String plugin, String event) {
         if (plugin.equals("App") && event.equals("backButton")) backButtonListeners.add(call);
+        if (plugin.equals("StudyAlarms") && event.equals("alarmAction")) alarmListeners.add(call);
         // Other events are never emitted by the lite shell; keep the call silently.
     }
 
@@ -454,9 +517,51 @@ public class MainActivity extends Activity {
         if (plugin.equals("App")) {
             String id = o.optString("callbackId", null);
             if (id == null) backButtonListeners.clear();
-            else backButtonListeners.removeIf(c -> id.equals(c.optString("callbackId")));
+            else removeById(backButtonListeners, id);
+        }
+        if (plugin.equals("StudyAlarms")) {
+            String id = o.optString("callbackId", null);
+            if (id == null) alarmListeners.clear();
+            else removeById(alarmListeners, id);
         }
         resolve(call, null, false);
+    }
+
+    private static void removeById(ArrayList<JSONObject> list, String callbackId) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (callbackId.equals(list.get(i).optString("callbackId"))) list.remove(i);
+        }
+    }
+
+    // ------------------------------------------------------------------ study alarms
+
+    private void syncAlarms(JSONObject call, JSONObject o) throws JSONException {
+        JSONArray previous = StudyAlarms.slots(this);
+        JSONArray slots = o.optJSONArray("slots");
+        StudyAlarms.save(this, slots == null ? new JSONArray() : slots, o.optInt("snoozeMinutes", 10));
+        StudyAlarms.ensureChannel(this);
+        int armed = StudyAlarms.scheduleAll(this, previous);
+        resolve(call, new JSONObject().put("scheduled", armed).put("exact", StudyAlarms.canExact(this)), false);
+    }
+
+    private void alarmStatus(JSONObject call) throws JSONException {
+        JSONObject r = new JSONObject()
+            .put("exact", StudyAlarms.canExact(this))
+            .put("notifications", notificationPermission());
+        long next = StudyAlarms.nextAt(this);
+        if (next > 0) r.put("nextAt", next);
+        resolve(call, r, false);
+    }
+
+    private void openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException ignored) { }
+        }
     }
 
     private void send(JSONObject call, boolean success, JSONObject data, String error, boolean keep) {
@@ -470,7 +575,7 @@ public class MainActivity extends Activity {
             else r.put("error", new JSONObject().put("message", error));
             if (!keep) r.put("save", false);
             String js = "window.Capacitor && window.Capacitor.fromNative(" + r + ")";
-            main.post(() -> webView.evaluateJavascript(js, null));
+            main.post(new Runnable() { @Override public void run() { webView.evaluateJavascript(js, null); } });
         } catch (JSONException e) {
             Log.e(TAG, "send failed", e);
         }
@@ -627,12 +732,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void finishTts(String id, boolean ok, String error) {
-        main.post(() -> {
+    private void finishTts(final String id, final boolean ok, final String error) {
+        main.post(new Runnable() { @Override public void run() {
             JSONObject call = pendingTts.remove(id);
             if (call == null) return;
             if (ok) resolve(call, null, false); else reject(call, error);
-        });
+        } });
     }
 
     /**
