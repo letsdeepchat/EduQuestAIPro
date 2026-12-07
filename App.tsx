@@ -8,7 +8,7 @@ import Quiz from './components/Quiz';
 import ResultScreen from './components/ResultScreen';
 import ReviewScreen from './components/ReviewScreen';
 import InterviewSession from './components/InterviewSession';
-import ModelSelector from './components/ModelSelector';
+import ModelSelector, { CORE_UNVERIFIED_KEY } from './components/ModelSelector';
 import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
 import { listLocalPapers, saveLocalPaper, deleteLocalPaper, makeLocalPaper, type LocalExamPaper, type HistoryPaper } from './services/localHistory';
 import { findWeakConcepts } from './services/weakAreas';
@@ -99,6 +99,12 @@ const App: React.FC = () => {
   });
   const [apiKeys, setApiKeys] = useState<AIKeyEntry[]>([]);
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
+  // False while the only keys are ones no provider could check (offline at setup).
+  const [coreVerified, setCoreVerified] = useState(() => safeGetItem(CORE_UNVERIFIED_KEY) !== 'true');
+  const markCoreVerified = () => {
+    setCoreVerified(true);
+    try { localStorage.removeItem(CORE_UNVERIFIED_KEY); } catch { /* storage blocked */ }
+  };
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [syllabus, setSyllabus] = useState<SyllabusData | null>(null);
   const [researchedAt, setResearchedAt] = useState<number | undefined>();
@@ -206,8 +212,9 @@ const App: React.FC = () => {
     }
   };
 
-  const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[]) => {
+  const handleModelSelect = (config: AIConfig, allKeys: AIKeyEntry[], verified = true) => {
     setError(null);
+    setCoreVerified(verified);
     setAiConfig(sanitizeAIConfig(config));
     setApiKeys(allKeys);
     const savedIgnore = safeGetItem('edu_quest_ignore_system_keys');
@@ -285,6 +292,7 @@ const App: React.FC = () => {
       cacheSyllabus(finalPrefs, quick ? data : { ...data, detailed: true });
       setSyllabus(data);
       setResearchedAt(Date.now());
+      markCoreVerified(); // a provider answered, so the key works
       setCurrentView(View.DASHBOARD);
       if (quick) addDetails(data);
     } catch (err: any) {
@@ -473,7 +481,11 @@ const App: React.FC = () => {
     setCurrentView(View.RESULT);
   };
 
+  // Until a key is added, AI Core setup is the only screen: no header navigation, logo stays put.
+  const setupLocked = currentView === View.MODEL_SELECT && !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
+
   const handleGoHome = () => {
+    if (setupLocked) return;
     setCurrentView(syllabus ? View.DASHBOARD : View.SETUP);
     setSelectedTopic(undefined);
     setIsMockTest(false);
@@ -555,6 +567,7 @@ const App: React.FC = () => {
   return (
     <Layout
       onGoHome={handleGoHome}
+      showNav={!setupLocked}
       onReviewPaper={() => setCurrentView(View.REVIEW)}
       onOpenHistory={() => setCurrentView(View.HISTORY)}
       hasReviewData={!!reviewData}
@@ -587,6 +600,7 @@ const App: React.FC = () => {
             onDismissError={() => setError(null)}
             onRetry={prefs ? () => { clearCooldowns(); handleSetupComplete(prefs); } : undefined}
             initialValues={prefs || undefined}
+            coreVerified={coreVerified}
           />
         )}
 

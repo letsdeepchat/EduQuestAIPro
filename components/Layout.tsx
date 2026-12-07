@@ -11,6 +11,8 @@ const CLOUD_SIGN_IN = false;
 interface LayoutProps {
   children: React.ReactNode;
   onGoHome: () => void;
+  /** False during first-run AI Core setup: nothing to navigate to until a key is added. */
+  showNav?: boolean;
   onReviewPaper?: () => void;
   onOpenHistory?: () => void;
   hasReviewData: boolean;
@@ -26,6 +28,7 @@ interface LayoutProps {
 const Layout: React.FC<LayoutProps> = ({ 
   children, 
   onGoHome, 
+  showNav = true,
   onReviewPaper, 
   onOpenHistory,
   hasReviewData, 
@@ -51,7 +54,7 @@ const Layout: React.FC<LayoutProps> = ({
 
             {/* Navigation & User Auth Bar */}
             <div className="flex items-center space-x-3 sm:space-x-4">
-              <nav className="hidden md:flex items-center space-x-4">
+              {showNav && <nav className="hidden md:flex items-center space-x-4">
                 <span className="text-gray-300">|</span>
                 <span className="text-[13px] font-black uppercase text-gray-400 tracking-tighter truncate max-w-[140px]">
                   {title || "Intelligent Prep"}
@@ -77,7 +80,7 @@ const Layout: React.FC<LayoutProps> = ({
                 >
                   Current Review
                 </button>
-              </nav>
+              </nav>}
 
               {/* User Account / API Key Status pill */}
               {user ? (

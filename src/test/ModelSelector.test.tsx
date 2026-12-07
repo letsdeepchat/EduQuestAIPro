@@ -175,4 +175,48 @@ describe('AI Core (ModelSelector)', () => {
     expect(items()).toHaveLength(before + 1);
     expect(items()[before].textContent).toMatch(/Claude Opus 5\.5/);
   });
+  describe('BrowserStack 1.0.12 fixes', () => {
+    const offline = () => vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://openrouter.ai/api/v1/models')) return okResponse();
+      throw new TypeError('Failed to fetch');
+    });
+
+    it('does not let an unchecked key through silently when the provider cannot be reached', async () => {
+      vi.stubGlobal('fetch', offline());
+      const onSelect = vi.fn();
+      render(<ModelSelector onSelect={onSelect} />);
+      fireEvent.change(keyBox(), { target: { value: 'sk-or-v1-abc' } });
+      save();
+      expect(await screen.findByText(/Couldn't verify your key: OpenRouter could not be reached/, {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(localStorage.getItem('edu_quest_all_keys')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
+      await waitFor(() => expect(onSelect).toHaveBeenCalled(), { timeout: 4000 });
+      expect(onSelect.mock.calls[0][2]).toBe(false);
+      expect(localStorage.getItem('edu_quest_core_unverified')).toBe('true');
+    });
+
+    it('continues as verified once the provider answers on Try again', async () => {
+      vi.stubGlobal('fetch', offline());
+      const onSelect = vi.fn();
+      render(<ModelSelector onSelect={onSelect} />);
+      fireEvent.change(keyBox(), { target: { value: 'sk-or-v1-abc' } });
+      save();
+      await screen.findByRole('button', { name: 'Try again' }, { timeout: 4000 });
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => okResponse()));
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(onSelect).toHaveBeenCalled());
+      expect(onSelect.mock.calls[0][2]).toBe(true);
+      expect(localStorage.getItem('edu_quest_core_unverified')).toBeNull();
+    });
+
+    it('clears the "Add at least one API key" error as soon as a key is typed', () => {
+      render(<ModelSelector onSelect={() => {}} />);
+      save();
+      expect(screen.getByText(/Add at least one API key/)).toBeInTheDocument();
+      fireEvent.change(keyBox(), { target: { value: 'sk-or-v1-abc' } });
+      expect(screen.queryByText(/Add at least one API key/)).toBeNull();
+    });
+  });
 });

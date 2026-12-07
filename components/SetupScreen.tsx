@@ -14,6 +14,8 @@ interface SetupScreenProps {
   onRetry?: () => void;
   /** Previous choices, restored after a failed research run. */
   initialValues?: UserPreferences;
+  /** False when the student continued without any key being verified (provider unreachable). */
+  coreVerified?: boolean;
 }
 
 const CUSTOM_EXAM_OPTION = 'Other / Custom Exam (Type Prompt Below)';
@@ -102,7 +104,7 @@ const SUGGESTIONS = [
 
 const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === name);
 
-const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, onRetry, initialValues }) => {
+const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, onRetry, initialValues, coreVerified = true }) => {
   const [prefs, setPrefs] = useState<UserPreferences>(() => {
     // Nothing is pre-selected: the student picks each value (or writes a prompt).
     const base: UserPreferences = { language: '', className: '', examType: '', subject: undefined };
@@ -233,9 +235,20 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
       <div className="flex w-full flex-col gap-2 rounded-3xl border border-gray-200/80 bg-white p-4 shadow-sm sm:gap-3 sm:p-6">
         <div className="flex items-center justify-between gap-3">
           <h1 className="min-w-0 text-[13px] font-black uppercase tracking-[0.12em] text-gray-600">Live syllabus research</h1>
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[13px] font-bold text-indigo-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live Core
-          </span>
+          {coreVerified ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[13px] font-bold text-indigo-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live Core
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onChangeAI}
+              title="Your key has not been checked yet: the provider could not be reached. Tap to open AI Core."
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[13px] font-bold text-amber-800"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> Key not verified
+            </button>
+          )}
         </div>
 
         {errorMessage && (

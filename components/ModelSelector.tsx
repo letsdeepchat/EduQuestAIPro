@@ -12,8 +12,12 @@ import { CollapsibleSection, KeyManagementList, ProviderSetupCard } from './aico
 import { PROVIDERS, providerInfo } from './aicore/providers';
 
 interface ModelSelectorProps {
-  onSelect: (config: AIConfig, allKeys: AIKeyEntry[]) => void;
+  /** `verified` is false when no key could be checked (provider unreachable) and the student chose to continue anyway. */
+  onSelect: (config: AIConfig, allKeys: AIKeyEntry[], verified?: boolean) => void;
 }
+
+/** Set when the student continued past a key check that never reached the provider. */
+export const CORE_UNVERIFIED_KEY = 'edu_quest_core_unverified';
 
 /** Keys baked in at build time (web development only; the Android app ships with none). */
 const getEnvKey = (provider: AIProvider): string | undefined => {
@@ -60,6 +64,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(() => readSaved<boolean>('edu_quest_ignore_system_keys', false) === true);
   const [isValidating, setIsValidating] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // The check could not reach any provider: ask before continuing with keys nobody verified.
+  const [unverified, setUnverified] = useState<string | null>(null);
   const [sections, setSections] = useState(loadSections);
   const hasSavedConfig = !!savedConfig;
 
@@ -93,6 +99,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     const clean = value.replace(/\s+/g, ''); // pasted keys often carry spaces or a newline
     setKeys(prev => ({ ...prev, [id]: clean }));
     setResults(prev => { const next = { ...prev }; delete next[id]; return next; });
+    setSubmitError(null);
+    setUnverified(null);
   };
 
   const applyGemini = (r: KeyCheckResult) => {
@@ -113,8 +121,17 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     }
   };
 
-  const save = async () => {
+  const checkKey = async (id: AIProvider, key: string): Promise<KeyCheckResult> => {
+    const r = await validateKey(id, key, id === 'google' ? models.google : undefined);
+    if (r.valid || r.kind !== 'network') return r;
+    // One quiet retry: a dropped connection or a slow first DNS lookup often clears in a moment.
+    await new Promise(res => setTimeout(res, 800));
+    return validateKey(id, key, id === 'google' ? models.google : undefined);
+  };
+
+  const save = async (continueUnverified = false) => {
     setSubmitError(null);
+    setUnverified(null);
     const entered = PROVIDERS.filter(p => keys[p.id]);
     const systemOnly = ignoreSystemKeys ? [] : PROVIDERS.filter(p => !keys[p.id] && envKeys[p.id]);
     if (!entered.length && !systemOnly.length) {
@@ -122,17 +139,26 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
       return;
     }
     setIsValidating(true);
-    const checks = await Promise.all(entered.map(async p => [p.id, await validateKey(p.id, keys[p.id], p.id === 'google' ? models.google : undefined)] as const));
+    const checks = await Promise.all(entered.map(async p => [p.id, await checkKey(p.id, keys[p.id])] as const));
     setResults(prev => ({ ...prev, ...Object.fromEntries(checks) }));
     const gemini = checks.find(([id]) => id === 'google')?.[1];
     if (gemini) applyGemini(gemini);
     // A key the provider refused is left out; quota-limited keys are kept (they recover).
     const rejected = new Set(checks.filter(([, r]) => !r.valid && r.kind === 'auth').map(([id]) => id));
     const usable = [...entered.filter(p => !rejected.has(p.id)), ...systemOnly];
-    if (!usable.length || !(systemOnly.length || checks.some(([, r]) => r.valid || r.kind === 'network'))) {
+    const verified = systemOnly.length > 0 || checks.some(([, r]) => r.valid);
+    const unreachable = checks.some(([, r]) => r.kind === 'network');
+    if (!usable.length || !(verified || unreachable)) {
       setIsValidating(false);
       setSubmitError('None of your keys can be used right now. Open API key management to see each provider\'s reply.');
       if (!sections.keys) toggleSection('keys');
+      return;
+    }
+    if (!verified && !continueUnverified) {
+      // Nothing was verified, only "could not reach the provider": say so instead of going on as if all is well.
+      setIsValidating(false);
+      const names = checks.filter(([, r]) => r.kind === 'network').map(([id]) => providerInfo(id)?.name || id).join(', ');
+      setUnverified(`Couldn't verify your key: ${names} could not be reached. You may be offline, or the provider may be blocked on this network. Check your connection and try again, or continue anyway.`);
       return;
     }
     const chosen = { ...models, ...(gemini?.valid && gemini.probedModel && !models.google ? { google: gemini.probedModel } : {}) };
@@ -146,16 +172,17 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
       localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
       localStorage.setItem('edu_quest_all_keys', JSON.stringify(Object.fromEntries(Object.entries(keys).filter(([, k]) => k))));
       localStorage.setItem('edu_quest_ignore_system_keys', String(ignoreSystemKeys));
+      if (verified) localStorage.removeItem(CORE_UNVERIFIED_KEY); else localStorage.setItem(CORE_UNVERIFIED_KEY, 'true');
     } catch { /* storage full: keys still work for this session */ }
     setIsValidating(false);
-    onSelect(config, usable.map(p => ({ provider: p.id, key: keys[p.id] || envKeys[p.id] || '', status: 'active' as const, usageCount: 0 })));
+    onSelect(config, usable.map(p => ({ provider: p.id, key: keys[p.id] || envKeys[p.id] || '', status: 'active' as const, usageCount: 0 })), verified);
   };
 
   const resume = () => {
     if (!savedConfig) return;
     const all: AIKeyEntry[] = PROVIDERS.map(p => ({ provider: p.id, key: keys[p.id] || envKeys[p.id] || '', status: 'active' as const, usageCount: 0 })).filter(k => k.key);
     resetKeyStates();
-    onSelect(savedConfig, all);
+    onSelect(savedConfig, all, readSaved<boolean>(CORE_UNVERIFIED_KEY, false) !== true);
   };
 
   const info = providerInfo(provider)!;
@@ -227,7 +254,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
       <div className="space-y-2.5 pt-1">
         <button
           type="button"
-          onClick={save}
+          onClick={() => save()}
           disabled={isValidating}
           className="flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-4 py-3.5 text-[14px] font-black uppercase tracking-wider text-white shadow-[0_6px_16px_rgba(201,100,66,0.25)] hover:bg-indigo-700 disabled:opacity-50"
         >
@@ -239,6 +266,15 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
           <button type="button" onClick={resume} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#E5E2DC] bg-white px-4 py-3 text-[13px] font-black uppercase tracking-widest text-[#1F1E1D] hover:bg-[#F4F3EE]">
             <Sparkles className="h-4 w-4 text-amber-700" /> Resume previous session
           </button>
+        )}
+        {unverified && !isValidating && (
+          <div role="alert" className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+            <p className="text-[13px] font-semibold leading-snug text-amber-800">{unverified}</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => save()} className="rounded-xl bg-amber-600 px-3.5 py-2 text-[13px] font-black text-white hover:bg-amber-700">Try again</button>
+              <button type="button" onClick={() => save(true)} className="rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-[13px] font-black text-amber-800 hover:bg-amber-100">Continue anyway</button>
+            </div>
+          </div>
         )}
         {submitError && <p role="alert" className="px-1 text-[13px] font-semibold leading-snug text-red-600">{submitError}</p>}
       </div>

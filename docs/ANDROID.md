@@ -280,6 +280,25 @@ at 320, 360 and 412 px.
   `allowSleep`), since the WebView has no Wake Lock API. The Gradle build has
   no KeepAwake plugin, so there it relies on the web API only.
 
+## BrowserStack fixes (1.0.13)
+
+From the 1.0.12 run on 8 real devices (`browserstack-1.0.12/REPORT.md`):
+
+- **Unverified keys are no longer let through silently.** When the key check
+  cannot reach any provider (network error, not a refusal), AI Core retries
+  once and then says so: "Couldn't verify your key ... Try again / Continue
+  anyway". Continuing marks the core unverified (`edu_quest_core_unverified`)
+  and the setup screen shows an amber **Key not verified** badge (tap opens
+  AI Core) instead of the green **Live Core**. The first successful syllabus
+  research clears it.
+- The "Add at least one API key" message clears as soon as a key is typed.
+- On wide screens (tablets in landscape) the header's Dashboard / Exam History /
+  Current Review links are hidden during first-run AI Core setup, and the logo
+  does not leave the setup screen, until a key is added.
+- The 1.0.13 APK reuses the 1.0.12 lite shell unchanged (no Java changes) with
+  the new web bundle, version code 14. It is signed with a new debug key, so
+  1.0.12 must be uninstalled before installing it.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`
