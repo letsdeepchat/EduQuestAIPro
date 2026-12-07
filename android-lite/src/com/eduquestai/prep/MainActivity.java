@@ -20,6 +20,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 import android.util.Log;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -96,6 +97,11 @@ public class MainActivity extends Activity {
     private final ArrayList<JSONObject> alarmListeners = new ArrayList<>();
     /** A reminder that opened the app before the web app was listening. */
     private JSONObject pendingAlarmAction;
+    /** Google sign-in in progress (GoogleAuth.signIn) and a result that arrived with no caller. */
+    private JSONObject pendingGoogleCall;
+    private JSONObject pendingGoogleResult;
+    private boolean googleBrowserOpen;
+    private boolean googleExchanging;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -165,6 +171,7 @@ public class MainActivity extends Activity {
             @Override public void onStop(String id, boolean interrupted) { finishTts(id, true, null); }
         });
 
+        if (GoogleSignIn.isRedirect(getIntent())) handleGoogleRedirect(getIntent());
         if (savedInstanceState == null) {
             captureAlarmAction(getIntent());
             webView.loadUrl(ORIGIN + "/");
@@ -254,6 +261,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (GoogleSignIn.isRedirect(intent)) { handleGoogleRedirect(intent); return; }
         captureAlarmAction(intent);
     }
 
@@ -329,6 +337,8 @@ public class MainActivity extends Activity {
         addHeader(headers, "TextToSpeech", "speak", "stop", "isLanguageSupported");
         addHeader(headers, "SpeechRecognition", "available", "start", "stop", "checkPermissions", "requestPermissions");
         addHeader(headers, "KeepAwake", "keepAwake", "allowSleep", "isSupported");
+        addHeader(headers, "GoogleAuth", "signIn", "getPendingResult", "isAvailable");
+        addHeader(headers, "Theme", "set", "getSystem");
         addHeader(headers, "StudyAlarms", "sync", "status", "openExactAlarmSettings", "getLaunchAction", "test");
         boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
@@ -484,6 +494,17 @@ public class MainActivity extends Activity {
                 case "KeepAwake.keepAwake": getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
                 case "KeepAwake.allowSleep": getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); resolve(call, null, false); break;
                 case "KeepAwake.isSupported": resolve(call, new JSONObject().put("isSupported", true), false); break;
+                case "GoogleAuth.isAvailable": resolve(call, new JSONObject().put("credentialManager", GoogleSignIn.hasCredentialManager()).put("browser", true), false); break;
+                case "GoogleAuth.signIn": googleSignIn(call, o); break;
+                case "GoogleAuth.getPendingResult": {
+                    JSONObject r = new JSONObject();
+                    if (pendingGoogleResult != null) r.put("result", pendingGoogleResult);
+                    pendingGoogleResult = null;
+                    resolve(call, r, false);
+                    break;
+                }
+                case "Theme.set": applyTheme(o.optBoolean("dark", false)); resolve(call, null, false); break;
+                case "Theme.getSystem": resolve(call, new JSONObject().put("dark", systemDark()), false); break;
                 case "StudyAlarms.sync": syncAlarms(call, o); break;
                 case "StudyAlarms.status": alarmStatus(call); break;
                 case "StudyAlarms.openExactAlarmSettings": openExactAlarmSettings(); resolve(call, null, false); break;
@@ -531,6 +552,132 @@ public class MainActivity extends Activity {
         for (int i = list.size() - 1; i >= 0; i--) {
             if (callbackId.equals(list.get(i).optString("callbackId"))) list.remove(i);
         }
+    }
+
+    // ------------------------------------------------------------------ google sign-in
+
+    private void googleSignIn(JSONObject call, JSONObject o) {
+        if (pendingGoogleCall != null) reject(pendingGoogleCall, "canceled");
+        pendingGoogleCall = call;
+        googleBrowserOpen = false;
+        googleExchanging = false;
+        final String web = o.optString("webClientId", "");
+        final String androidClient = o.optString("androidClientId", "");
+        if (!o.optBoolean("preferBrowser", false) && GoogleSignIn.hasCredentialManager() && !web.isEmpty()) {
+            GoogleSignIn.credentialManager(this, web, new GoogleSignIn.Callback() {
+                @Override public void onToken(String idToken, String method) { deliverGoogle(idToken, method, null); }
+                @Override public void onError(String reason) {
+                    if ("no_credential".equals(reason) && !androidClient.isEmpty()) startGoogleBrowser(androidClient);
+                    else deliverGoogle(null, null, "no_credential".equals(reason) ? "Google sign-in is not set up for this app yet." : reason);
+                }
+            });
+        } else if (!androidClient.isEmpty()) {
+            startGoogleBrowser(androidClient);
+        } else {
+            deliverGoogle(null, null, "Google sign-in is not set up for this app yet.");
+        }
+    }
+
+    private void startGoogleBrowser(String androidClientId) {
+        try {
+            String url = GoogleSignIn.browserAuthUrl(this, androidClientId);
+            googleBrowserOpen = true;
+            openExternal(url);
+        } catch (Exception e) {
+            deliverGoogle(null, null, "Could not open the browser.");
+        }
+    }
+
+    private void handleGoogleRedirect(Intent intent) {
+        googleExchanging = true;
+        Uri data = intent.getData();
+        setIntent(new Intent(this, MainActivity.class));
+        GoogleSignIn.finishBrowser(this, data, new GoogleSignIn.Callback() {
+            @Override public void onToken(String idToken, String method) { deliverGoogle(idToken, method, null); }
+            @Override public void onError(String reason) { deliverGoogle(null, null, reason); }
+        });
+    }
+
+    private void deliverGoogle(final String idToken, final String method, final String error) {
+        main.post(new Runnable() { @Override public void run() {
+            googleBrowserOpen = false;
+            googleExchanging = false;
+            JSONObject call = pendingGoogleCall;
+            pendingGoogleCall = null;
+            try {
+                if (idToken != null) {
+                    JSONObject r = new JSONObject().put("idToken", idToken).put("method", method);
+                    if (call != null) resolve(call, r, false); else pendingGoogleResult = r;
+                } else if (call != null) {
+                    reject(call, error == null ? "canceled" : error);
+                }
+            } catch (JSONException ignored) { }
+        } });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Back from the browser without finishing: the redirect (onNewIntent) comes
+        // before onResume, so a still-open browser flow after a moment was abandoned.
+        if (googleBrowserOpen && pendingGoogleCall != null) {
+            main.postDelayed(new Runnable() { @Override public void run() {
+                if (googleBrowserOpen && !googleExchanging && pendingGoogleCall != null) deliverGoogle(null, null, "canceled");
+            } }, 2500);
+        }
+        if (webView != null) emitThemeChange();
+    }
+
+    // ------------------------------------------------------------------ theme
+
+    private boolean darkTheme = false;
+    private Boolean lastSystemDark = null;
+
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Bars and window background follow the web app's theme. */
+    private void applyTheme(boolean dark) {
+        darkTheme = dark;
+        int bg = dark ? Color.parseColor("#1A1918") : CANVAS;
+        Window w = getWindow();
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        if (webView != null) webView.setBackgroundColor(bg);
+        View root = webView == null ? null : (View) webView.getParent();
+        if (root != null) root.setBackgroundColor(bg);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController c = w.getInsetsController();
+                if (c != null) {
+                    int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    c.setSystemBarsAppearance(dark ? 0 : light, light);
+                }
+            } else {
+                int flags = dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (!dark && Build.VERSION.SDK_INT >= 26) flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                w.getDecorView().setSystemUiVisibility(flags);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not style system bars", t);
+        }
+    }
+
+    /** Tells the page when the phone's dark mode changed (it may follow the system). */
+    private void emitThemeChange() {
+        boolean dark = systemDark();
+        if (lastSystemDark != null && lastSystemDark == dark) return;
+        lastSystemDark = dark;
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('eq-system-theme',{detail:{dark:" + dark + "}}))", null);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (webView != null) emitThemeChange();
     }
 
     // ------------------------------------------------------------------ study alarms

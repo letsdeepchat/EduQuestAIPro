@@ -1,5 +1,6 @@
 import type { MistakeItem } from '../study/mistakes';
 import type { StudySlot } from '../study/timetable';
+import type { PlanTask } from '../study/tasks';
 import type { GameState } from '../study/gamification';
 import type { StudySettings } from '../study/store';
 import type { LocalExamPaper } from '../localHistory';
@@ -28,6 +29,8 @@ export interface RemoteState {
   paperIndex: { id: string; t: number }[];
   game: GameState | null;
   slots: Record<string, StudySlot>;
+  /** Today's-plan ticks and own tasks (last 60 days). Absent in older docs. */
+  tasks?: Record<string, PlanTask>;
   settings: StudySettings | null;
   topicProgress: TopicProgress[];
   attempts: AttemptRecord[];
@@ -50,6 +53,11 @@ export interface SyncBackend {
   onUser(cb: (user: CloudUser | null) => void): () => void;
   signUp(email: string, password: string, displayName?: string): Promise<CloudUser>;
   signIn(email: string, password: string): Promise<CloudUser>;
+  /** One-tap Google (native ID token in the Android app, popup on the web). */
+  signInWithGoogle(): Promise<CloudUser>;
+  /** Completes a Google sign-in that returned after the app was restarted. */
+  resumeGoogle(): Promise<CloudUser | null>;
+  updateDisplayName(name: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
   signOut(): Promise<void>;
   /** 1 read. */

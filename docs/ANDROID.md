@@ -395,6 +395,22 @@ resources). `build.sh` accepts `LITE_JAVAC_RELEASE=1` (compile with
 resources to link against). The shell's Java therefore avoids lambdas: Debian's
 `dx` cannot dex `invokedynamic` below API 26.
 
+## Google sign-in, profile, dark mode and today's plan (1.0.15)
+
+**One-tap Google sign-in.** "Continue with Google" on Profile & settings (and Study plan, Backup).
+- Android 14+: the platform Credential Manager (`android.credentials.CredentialManager`) shows Google's account sheet and returns an ID token for the Firebase **web** client (`oAuthClientId` in `firebase-applet-config.json`). Firebase then signs in with `GoogleAuthProvider.credential(idToken)`. No Play Services library is bundled (`android-lite/src/.../GoogleSignIn.java`).
+- Android 9 to 13, or when no account is offered: OAuth with PKCE in the browser, back to `com.eduquestai.prep:/oauth2redirect`. It needs the **Android** OAuth client id in `GOOGLE_ANDROID_CLIENT_ID` (`services/sync/googleSignIn.ts`) with "custom URI scheme" enabled on that client in Google Cloud.
+- Web: Firebase popup.
+- Setup: add the signing SHA-1 `8F:1B:04:7B:A8:30:3B:FF:8C:3F:26:04:0A:97:1E:DA:B4:86:CC:C5` to the Android app in Firebase, and publish the OAuth consent screen (Testing mode only lets listed test users in).
+
+**Profile & settings** (avatar in the header): name (also the Firebase display name), exam, test history and today's plan links, theme, revision size, snooze length, reminder permissions, account and backup, AI keys.
+
+**Dark mode.** Light, Dark or System. `html.dark` remaps the Tailwind palette variables and the hex classes the app uses (end of `index.css`); the native `Theme` plugin colours the status and navigation bars and reports the phone's night mode. The choice syncs with the rest of the settings.
+
+**Today's plan** (Study plan, Today). Every timetable slot that runs today is a task. Finishing the scheduled session ticks it ("done on schedule"); students can also tick, skip or re-open by hand and add their own tasks. A 7-day strip shows planned against done. Manual ticks do not change the streak or XP. Ticks are kept 60 days in `eq_tasks_v1` and synced in the state document (`tasks`, newer wins).
+
+**Test history.** Revision sets are now saved to history with the practice and mock papers, and history opens from Study plan and Profile.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

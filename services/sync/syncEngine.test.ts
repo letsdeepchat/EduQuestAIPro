@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Question } from '../../types';
 import type { MistakeItem } from '../study/mistakes';
 import { logPaperMistakes } from '../study/mistakes';
-import { getDirty, loadMistakes, loadSlots, resetStudyStoreForTests, saveSlot } from '../study/store';
+import { getDirty, loadMistakes, loadSlots, loadTasks, resetStudyStoreForTests, saveSlot } from '../study/store';
+import { addCustomTask } from '../study/tasks';
 import { getGame, recordSession } from '../study/gamification';
 import { listLocalPapers, makeLocalPaper, saveLocalPaper, resetLocalHistoryForTests } from '../localHistory';
 import type { LocalExamPaper } from '../localHistory';
@@ -20,6 +21,9 @@ function fakeCloud() {
     onUser(cb) { userCb = cb; cb(null); return () => { userCb = null; }; },
     async signUp() { setTimeout(() => userCb?.(user)); return user; },
     async signIn() { setTimeout(() => userCb?.(user)); return user; },
+    async signInWithGoogle() { setTimeout(() => userCb?.(user)); return user; },
+    async resumeGoogle() { return null; },
+    async updateDisplayName() {},
     async resetPassword() {},
     async signOut() { userCb?.(null); },
     async pullState() { counts.reads++; return docs.state ? JSON.parse(JSON.stringify(docs.state)) : null; },
@@ -59,6 +63,7 @@ describe('sync engine', () => {
     await saveLocalPaper(paper);
     logPaperMistakes(paper);
     saveSlot({ id: 'slot-a', topic: 'Quant', mode: 'practice', time: '07:00', repeat: { kind: 'daily' }, durationMinutes: 30, enabled: true, createdAt: 1, updatedAt: 1 });
+    const task = addCustomTask('2026-12-07', 'Revise formulas')!;
     recordSession({ kind: 'mock', questions: 3, correct: 1 });
     localStorage.setItem(LAST_PREFS_KEY, JSON.stringify({ examType: 'SSC CGL', className: 'Graduate', language: 'Hindi' }));
     localStorage.setItem('edu_quest_all_keys', JSON.stringify({ google: 'secret-key' }));
@@ -93,6 +98,7 @@ describe('sync engine', () => {
     expect(restoredCalls).toBeGreaterThan(0);
     expect(Object.keys(loadMistakes())).toHaveLength(2);
     expect(loadSlots()['slot-a'].time).toBe('07:00');
+    expect(loadTasks()[task.id]?.title).toBe('Revise formulas');
     expect(getGame().totals.mock).toBe(1);
     expect((await listLocalPapers()).map(p => p.id)).toEqual([paper.id]);
     expect(JSON.parse(localStorage.getItem(LAST_PREFS_KEY)!).language).toBe('Hindi');

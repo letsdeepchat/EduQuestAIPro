@@ -10,7 +10,10 @@
  * sign-in, so the same code serves the APK and the web.
  */
 import {
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  signInWithCredential,
+  signInWithPopup,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -18,7 +21,8 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { doc, getDoc, writeBatch } from 'firebase/firestore';
-import { auth, db } from '../../firebase';
+import { auth, db, googleProvider } from '../../firebase';
+import { hasNativeGoogle, nativeGoogleIdToken, pendingNativeGoogleIdToken } from './googleSignIn';
 import type { MistakeItem } from '../study/mistakes';
 import type { LocalExamPaper } from '../localHistory';
 import type { CloudUser, CommitPayload, RemoteState, SyncBackend } from './types';
@@ -51,6 +55,27 @@ export const firestoreBackend: SyncBackend = {
   async signIn(email, password) {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     return toUser(cred.user);
+  },
+
+  async signInWithGoogle() {
+    if (hasNativeGoogle()) {
+      const idToken = await nativeGoogleIdToken();
+      const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      return toUser(cred.user);
+    }
+    const cred = await signInWithPopup(auth, googleProvider);
+    return toUser(cred.user);
+  },
+
+  async resumeGoogle() {
+    const idToken = await pendingNativeGoogleIdToken();
+    if (!idToken) return null;
+    const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+    return toUser(cred.user);
+  },
+
+  async updateDisplayName(name) {
+    if (auth.currentUser) await updateProfile(auth.currentUser, { displayName: name.trim() });
   },
 
   resetPassword: email => sendPasswordResetEmail(auth, email.trim()),

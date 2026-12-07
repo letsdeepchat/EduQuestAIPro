@@ -2,6 +2,16 @@ import React, { memo, useState } from 'react';
 import { CheckCircle2, Cloud, CloudOff, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import type { SyncEngine, SyncStatus } from '../../services/sync/syncEngine';
 import { friendlyError } from '../../services/sync/syncEngine';
+import { googleSignInAvailable } from '../../services/sync/googleSignIn';
+
+const GoogleG = () => (
+  <svg viewBox="0 0 48 48" className="h-5 w-5" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
 
 const ago = (t: number) => {
   if (!t) return 'never';
@@ -39,6 +49,19 @@ export const AccountPanel = memo(({ engine, status }: { engine: SyncEngine | nul
       setPassword('');
     } catch (err) {
       setMessage({ tone: 'error', text: friendlyError(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const google = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await engine.signInWithGoogle();
+    } catch (err: any) {
+      const text = friendlyError(err?.message === 'canceled' ? { code: 'canceled' } : err);
+      if (text !== 'Sign-in canceled.') setMessage({ tone: 'error', text });
     } finally {
       setBusy(false);
     }
@@ -105,6 +128,18 @@ export const AccountPanel = memo(({ engine, status }: { engine: SyncEngine | nul
       <p className="mt-1 text-[14px] text-[#75716A]">
         Free account. If you clear the app's storage or change phones, sign in and your history, mistakes, timetable and streak come back.
       </p>
+
+      {googleSignInAvailable() && (
+        <>
+          <button type="button" onClick={google} disabled={busy}
+            className="mt-4 flex w-full items-center justify-center gap-3 rounded-lg border border-[#D4D0C8] bg-white px-4 py-3 text-[15px] font-bold text-[#1F1E1D] shadow-sm hover:bg-[#F4F3EE] disabled:opacity-60">
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <GoogleG />}Continue with Google
+          </button>
+          <div className="my-3 flex items-center gap-3 text-[12px] font-bold uppercase tracking-wide text-[#9C978E]">
+            <span className="h-px flex-1 bg-[#E5E2DC]" />or use email<span className="h-px flex-1 bg-[#E5E2DC]" />
+          </div>
+        </>
+      )}
 
       <div className="mt-3 flex gap-1.5" role="tablist">
         {(['signin', 'signup'] as const).map(m => (

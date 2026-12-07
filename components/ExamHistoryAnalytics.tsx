@@ -98,7 +98,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
               Exam history and analytics
             </h2>
             <p className="text-indigo-200 text-sm font-medium">
-              Every exam paper you attempt is saved on this device with your answers and full solutions. Nothing is uploaded.
+              Every paper and revision set you finish is saved with your answers and full solutions. Sign in under Profile to back them up.
             </p>
           </div>
 

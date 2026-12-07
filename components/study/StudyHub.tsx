@@ -1,8 +1,9 @@
 import React, { memo, useMemo, useState } from 'react';
-import { ArrowLeft, CalendarClock, Cloud, Repeat2, Trophy, CalendarDays, Target } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ChevronRight, Cloud, History, Repeat2, Trophy, Target } from 'lucide-react';
 import type { SyllabusData } from '../../types';
 import { buildRevisionSet } from '../../services/study/mistakes';
-import { formatTime, upcoming, type StudySlot } from '../../services/study/timetable';
+import type { StudySlot } from '../../services/study/timetable';
+import { TodayPlan } from './TodayPlan';
 import type { SyncEngine, SyncStatus } from '../../services/sync/syncEngine';
 import { useStudy } from './useStudy';
 import { BadgesGrid, StreakCard } from './StreakCard';
@@ -22,6 +23,8 @@ interface Props {
   onBack: () => void;
   onStartRevision: (kind: 'daily' | 'weekly') => void;
   onStartSlot: (slot: StudySlot) => void;
+  onOpenHistory?: () => void;
+  historyCount?: number;
 }
 
 const TABS: { id: StudyTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
@@ -32,14 +35,12 @@ const TABS: { id: StudyTab; label: string; Icon: React.ComponentType<{ className
   { id: 'account', label: 'Backup', Icon: Cloud },
 ];
 
-export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot }: Props) => {
+export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot, onOpenHistory, historyCount = 0 }: Props) => {
   const [tab, setTab] = useState<StudyTab>(initialTab);
   // Revision covers every exam: a mistake in one paper is still worth fixing.
   const study = useStudy();
   const daily = useMemo(() => buildRevisionSet('daily', { items: study.mistakes }), [study.version]);
   const weekly = useMemo(() => buildRevisionSet('weekly', { items: study.mistakes }), [study.version]);
-  const today = useMemo(() => upcoming(study.slots, new Date().setHours(0, 0, 0, 0) - 1, 12)
-    .filter(u => dayKey(u.at) === dayKey(Date.now())), [study.slots]);
   const doneToday = study.game.activeDays.includes(dayKey(Date.now()));
 
   return (
@@ -65,6 +66,8 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
           <StreakCard game={study.game} />
           {!doneToday && <p className="rounded-xl bg-orange-50 px-4 py-2.5 text-[14px] font-semibold text-orange-800">Finish one practice paper or revision set today to keep your streak.</p>}
 
+          <TodayPlan version={study.version} slots={study.slots} onStartSlot={onStartSlot} onEditTimetable={() => setTab('timetable')} />
+
           <section className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -87,27 +90,6 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
             )}
           </section>
 
-          <section className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-[16px] font-bold text-[#1F1E1D]"><CalendarDays className="h-4 w-4 text-[#C96442]" />Today's timetable</h2>
-              <button type="button" onClick={() => setTab('timetable')} className="text-[13px] font-bold text-[#C96442]">Edit</button>
-            </div>
-            {today.length === 0 ? (
-              <p className="text-[14px] text-[#75716A]">{study.slots.length ? 'No sessions scheduled today.' : 'Set study times and get a reminder that opens the right practice.'}</p>
-            ) : (
-              <ul className="divide-y divide-[#F4F3EE]">
-                {today.map(({ slot, at }) => (
-                  <li key={`${slot.id}-${at}`} className="flex items-center justify-between gap-3 py-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-[15px] font-semibold text-[#1F1E1D]">{slot.topic}</div>
-                      <div className="text-[13px] text-[#75716A]">{formatTime(slot.time)} · {slot.durationMinutes} min{at < Date.now() ? ' · earlier today' : ''}</div>
-                    </div>
-                    <button type="button" onClick={() => onStartSlot(slot)} className="shrink-0 rounded-lg border border-[#E5E2DC] px-3 py-1.5 text-[13px] font-bold text-[#C96442] hover:bg-[#FCF3EE]">Start</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
 
           <section className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
@@ -116,6 +98,18 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
             </div>
             <PatternList patterns={study.patterns} limit={3} />
           </section>
+
+          {onOpenHistory && (
+            <button type="button" onClick={onOpenHistory}
+              className="flex w-full items-center gap-3 rounded-2xl border border-[#E5E2DC] bg-white p-4 text-left shadow-sm hover:bg-[#FAF9F6]">
+              <History className="h-6 w-6 shrink-0 text-[#C96442]" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-bold text-[#1F1E1D]">Test history</span>
+                <span className="block text-[13px] text-[#75716A]">{historyCount ? `${historyCount} paper${historyCount === 1 ? '' : 's'} and revision sets with your answers and solutions.` : 'Every paper you finish is saved here to review later.'}</span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0 text-[#9C978E]" />
+            </button>
+          )}
 
           {!syncStatus?.user && syncStatus?.phase !== 'disabled' && (
             <button type="button" onClick={() => setTab('account')} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#E6A588] bg-[#FCF3EE] p-4 text-left">

@@ -11,12 +11,14 @@
 import type { MistakeItem } from './mistakes';
 import type { StudySlot } from './timetable';
 import type { GameState } from './gamification';
+import type { PlanTask } from './tasks';
 
 export const KEYS = {
   mistakes: 'eq_mistakes_v1',
   slots: 'eq_slots_v1',
   game: 'eq_game_v1',
   settings: 'eq_study_settings_v1',
+  tasks: 'eq_tasks_v1',
   dirty: 'eq_sync_dirty_v1',
 } as const;
 
@@ -28,10 +30,14 @@ export interface StudySettings {
   snoozeMinutes: number;
   /** Daily target for the revision set. */
   revisionSetSize: number;
+  /** App colour theme. */
+  theme: 'system' | 'light' | 'dark';
+  /** Name shown on the profile and the header. */
+  displayName: string;
   updatedAt: number;
 }
 
-export const DEFAULT_SETTINGS: StudySettings = { snoozeMinutes: 10, revisionSetSize: 15, updatedAt: 0 };
+export const DEFAULT_SETTINGS: StudySettings = { snoozeMinutes: 10, revisionSetSize: 15, theme: 'system', displayName: '', updatedAt: 0 };
 
 // ------------------------------------------------------------------ helpers
 
@@ -148,6 +154,32 @@ export function saveSlot(slot: StudySlot, opts: { fromSync?: boolean } = {}): vo
 
 export function replaceSlots(all: Record<string, StudySlot>): void {
   write(KEYS.slots, all);
+  emit();
+}
+
+// ------------------------------------------------------------------ plan tasks
+
+export const loadTasks = (): Record<string, PlanTask> => read(KEYS.tasks, {} as Record<string, PlanTask>);
+
+/** Keeps 60 days of ticks and custom tasks (tombstones 30 days). */
+function pruneTasks(all: Record<string, PlanTask>): Record<string, PlanTask> {
+  const now = Date.now();
+  const DAY = 86400000;
+  return Object.fromEntries(Object.values(all)
+    .filter(t => now - t.updatedAt < (t.deleted ? 30 : 60) * DAY)
+    .map(t => [t.id, t]));
+}
+
+export function saveTask(task: PlanTask, opts: { fromSync?: boolean } = {}): void {
+  const all = loadTasks();
+  all[task.id] = task;
+  write(KEYS.tasks, pruneTasks(all));
+  if (!opts.fromSync) markDirty('state');
+  emit();
+}
+
+export function replaceTasks(all: Record<string, PlanTask>): void {
+  write(KEYS.tasks, pruneTasks(all));
   emit();
 }
 

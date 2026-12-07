@@ -19,11 +19,12 @@
 import { listLocalPapers, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 import { safeGetItem, safeSetItem } from '../storageService';
 import {
-  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots,
+  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks,
   markDirty, replaceMistakes, replaceSlots, saveGame, saveSettings,
 } from '../study/store';
 import type { MistakeItem } from '../study/mistakes';
 import type { StudySlot } from '../study/timetable';
+import type { PlanTask } from '../study/tasks';
 import { emptyGame, getGame, mergeGame } from '../study/gamification';
 import type { AttemptRecord, TopicProgress } from '../../types';
 import type { CloudUser, RemoteState, SyncBackend, SyncedPrefs } from './types';
@@ -161,6 +162,7 @@ export class SyncEngine {
   start(onRestore: () => void) {
     this.onRestore = onRestore;
     if (!this.backend || this.unsubAuth) return;
+    this.backend.resumeGoogle().catch(() => {});
     this.unsubAuth = this.backend.onUser(user => {
       if (!user) { this.set({ phase: 'signed-out', user: null }); return; }
       const meta = loadMeta();
@@ -201,6 +203,17 @@ export class SyncEngine {
     if (!this.backend) throw new Error('Cloud sync is not set up in this build.');
     markDirty('state');
     return this.backend.signIn(email, password);
+  }
+
+  async signInWithGoogle() {
+    if (!this.backend) throw new Error('Cloud sync is not set up in this build.');
+    markDirty('state');
+    return this.backend.signInWithGoogle();
+  }
+
+  async updateDisplayName(name: string) {
+    await this.backend?.updateDisplayName(name).catch(() => {});
+    if (this.status.user) this.set({ user: { ...this.status.user, displayName: name } });
   }
 
   resetPassword(email: string) {
@@ -303,6 +316,7 @@ export class SyncEngine {
       paperIndex: papers.slice(0, 200).map(p => ({ id: p.id, t: p.timestamp })),
       game: getGame(),
       slots: loadSlots(),
+      tasks: loadTasks(),
       settings: loadSettings(),
       topicProgress: readJson<TopicProgress[]>(TOPIC_PROGRESS_KEY, []),
       attempts: readJson<AttemptRecord[]>(ATTEMPTS_KEY, []).slice(0, 150),
@@ -357,6 +371,9 @@ export class SyncEngine {
       replaceSlots(slots);
       restored.other = true;
     }
+    const localTasks = loadTasks();
+    const tasks = newerWins<PlanTask>(localTasks, remote.tasks || {});
+    if (stable(tasks) !== stable(localTasks)) { replaceTasks(tasks); restored.other = true; }
     const localGame = getGame();
     const game = mergeGame(localGame, remote.game || emptyGame());
     if (stable(game) !== stable(localGame)) { saveGame(game, { fromSync: true }); restored.other = true; }
@@ -418,6 +435,9 @@ export function friendlyError(e: any): string {
   if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Email or password is wrong.';
   if (code.includes('invalid-email')) return 'Enter a valid email address.';
   if (code.includes('weak-password')) return 'Use at least 6 characters for the password.';
+  if (code === 'canceled' || code.includes('popup-closed') || code.includes('cancelled-popup')) return 'Sign-in canceled.';
+  if (code.includes('not set up for this app')) return 'Google sign-in is being set up for the app. Use email for now.';
+  if (code.includes('account-exists-with-different-credential')) return 'This email already signs in another way. Use email and password.';
   if (code.includes('too-many-requests')) return 'Too many attempts. Wait a minute and try again.';
   if (code.includes('network') || code.includes('unavailable') || code.includes('offline')) return 'No connection. Changes are saved here and will sync later.';
   if (code.includes('permission-denied')) return 'The cloud refused this account’s data (database rules). Your progress is safe on this device.';

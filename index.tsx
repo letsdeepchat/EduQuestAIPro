@@ -3,9 +3,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { installNativeBridge, isNativeApp } from './lib/native';
+import { initTheme } from './lib/theme';
 
 // Android (Capacitor): polyfill browser APIs the System WebView lacks.
 installNativeBridge();
+initTheme();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

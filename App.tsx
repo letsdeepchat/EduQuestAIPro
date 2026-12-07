@@ -36,6 +36,8 @@ import {
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
 import { StudyHub, type StudyTab } from './components/study/StudyHub';
+import { ProfileSettings } from './components/settings/ProfileSettings';
+import { UserRound } from 'lucide-react';
 import { StudyStrip } from './components/study/StudyStrip';
 import { StreakChip } from './components/study/StreakCard';
 import { RevisionSession } from './components/study/RevisionSession';
@@ -45,6 +47,7 @@ import { logPaperMistakes, gradeRevision } from './services/study/mistakes';
 import { recordSession } from './services/study/gamification';
 import { loadSettings, loadSlots, markDirty, subscribeStudy } from './services/study/store';
 import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
+import { completeScheduledTask } from './services/study/tasks';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
 import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
 import type { SyncedPrefs } from './services/sync/types';
@@ -60,7 +63,8 @@ enum View {
   INTERVIEW,
   HISTORY,
   STUDY,
-  REVISION
+  REVISION,
+  SETTINGS
 }
 
 const readLastPrefs = (): SyncedPrefs | null => {
@@ -154,7 +158,9 @@ const App: React.FC = () => {
   const [isRevision, setIsRevision] = useState(false);
   const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
   const [lastPrefs, setLastPrefs] = useState<SyncedPrefs | null>(readLastPrefs);
-  const sessionStart = useRef<{ at: number; scheduled: boolean }>({ at: Date.now(), scheduled: false });
+  const sessionStart = useRef<{ at: number; scheduled: boolean; slot?: StudySlot }>({ at: Date.now(), scheduled: false });
+  // The timetable slot the next session was started from (Start button or reminder).
+  const chosenSlot = useRef<StudySlot | null>(null);
   const [pendingSlot, setPendingSlot] = useState<StudySlot | null>(null);
   const [syncEngine, setSyncEngine] = useState<SyncEngine | null>(null);
   const syncStatus = useSyncStatus(syncEngine);
@@ -187,32 +193,9 @@ const App: React.FC = () => {
   const syncEngineRef = useRef<SyncEngine | null>(null);
   useEffect(() => { syncEngineRef.current = syncEngine; }, [syncEngine]);
 
-  // Auto-listen to Firebase Auth State changes & sync user profile
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        try {
-          const profile = await syncUserProfile(user);
-          setCurrentUser(profile);
-
-          // NOTE: profile.apiKey is an internal EduQuest identifier (EQ-AI-...),
-          // not a Gemini key. It used to be injected into the Google key pool,
-          // which replaced the student's real Gemini key and broke every AI call
-          // after sign-in. It is intentionally NOT added to the AI key pool.
-
-          // Fetch user's attempted exam papers from Firestore
-          loadExamHistory(user.uid);
-        } catch (e) {
-          console.error("Error syncing profile on auth change:", e);
-        }
-      } else {
-        setCurrentUser(null);
-        setExamHistory([]);
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
+  // Signed-in state comes from the sync engine (services/sync). The old web-only
+  // profile listener (a Firestore read and write on every start, plus a query of
+  // up to 100 papers) is gone: history and profile are synced as one document.
 
   const loadExamHistory = async (uid: string) => {
     setIsHistoryLoading(true);
@@ -384,7 +367,9 @@ const App: React.FC = () => {
   /** Marks when a session starts and whether it is one of the timetable's (for on-time rewards). */
   const beginSession = (fromReminder = false) => {
     const at = Date.now();
-    sessionStart.current = { at, scheduled: fromReminder || !!matchScheduledSlot(Object.values(loadSlots()), at) };
+    const matched = matchScheduledSlot(Object.values(loadSlots()), at);
+    sessionStart.current = { at, scheduled: fromReminder || !!matched, slot: chosenSlot.current || matched };
+    chosenSlot.current = null;
     setSessionSummary(null);
   };
 
@@ -420,6 +405,7 @@ const App: React.FC = () => {
 
   /** Starts a timetable slot's session: revision needs nothing; practice and mock need the syllabus. */
   const startSlot = (slot: StudySlot, fromReminder = false) => {
+    chosenSlot.current = slot;
     if (slot.mode === 'revision') { handleStartRevision('daily', fromReminder); return; }
     if (!syllabus || !prefs) {
       const base = prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : null);
@@ -559,6 +545,7 @@ const App: React.FC = () => {
       correct: score,
       scheduled: sessionStart.current.scheduled,
     });
+    completeScheduledTask(sessionStart.current.slot, sessionStart.current.at);
     setSessionSummary({ reward, logged, scheduled: sessionStart.current.scheduled });
     markDirty('state', `p:${localPaper.id}`);
     syncEngine?.schedulePush();
@@ -640,7 +627,28 @@ const App: React.FC = () => {
       mastered: outcome.mastered,
       scheduled: sessionStart.current.scheduled,
     });
+    completeScheduledTask(sessionStart.current.slot, sessionStart.current.at);
     setSessionSummary({ reward, revision: outcome, scheduled: sessionStart.current.scheduled });
+    // Revision sets go into test history too, so they can be reviewed later.
+    if (outcome.reviewed > 0) {
+      const revisionPaper = makeLocalPaper({
+        examType: prefs?.examType || lastPrefs?.examType || 'Revision',
+        className: prefs?.className,
+        language: prefs?.language,
+        subject: 'Revision',
+        section: 'Revision',
+        topicName: revisionKind === 'daily' ? 'Daily revision set' : 'Weekly review set',
+        mode: 'practice',
+        score: outcome.correct,
+        total: outcome.reviewed,
+        timeSpentSeconds: submission.timeSpentSeconds,
+        questions: submission.questions,
+        userAnswers: submission.answers,
+        marked: submission.marked,
+      });
+      setLocalPapers(prev => [revisionPaper, ...prev]);
+      saveLocalPaper(revisionPaper).then(() => { markDirty('state', `p:${revisionPaper.id}`); syncEngine?.schedulePush(); }).catch(() => {});
+    }
     syncEngine?.schedulePush();
     setLastResult({ score: outcome.correct, total: outcome.reviewed });
     setReviewData({
@@ -678,6 +686,7 @@ const App: React.FC = () => {
         case View.REVISION:
           return window.confirm('Leave this test? Your answers will be lost.') ? (handleGoHome(), true) : true;
         case View.STUDY:
+        case View.SETTINGS:
         case View.RESULT:
         case View.REVIEW:
         case View.INTERVIEW:
@@ -757,8 +766,14 @@ const App: React.FC = () => {
       onSignIn={handleGoogleSignIn}
       onSignOut={handleSignOut}
       onOpenStudy={() => openStudy('today')}
-      headerExtra={!setupLocked && currentView !== View.STUDY ? (
-        <StreakChip game={study.game} due={study.due.length} onClick={() => openStudy('today')} />
+      headerExtra={!setupLocked ? (
+        <div className="flex items-center gap-2">
+          {currentView !== View.STUDY && <StreakChip game={study.game} due={study.due.length} onClick={() => openStudy('today')} />}
+          <button type="button" onClick={() => setCurrentView(View.SETTINGS)} aria-label="Profile and settings"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#C96442] text-[15px] font-black text-white">
+            {(study.settings.displayName || syncStatus?.user?.displayName || '').charAt(0).toUpperCase() || <UserRound className="h-4 w-4" />}
+          </button>
+        </div>
       ) : null}
     >
       <ErrorBoundary>
@@ -850,6 +865,23 @@ const App: React.FC = () => {
             onBack={handleGoHome}
             onStartRevision={kind => handleStartRevision(kind)}
             onStartSlot={slot => startSlot(slot)}
+            onOpenHistory={() => setCurrentView(View.HISTORY)}
+            historyCount={historyPapers.length}
+          />
+        )}
+
+        {currentView === View.SETTINGS && (
+          <ProfileSettings
+            engine={syncEngine}
+            syncStatus={syncStatus}
+            prefs={lastPrefs}
+            onBack={handleGoHome}
+            onChangeExam={() => setCurrentView(View.SETUP)}
+            onOpenAICore={() => setCurrentView(View.MODEL_SELECT)}
+            onOpenStudy={() => openStudy('badges')}
+            onOpenHistory={() => setCurrentView(View.HISTORY)}
+            onOpenPlan={() => openStudy('today')}
+            historyCount={historyPapers.length}
           />
         )}
 

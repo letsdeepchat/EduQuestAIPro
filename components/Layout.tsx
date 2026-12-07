@@ -94,40 +94,6 @@ const Layout: React.FC<LayoutProps> = ({
               </nav>}
 
               {headerExtra}
-              {/* User Account / API Key Status pill */}
-              {user ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsAuthModalOpen(true)}
-                    className="bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/70 text-indigo-900 pl-2 pr-3 py-1.5 rounded-full flex items-center gap-2 text-xs font-bold transition-all shadow-sm group"
-                  >
-                    {user.photoURL ? (
-                      <img 
-                        src={user.photoURL} 
-                        alt={user.displayName} 
-                        className="w-5 h-5 rounded-full border border-indigo-400"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[13px] font-black flex items-center justify-center">
-                        {user.displayName?.charAt(0) || 'U'}
-                      </div>
-                    )}
-                    <span className="truncate max-w-[100px] text-gray-800">{user.displayName?.split(' ')[0]}</span>
-                    <span className="bg-indigo-600 text-white font-mono text-[13px] font-bold px-1.5 py-0.5 rounded-md hidden sm:inline-block">
-                      API KEY ACTIVE
-                    </span>
-                  </button>
-                </div>
-              ) : (isNativeApp() || !CLOUD_SIGN_IN) ? null : (
-                <button
-                  onClick={() => setIsAuthModalOpen(true)}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md shadow-indigo-500/20 active:scale-95"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Google Sign In</span>
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -141,7 +107,7 @@ const Layout: React.FC<LayoutProps> = ({
 
       <footer className="bg-[#FAF9F6] border-t border-[#E5E2DC] py-2 shrink-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-[#75716A] text-[13px] font-medium">
-          Your AI keys stay on this device. Sign in under Study plan → Backup to keep your progress safe.
+          Your AI keys stay on this device. Tap your profile picture to sign in and back up your progress.
         </div>
       </footer>
 
