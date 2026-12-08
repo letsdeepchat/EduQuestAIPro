@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.eduquestai.prep',
-  appName: 'EduQuestAI Prep',
+  appName: 'EduQuestAI',
   webDir: 'dist',
   android: {
     // Students on budget phones: keep the WebView lean and debuggable only in debug builds.

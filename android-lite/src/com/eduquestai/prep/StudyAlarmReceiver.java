@@ -3,6 +3,8 @@ package com.eduquestai.prep;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONException;
@@ -27,17 +29,45 @@ public class StudyAlarmReceiver extends BroadcastReceiver {
                 boolean scheduled = "scheduled".equals(kind);
                 // A slot switched off after this alarm was set stays quiet.
                 if (!"test".equals(kind) && !slot.optBoolean("enabled", true)) return;
-                StudyAlarms.show(ctx, slot);
                 if (scheduled) StudyAlarms.scheduleSlot(ctx, slot, System.currentTimeMillis() + 60000L);
+                ring(ctx, slot);
             } else if (StudyAlarms.ACTION_SNOOZE.equals(action)) {
                 JSONObject slot = currentSlot(ctx, intent);
                 if (slot == null) return;
+                AlarmRingService.stopRinging(ctx);
                 StudyAlarms.dismiss(ctx, slot);
                 StudyAlarms.snooze(ctx, slot, StudyAlarms.snoozeMinutes(ctx));
+            } else if (StudyAlarms.ACTION_STOP_SOUND.equals(action)) {
+                AlarmTone.stop(ctx);
             }
         } catch (Throwable t) {
             Log.e(StudyAlarms.TAG, "Study alarm failed for " + action, t);
         }
+    }
+
+    /**
+     * Rings in a foreground service (sound for the chosen 10 to 15 seconds).
+     * If Android refuses the service (no exact-alarm permission on 12+), the
+     * reminder is shown and the sound plays while this receiver is kept alive.
+     */
+    private void ring(Context ctx, final JSONObject slot) {
+        if (AlarmRingService.start(ctx, slot)) return;
+        final Context app = ctx.getApplicationContext();
+        StudyAlarms.notifySafely(app, slot.optInt("alarmId", 1), StudyAlarms.build(app, slot, true));
+        final PendingResult pending = goAsync();
+        final Runnable release = new Runnable() {
+            @Override public void run() {
+                try { pending.finish(); } catch (Throwable ignored) { }
+            }
+        };
+        AlarmTone.ringSaved(app, new Runnable() {
+            @Override public void run() {
+                StudyAlarms.show(app, slot);
+                release.run();
+            }
+        });
+        // Start or Snooze drop the callback above; never hold the broadcast past the ring.
+        new Handler(Looper.getMainLooper()).postDelayed(release, (AlarmTone.seconds(app) + 3) * 1000L);
     }
 
     /** The stored slot (latest title and settings), or the copy carried by the alarm. */

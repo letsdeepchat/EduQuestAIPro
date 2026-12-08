@@ -1,9 +1,9 @@
-# EduQuestAI Prep - Project Overview
+# EduQuestAI - Project Overview
 
-EduQuestAI Prep is a comprehensive, AI-powered examination preparation platform designed to provide students with a personalized and highly interactive learning experience. The application leverages state-of-the-art Large Language Models (LLMs) to generate dynamic syllabi, practice questions, and conduct realistic mock interviews.
+EduQuestAI is a comprehensive, AI-powered examination preparation platform designed to provide students with a personalized and highly interactive learning experience. The application leverages state-of-the-art Large Language Models (LLMs) to generate dynamic syllabi, practice questions, and conduct realistic mock interviews.
 
 ## Mission Statement
-The primary mission of EduQuestAI Prep is to democratize access to high-quality educational resources. By intelligently managing multiple free-tier API keys from various AI providers, the platform ensures that students can access premium AI-driven features without the burden of expensive subscription costs.
+The primary mission of EduQuestAI is to democratize access to high-quality educational resources. By intelligently managing multiple free-tier API keys from various AI providers, the platform ensures that students can access premium AI-driven features without the burden of expensive subscription costs.
 
 ## Key Value Propositions
 
@@ -17,13 +17,13 @@ The platform is not tied to a single AI provider. It supports a wide range of mo
 - **Groq (Meta Llama):** For ultra-fast inference speeds.
 
 ### 2. Intelligent API Key Management
-A core feature of EduQuestAI Prep is its ability to manage multiple API keys per provider. This system:
+A core feature of EduQuestAI is its ability to manage multiple API keys per provider. This system:
 - **Maximizes Free Usage:** Cycles through multiple free-tier keys to bypass individual quota limits.
 - **Automatic Rotation:** Detects when a key is exhausted or invalid and immediately switches to a healthy alternative.
 - **Resilience:** Ensures that the student's learning session is never interrupted by "quota exceeded" errors.
 
 ### 3. Dynamic and Grounded Content
-Unlike static prep apps, EduQuestAI Prep generates content on-the-fly:
+Unlike static prep apps, EduQuestAI generates content on-the-fly:
 - **Official Syllabus Research:** Researches and generates detailed syllabi for any exam type, subject, and language using deep Google Search grounding to find the latest official notifications and patterns. For State Police Constable exams, students can select their specific Indian state for a localized experience.
 - **Realistic Exam Simulation:** Quizzes now feature section switching for combined papers, a question palette for status tracking (Attempted/Touched/Not Touched), and smart time management with color-coded alerts.
 - **Contextual Quizzes:** Generates practice questions tailored to the specific syllabus sections, complete with AI-generated visual aids and difficulty-level categorization.
@@ -45,4 +45,4 @@ The UI is crafted to be intuitive, encouraging, and exceptionally fast:
 - **Self-Learners:** Anyone looking to master a new subject through structured, AI-guided study.
 
 ## Conclusion
-EduQuestAI Prep represents the next generation of educational tools, where AI is not just a feature but the core engine that adapts to the student's needs, language, and pace, all while remaining accessible and free to use.
+EduQuestAI represents the next generation of educational tools, where AI is not just a feature but the core engine that adapts to the student's needs, language, and pace, all while remaining accessible and free to use.

@@ -34,11 +34,14 @@ import java.util.Calendar;
 final class StudyAlarms {
     static final String TAG = "EduQuestAlarms";
     static final String PREFS = "study_alarms";
-    static final String CHANNEL_ID = "study_alarms";
+    /** v2: silent channel; the alarm sound is played by AlarmTone (10 to 15 s, chosen tone). */
+    static final String CHANNEL_ID = "study_alarms_v2";
+    static final String OLD_CHANNEL_ID = "study_alarms";
 
     static final String ACTION_FIRE = "com.eduquestai.prep.STUDY_ALARM_FIRE";
     static final String ACTION_SNOOZE = "com.eduquestai.prep.STUDY_ALARM_SNOOZE";
     static final String ACTION_START = "com.eduquestai.prep.STUDY_START";
+    static final String ACTION_STOP_SOUND = "com.eduquestai.prep.STUDY_ALARM_STOP_SOUND";
 
     static final String EXTRA_SLOT_ID = "slotId";
     static final String EXTRA_SLOT_JSON = "slotJson";
@@ -242,10 +245,14 @@ final class StudyAlarms {
     static void ensureChannel(Context ctx) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || nm.getNotificationChannel(CHANNEL_ID) != null) return;
-        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Study timetable", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Reminders at the study times you set");
-        ch.enableVibration(true);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) nm.deleteNotificationChannel(OLD_CHANNEL_ID);
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
+        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Study timetable alarms", NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription("Alarms at the study times you set. The sound is chosen in the app's Reminders settings.");
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setBypassDnd(false);
         nm.createNotificationChannel(ch);
     }
 
@@ -259,9 +266,22 @@ final class StudyAlarms {
     }
 
     static void show(Context ctx, JSONObject slot) {
-        ensureChannel(ctx);
+        notifySafely(ctx, slot.optInt("alarmId", 1), build(ctx, slot, false));
+    }
+
+    static void notifySafely(Context ctx, int id, Notification n) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        try {
+            nm.notify(id, n);
+        } catch (SecurityException e) {
+            Log.w(TAG, "Notifications not allowed", e);
+        }
+    }
+
+    /** The reminder. While the sound plays it also has a "Stop sound" button. */
+    static Notification build(Context ctx, JSONObject slot, boolean ringing) {
+        ensureChannel(ctx);
         int id = slot.optInt("alarmId", 1);
         int snooze = snoozeMinutes(ctx);
 
@@ -284,16 +304,21 @@ final class StudyAlarms {
             .setStyle(new Notification.BigTextStyle().bigText(slot.optString("body", "")))
             .setContentIntent(start)
             .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_REMINDER)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_ALARM)
             .setPriority(Notification.PRIORITY_HIGH)
-            .setDefaults(Notification.DEFAULT_ALL)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(new Notification.Action.Builder(null, startLabel, start).build())
             .addAction(new Notification.Action.Builder(null, "Snooze " + snooze + " min", snoozePi).build());
-        try {
-            nm.notify(id, b.build());
-        } catch (SecurityException e) {
-            Log.w(TAG, "Notifications not allowed", e);
+        if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_LIGHTS).setSound(null);
+        if (ringing) {
+            Intent stop = new Intent(ctx, StudyAlarmReceiver.class).setAction(ACTION_STOP_SOUND);
+            PendingIntent stopPi = PendingIntent.getBroadcast(ctx, id ^ 0x08000000, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(new Notification.Action.Builder(null, "Stop sound", stopPi).build());
+            b.setDeleteIntent(stopPi);
         }
+        return b.build();
     }
 
     static void dismiss(Context ctx, JSONObject slot) {

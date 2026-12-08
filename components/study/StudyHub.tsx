@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import { ArrowLeft, CalendarClock, ChevronRight, Cloud, History, Repeat2, Trophy, Target } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Cloud, History, Repeat2, Trophy, Target } from 'lucide-react';
 import type { SyllabusData } from '../../types';
 import { buildRevisionSet } from '../../services/study/mistakes';
 import type { StudySlot } from '../../services/study/timetable';
@@ -8,11 +8,9 @@ import type { SyncEngine, SyncStatus } from '../../services/sync/syncEngine';
 import { useStudy } from './useStudy';
 import { BadgesGrid, StreakCard } from './StreakCard';
 import { MistakesPanel, PatternList } from './MistakesPanel';
-import { TimetablePanel } from './TimetablePanel';
-import { AccountPanel } from './AccountPanel';
 import { dayKey } from '../../services/study/mistakes';
 
-export type StudyTab = 'today' | 'timetable' | 'mistakes' | 'badges' | 'account';
+export type StudyTab = 'today' | 'mistakes' | 'badges';
 
 interface Props {
   initialTab?: StudyTab;
@@ -23,19 +21,19 @@ interface Props {
   onBack: () => void;
   onStartRevision: (kind: 'daily' | 'weekly') => void;
   onStartSlot: (slot: StudySlot) => void;
+  onOpenTimetable: () => void;
+  onOpenAccount: () => void;
   onOpenHistory?: () => void;
   historyCount?: number;
 }
 
 const TABS: { id: StudyTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'today', label: 'Today', Icon: Target },
-  { id: 'timetable', label: 'Timetable', Icon: CalendarClock },
   { id: 'mistakes', label: 'Mistakes', Icon: Repeat2 },
   { id: 'badges', label: 'Badges', Icon: Trophy },
-  { id: 'account', label: 'Backup', Icon: Cloud },
 ];
 
-export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot, onOpenHistory, historyCount = 0 }: Props) => {
+export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot, onOpenHistory, onOpenTimetable, onOpenAccount, historyCount = 0 }: Props) => {
   const [tab, setTab] = useState<StudyTab>(initialTab);
   // Revision covers every exam: a mistake in one paper is still worth fixing.
   const study = useStudy();
@@ -66,7 +64,7 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
           <StreakCard game={study.game} />
           {!doneToday && <p className="rounded-xl bg-orange-50 px-4 py-2.5 text-[14px] font-semibold text-orange-800">Finish one practice paper or revision set today to keep your streak.</p>}
 
-          <TodayPlan version={study.version} slots={study.slots} onStartSlot={onStartSlot} onEditTimetable={() => setTab('timetable')} />
+          <TodayPlan version={study.version} slots={study.slots} onStartSlot={onStartSlot} onEditTimetable={onOpenTimetable} />
 
           <section className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -112,7 +110,7 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
           )}
 
           {!syncStatus?.user && syncStatus?.phase !== 'disabled' && (
-            <button type="button" onClick={() => setTab('account')} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#E6A588] bg-[#FCF3EE] p-4 text-left">
+            <button type="button" onClick={onOpenAccount} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#E6A588] bg-[#FCF3EE] p-4 text-left">
               <Cloud className="h-6 w-6 shrink-0 text-[#C96442]" />
               <span className="text-[14px] text-[#6A3424]"><b>Back up your streak and history.</b> Sign in so clearing storage or a new phone never loses them.</span>
             </button>
@@ -120,9 +118,6 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
         </div>
       )}
 
-      {tab === 'timetable' && (
-        <TimetablePanel slots={study.slots} settings={study.settings} syllabus={syllabus} examType={examType} onStartSlot={onStartSlot} />
-      )}
       {tab === 'mistakes' && (
         <MistakesPanel mistakes={study.mistakes} patterns={study.patterns} onStartRevision={onStartRevision} />
       )}
@@ -132,7 +127,6 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
           <BadgesGrid game={study.game} />
         </div>
       )}
-      {tab === 'account' && <AccountPanel engine={engine} status={syncStatus} />}
     </div>
   );
 });

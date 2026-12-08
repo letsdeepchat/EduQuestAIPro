@@ -14,6 +14,87 @@
 import { registerPlugin } from '@capacitor/core';
 import { isNativeApp } from '../../lib/native';
 import { StudySlot, alarmIdOf, describeRepeat, formatTime, nextOccurrence } from './timetable';
+import { loadSettings } from './store';
+
+// ------------------------------------------------------------------ alarm sounds
+
+export const ALARM_TONES = [
+  { id: 'classic', name: 'Classic beeps' },
+  { id: 'digital', name: 'Digital' },
+  { id: 'chime', name: 'Chime' },
+  { id: 'rising', name: 'Rising' },
+  { id: 'marimba', name: 'Marimba' },
+] as const;
+
+export const RING_SECONDS = [10, 12, 15] as const;
+const CUSTOM_KEY = 'eq_alarm_custom_v1';
+
+/** The sound file picked on this device (not synced: a file path only works on the phone it came from). */
+export interface CustomTone { name: string; uri?: string; dataUrl?: string }
+
+export function loadCustomTone(): CustomTone | null {
+  try { return JSON.parse(localStorage.getItem(CUSTOM_KEY) || 'null'); } catch { return null; }
+}
+
+const toneUrl = (id: string) => `${(import.meta as any).env?.BASE_URL ?? '/'}tones/${id}.wav`;
+export const clampRing = (s: number) => (Number.isFinite(s) && s > 0 ? Math.max(10, Math.min(15, Math.round(s))) : 15);
+
+let webAudio: HTMLAudioElement | null = null;
+let webStop: ReturnType<typeof setTimeout> | null = null;
+
+function webSource(tone: string): string {
+  if (tone === 'custom') return loadCustomTone()?.dataUrl || toneUrl('classic');
+  return toneUrl(ALARM_TONES.some(t => t.id === tone) ? tone : 'classic');
+}
+
+/** Plays a tone for a few seconds (preview) or the full ring. */
+export async function playTone(tone: string, seconds: number): Promise<void> {
+  await stopTone();
+  if (hasNativeAlarms()) {
+    await StudyAlarms.previewTone({ tone, uri: loadCustomTone()?.uri || '', seconds });
+    return;
+  }
+  if (typeof Audio === 'undefined') return;
+  webAudio = new Audio(webSource(tone));
+  webAudio.loop = true;
+  await webAudio.play().catch(() => {});
+  webStop = setTimeout(() => { stopTone(); }, seconds * 1000);
+}
+
+export async function stopTone(): Promise<void> {
+  if (webStop) clearTimeout(webStop);
+  webStop = null;
+  if (webAudio) { webAudio.pause(); webAudio = null; }
+  if (hasNativeAlarms()) await StudyAlarms.stopTone().catch(() => {});
+}
+
+const MAX_WEB_TONE_BYTES = 1_500_000;
+
+/**
+ * Lets the student choose an audio file (.mp3, .wav, .ogg, .m4a ...) from the
+ * phone. Android keeps read access to the file; the web version keeps a copy
+ * in the browser (up to 1.5 MB).
+ */
+export async function pickCustomTone(file?: File): Promise<CustomTone> {
+  let tone: CustomTone;
+  if (hasNativeAlarms()) {
+    const r = await StudyAlarms.pickTone();
+    tone = { name: r.name, uri: r.uri };
+  } else {
+    if (!file) throw new Error('Choose an audio file.');
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus)$/i.test(file.name)) throw new Error('That file is not an audio file.');
+    if (file.size > MAX_WEB_TONE_BYTES) throw new Error('Pick a file under 1.5 MB in the browser (the Android app has no limit).');
+    const dataUrl = await new Promise<string>((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result));
+      r.onerror = () => rej(new Error('Could not read that file.'));
+      r.readAsDataURL(file);
+    });
+    tone = { name: file.name, dataUrl };
+  }
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(tone)); } catch { throw new Error('Not enough browser storage for that file.'); }
+  return tone;
+}
 
 export interface AlarmAction {
   /** 'start' = notification's Start button or body, 'open' = app opened from the reminder. */
@@ -24,11 +105,14 @@ export interface AlarmAction {
 }
 
 interface StudyAlarmsPlugin {
-  sync(o: { slots: NativeSlot[]; snoozeMinutes: number }): Promise<{ scheduled: number; exact: boolean }>;
+  sync(o: { slots: NativeSlot[]; snoozeMinutes: number; tone: string; toneUri: string; ringSeconds: number }): Promise<{ scheduled: number; exact: boolean }>;
   status(): Promise<{ exact: boolean; notifications: string; nextAt?: number }>;
   openExactAlarmSettings(): Promise<void>;
   getLaunchAction(): Promise<{ action?: AlarmAction | null }>;
   test(o: { slot: NativeSlot; delaySeconds: number }): Promise<void>;
+  pickTone(): Promise<{ uri: string; name: string }>;
+  previewTone(o: { tone: string; uri: string; seconds: number }): Promise<void>;
+  stopTone(): Promise<void>;
   addListener(event: 'alarmAction', fn: (a: AlarmAction) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -96,6 +180,8 @@ function startWebTimer(onFire: (a: AlarmAction) => void) {
       if (localStorage.getItem(FIRED_KEY) === key) continue;
       localStorage.setItem(FIRED_KEY, key);
       const n = toNative(slot);
+      const st = loadSettings();
+      playTone(st.alarmTone, clampRing(st.ringSeconds)).catch(() => {});
       try {
         if ('Notification' in window && Notification.permission === 'granted') {
           const note = new Notification(n.title, { body: n.body, tag: `eq-slot-${slot.id}` });
@@ -115,7 +201,11 @@ let actionHandler: ((a: AlarmAction) => void) | null = null;
 export async function syncAlarms(slots: StudySlot[], snoozeMinutes: number): Promise<{ scheduled: number; exact: boolean; platform: 'android' | 'capacitor' | 'web' }> {
   const active = slots.filter(s => s.enabled && !s.deleted);
   if (hasNativeAlarms()) {
-    const r = await StudyAlarms.sync({ slots: slots.map(toNative), snoozeMinutes });
+    const settings = loadSettings();
+    const r = await StudyAlarms.sync({
+      slots: slots.map(toNative), snoozeMinutes,
+      tone: settings.alarmTone, toneUri: loadCustomTone()?.uri || '', ringSeconds: clampRing(settings.ringSeconds),
+    });
     return { ...r, platform: 'android' };
   }
   if (isNativeApp()) {
@@ -155,6 +245,8 @@ export async function testAlarm(slot: StudySlot, delaySeconds = 5): Promise<void
   }
   const n = toNative(slot);
   setTimeout(() => {
+    const st = loadSettings();
+    playTone(st.alarmTone, clampRing(st.ringSeconds)).catch(() => {});
     try {
       const note = new Notification(n.title, { body: n.body });
       note.onclick = () => actionHandler?.({ action: 'start', slotId: slot.id, topic: slot.topic, mode: slot.mode });

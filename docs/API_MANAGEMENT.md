@@ -1,12 +1,12 @@
-# EduQuestAI Prep - API Key Management & Token Optimization
+# EduQuestAI - API Key Management & Token Optimization
 
-EduQuestAI Prep is designed to be a student-friendly platform that maximizes the utility of free-tier AI services. This document explains the sophisticated API key management system implemented in the application.
+EduQuestAI is designed to be a student-friendly platform that maximizes the utility of free-tier AI services. This document explains the sophisticated API key management system implemented in the application.
 
 ## The Problem: Free Tier Limitations
 Most AI providers (Google, OpenAI, Anthropic, etc.) offer a free tier with a limited number of tokens or requests per day. For a student preparing for a comprehensive exam, these limits can be reached quickly, interrupting their study flow.
 
 ## The Solution: Multi-Key Rotation
-EduQuestAI Prep solves this by allowing users to provide multiple API keys for each provider. The application then intelligently manages these keys to ensure a continuous and free learning experience.
+EduQuestAI solves this by allowing users to provide multiple API keys for each provider. The application then intelligently manages these keys to ensure a continuous and free learning experience.
 
 ### Key Management Features
 
@@ -67,4 +67,4 @@ The `aiService.ts` maintains a `keyStates` Map to track the status of each key i
 The `formatError` function ensures that errors from different providers are parsed correctly to identify quota and authentication issues, triggering the rotation logic.
 
 ## Conclusion
-By implementing this intelligent API key management system, EduQuestAI Prep empowers students to leverage the full power of modern AI for free, ensuring their preparation is never limited by a single provider's quota.
+By implementing this intelligent API key management system, EduQuestAI empowers students to leverage the full power of modern AI for free, ensuring their preparation is never limited by a single provider's quota.

@@ -1,6 +1,6 @@
-# EduQuestAI Prep - AI-Powered Exam Preparation
+# EduQuestAI - AI-Powered Exam Preparation
 
-EduQuestAI Prep is a comprehensive, AI-powered examination preparation platform designed to provide students with a personalized and highly interactive learning experience.
+EduQuestAI is a comprehensive, AI-powered examination preparation platform designed to provide students with a personalized and highly interactive learning experience.
 
 ## Quick Links
 - **Documentation:** [docs/README.md](./docs/README.md)

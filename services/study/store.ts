@@ -34,10 +34,16 @@ export interface StudySettings {
   theme: 'system' | 'light' | 'dark';
   /** Name shown on the profile and the header. */
   displayName: string;
+  /** Profile picture: an emoji, or '' for the name's first letter. */
+  avatar: string;
+  /** Timetable alarm sound: a built-in tone or 'custom' (a file picked on this device). */
+  alarmTone: string;
+  /** How long the alarm rings, in seconds (10 to 15). */
+  ringSeconds: number;
   updatedAt: number;
 }
 
-export const DEFAULT_SETTINGS: StudySettings = { snoozeMinutes: 10, revisionSetSize: 15, theme: 'system', displayName: '', updatedAt: 0 };
+export const DEFAULT_SETTINGS: StudySettings = { snoozeMinutes: 10, revisionSetSize: 15, theme: 'system', displayName: '', avatar: '', alarmTone: 'classic', ringSeconds: 15, updatedAt: 0 };
 
 // ------------------------------------------------------------------ helpers
 

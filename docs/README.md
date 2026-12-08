@@ -1,11 +1,11 @@
-# EduQuestAI Prep - Documentation Index
+# EduQuestAI - Documentation Index
 
-Welcome to the official documentation for EduQuestAI Prep. This documentation provides a comprehensive guide to the project's mission, architecture, features, and development process.
+Welcome to the official documentation for EduQuestAI. This documentation provides a comprehensive guide to the project's mission, architecture, features, and development process.
 
 ## Documentation Sections
 
 ### 1. [Project Overview](./OVERVIEW.md)
-An introduction to the mission, key value propositions, and target audience of EduQuestAI Prep.
+An introduction to the mission, key value propositions, and target audience of EduQuestAI.
 
 ### 2. [Architecture Documentation](./ARCHITECTURE.md)
 A detailed look at the system design, core principles, components, and data flow of the application.

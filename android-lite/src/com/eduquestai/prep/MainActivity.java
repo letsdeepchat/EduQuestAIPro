@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 102;
     private static final int REQ_SPEECH = 103;
     private static final int REQ_WEB_AUDIO = 104;
+    private static final int REQ_TONE = 105;
+    private JSONObject pendingTone;
     private static final String CHANNEL_ID = "revision_reminders";
 
     private WebView webView;
@@ -269,6 +271,7 @@ public class MainActivity extends Activity {
     private void captureAlarmAction(Intent intent) {
         if (intent == null || !StudyAlarms.ACTION_START.equals(intent.getAction())) return;
         try {
+            AlarmRingService.stopRinging(this);
             String slotId = intent.getStringExtra(StudyAlarms.EXTRA_SLOT_ID);
             JSONObject slot = slotId == null ? null : StudyAlarms.findSlot(this, slotId);
             StudyAlarms.dismiss(this, slot != null ? slot : new JSONObject().put("alarmId", 0));
@@ -339,7 +342,7 @@ public class MainActivity extends Activity {
         addHeader(headers, "KeepAwake", "keepAwake", "allowSleep", "isSupported");
         addHeader(headers, "GoogleAuth", "signIn", "getPendingResult", "isAvailable");
         addHeader(headers, "Theme", "set", "getSystem");
-        addHeader(headers, "StudyAlarms", "sync", "status", "openExactAlarmSettings", "getLaunchAction", "test");
+        addHeader(headers, "StudyAlarms", "sync", "status", "openExactAlarmSettings", "getLaunchAction", "test", "pickTone", "previewTone", "stopTone");
         boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
             "window.WEBVIEW_SERVER_URL = '" + ORIGIN + "';\n" +
@@ -473,7 +476,7 @@ public class MainActivity extends Activity {
             switch (plugin + "." + method) {
                 case "App.minimizeApp": moveTaskToBack(true); resolve(call, null, false); break;
                 case "App.exitApp": finish(); resolve(call, null, false); break;
-                case "App.getInfo": resolve(call, new JSONObject().put("id", getPackageName()).put("name", "EduQuestAI Prep"), false); break;
+                case "App.getInfo": resolve(call, new JSONObject().put("id", getPackageName()).put("name", "EduQuestAI"), false); break;
                 case "Browser.open": openExternal(o.getString("url")); resolve(call, null, false); break;
                 case "Browser.close": resolve(call, null, false); break;
                 case "Filesystem.writeFile": writeFile(call, o); break;
@@ -521,6 +524,12 @@ public class MainActivity extends Activity {
                     resolve(call, null, false);
                     break;
                 }
+                case "StudyAlarms.pickTone": pickTone(call); break;
+                case "StudyAlarms.previewTone":
+                    AlarmTone.play(this, o.optString("tone", "classic"), o.optString("uri", ""), o.optInt("seconds", 5), false, null);
+                    resolve(call, null, false);
+                    break;
+                case "StudyAlarms.stopTone": AlarmTone.cancel(this); resolve(call, null, false); break;
                 default: reject(call, plugin + "." + method + " is not implemented in the lite shell");
             }
         } catch (Throwable e) {
@@ -686,6 +695,7 @@ public class MainActivity extends Activity {
         JSONArray previous = StudyAlarms.slots(this);
         JSONArray slots = o.optJSONArray("slots");
         StudyAlarms.save(this, slots == null ? new JSONArray() : slots, o.optInt("snoozeMinutes", 10));
+        AlarmTone.saveChoice(this, o.optString("tone", "classic"), o.optString("toneUri", ""), o.optInt("ringSeconds", AlarmTone.DEFAULT_SECONDS));
         StudyAlarms.ensureChannel(this);
         int armed = StudyAlarms.scheduleAll(this, previous);
         resolve(call, new JSONObject().put("scheduled", armed).put("exact", StudyAlarms.canExact(this)), false);
@@ -937,9 +947,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Lets the student pick an audio file for the alarm; keeps read access across restarts. */
+    private void pickTone(JSONObject call) {
+        if (pendingTone != null) reject(pendingTone, "canceled");
+        pendingTone = call;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_TONE);
+        } catch (ActivityNotFoundException e) {
+            pendingTone = null;
+            reject(call, "No file picker on this phone");
+        }
+    }
+
+    private void finishPickTone(int resultCode, Intent data) {
+        JSONObject call = pendingTone;
+        pendingTone = null;
+        if (call == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) { reject(call, "canceled"); return; }
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable t) {
+            Log.w(TAG, "No persistable permission for " + uri, t);
+        }
+        String name = "Custom sound";
+        android.database.Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        try {
+            resolve(call, new JSONObject().put("uri", uri.toString()).put("name", name), false);
+        } catch (JSONException e) {
+            reject(call, e.getMessage());
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_TONE) { finishPickTone(resultCode, data); return; }
         if (requestCode != REQ_SPEECH || pendingSpeech == null) return;
         JSONObject call = pendingSpeech;
         pendingSpeech = null;

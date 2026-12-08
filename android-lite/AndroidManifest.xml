@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The alarm sound rings for 10 to 15 seconds in a foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
@@ -56,8 +59,13 @@
             <intent-filter>
                 <action android:name="com.eduquestai.prep.STUDY_ALARM_FIRE" />
                 <action android:name="com.eduquestai.prep.STUDY_ALARM_SNOOZE" />
+                <action android:name="com.eduquestai.prep.STUDY_ALARM_STOP_SOUND" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".AlarmRingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <receiver
             android:name=".StudyAlarmRearmReceiver"
             android:exported="true">

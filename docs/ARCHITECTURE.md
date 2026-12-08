@@ -1,6 +1,6 @@
-# EduQuestAI Prep - Architecture Documentation
+# EduQuestAI - Architecture Documentation
 
-EduQuestAI Prep is a modern, full-stack web application built with React, TypeScript, and Vite. Its architecture is designed to be modular, resilient, and highly interactive.
+EduQuestAI is a modern, full-stack web application built with React, TypeScript, and Vite. Its architecture is designed to be modular, resilient, and highly interactive.
 
 ## Core Architecture Principles
 
@@ -91,4 +91,4 @@ The `callAI` function in `aiService.ts` is the core of the rotation logic:
 - **Masking:** The UI masks API keys by default to prevent shoulder-surfing.
 
 ## Conclusion
-The architecture of EduQuestAI Prep is built for the modern student: fast, resilient, and cost-effective. By abstracting the complexities of multiple AI providers and managing API keys intelligently, it provides a seamless and powerful learning platform.
+The architecture of EduQuestAI is built for the modern student: fast, resilient, and cost-effective. By abstracting the complexities of multiple AI providers and managing API keys intelligently, it provides a seamless and powerful learning platform.

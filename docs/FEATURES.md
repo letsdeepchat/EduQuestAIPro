@@ -1,6 +1,6 @@
-# EduQuestAI Prep - Feature Documentation
+# EduQuestAI - Feature Documentation
 
-EduQuestAI Prep is a feature-rich application designed to provide a comprehensive and interactive exam preparation experience. This document details each feature and how it benefits the student.
+EduQuestAI is a feature-rich application designed to provide a comprehensive and interactive exam preparation experience. This document details each feature and how it benefits the student.
 
 ## Core Features
 
@@ -44,7 +44,7 @@ The application helps students stay organized and motivated.
 - **Persistent Progress:** Progress is saved to `localStorage`, ensuring it's remembered across sessions.
 
 ### 5. Multi-Language Support
-EduQuestAI Prep is accessible to a wider audience with support for:
+EduQuestAI is accessible to a wider audience with support for:
 - **English:** The primary language for most competitive exams.
 - **Hindi:** A crucial language for many state-level and national exams in India.
 - **Dynamic Translation:** The AI adapts its responses and content generation to the student's selected language.
@@ -80,4 +80,4 @@ The application uses **Pretext.js** to deliver a "next-level" user experience.
 - **High Contrast:** Designed with sufficient color contrast for readability.
 
 ## Conclusion
-EduQuestAI Prep is more than just a prep app; it's a personalized AI tutor that adapts to the student's needs, providing a comprehensive and engaging learning journey.
+EduQuestAI is more than just a prep app; it's a personalized AI tutor that adapts to the student's needs, providing a comprehensive and engaging learning journey.

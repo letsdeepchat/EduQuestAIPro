@@ -1,6 +1,6 @@
-# EduQuestAI Prep - Development Documentation
+# EduQuestAI - Development Documentation
 
-EduQuestAI Prep is a modern web application built with a focus on developer productivity and code quality. This document details the setup, scripts, and development guidelines for the project.
+EduQuestAI is a modern web application built with a focus on developer productivity and code quality. This document details the setup, scripts, and development guidelines for the project.
 
 ## Tech Stack
 
@@ -103,4 +103,4 @@ Always use TypeScript interfaces and types for all data structures. Define globa
 - Write clean, readable, and well-documented code.
 
 ## Conclusion
-EduQuestAI Prep is built with modern tools and practices to ensure a high-quality and maintainable codebase. By following these guidelines, you can contribute to the project's success and help students achieve their academic goals.
+EduQuestAI is built with modern tools and practices to ensure a high-quality and maintainable codebase. By following these guidelines, you can contribute to the project's success and help students achieve their academic goals.

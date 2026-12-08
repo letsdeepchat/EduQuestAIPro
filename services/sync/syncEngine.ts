@@ -67,6 +67,8 @@ export interface SyncStatus {
   /** Set right after a sign-in brought data back. */
   restored?: { papers: number; mistakes: number; slots: number };
   usage: SyncMeta['usage'];
+  /** True once the backend reported whether someone is signed in (or there is no backend). */
+  authReady?: boolean;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -138,6 +140,7 @@ export class SyncEngine {
     this.status = {
       phase: backend ? 'signed-out' : 'disabled',
       user: null,
+      authReady: !backend,
       lastSyncAt: Math.max(meta.lastPullAt, meta.lastPushAt),
       pending: getDirty().length,
       usage: meta.usage,
@@ -164,7 +167,7 @@ export class SyncEngine {
     if (!this.backend || this.unsubAuth) return;
     this.backend.resumeGoogle().catch(() => {});
     this.unsubAuth = this.backend.onUser(user => {
-      if (!user) { this.set({ phase: 'signed-out', user: null }); return; }
+      if (!user) { this.set({ phase: 'signed-out', user: null, authReady: true }); return; }
       const meta = loadMeta();
       if (meta.uid && meta.uid !== user.uid) {
         // Another account on this device: forget which buckets were merged.
@@ -172,7 +175,7 @@ export class SyncEngine {
       }
       meta.uid = user.uid;
       saveMeta(meta);
-      this.set({ phase: 'idle', user });
+      this.set({ phase: 'idle', user, authReady: true });
       this.pull(true).catch(() => {});
     });
     if (typeof document !== 'undefined') {

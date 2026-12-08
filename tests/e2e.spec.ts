@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('EduQuestAI Prep E2E', () => {
+test.describe('EduQuestAI E2E', () => {
   test('should load the dashboard setup homepage directly', async ({ page }) => {
     await page.goto('http://localhost:3000');
     await expect(page.locator('h1')).toContainText('EduQuestAI Dashboard');

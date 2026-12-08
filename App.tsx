@@ -36,9 +36,11 @@ import {
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
 import { StudyHub, type StudyTab } from './components/study/StudyHub';
-import { ProfileSettings } from './components/settings/ProfileSettings';
-import { UserRound } from 'lucide-react';
-import { StudyStrip } from './components/study/StudyStrip';
+import { SettingsHub, Avatar, type SettingsPage } from './components/settings/SettingsHub';
+import { HomeModules } from './components/study/HomeModules';
+import { TimetablePanel } from './components/study/TimetablePanel';
+import { BottomNav, type NavTab } from './components/BottomNav';
+import { WelcomeScreen, isOnboarded, markOnboarded } from './components/WelcomeScreen';
 import { StreakChip } from './components/study/StreakCard';
 import { RevisionSession } from './components/study/RevisionSession';
 import { RewardBanner, type SessionSummary } from './components/study/RewardBanner';
@@ -64,7 +66,8 @@ enum View {
   HISTORY,
   STUDY,
   REVISION,
-  SETTINGS
+  SETTINGS,
+  TIMETABLE
 }
 
 const readLastPrefs = (): SyncedPrefs | null => {
@@ -154,6 +157,8 @@ const App: React.FC = () => {
 
   // Study plan: timetable, mistakes/revision, streaks, cloud backup.
   const [studyTab, setStudyTab] = useState<StudyTab>('today');
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('hub');
+  const [onboarded, setOnboarded] = useState<boolean>(isOnboarded);
   const [revisionKind, setRevisionKind] = useState<'daily' | 'weekly'>('daily');
   const [isRevision, setIsRevision] = useState(false);
   const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
@@ -398,9 +403,32 @@ const App: React.FC = () => {
     setCurrentView(View.REVISION);
   };
 
-  const openStudy = (tab: StudyTab = 'today') => {
+  const openStudy = (tab: StudyTab | 'timetable' | 'account' = 'today') => {
+    if (tab === 'timetable') { setCurrentView(View.TIMETABLE); return; }
+    if (tab === 'account') { openSettings('account'); return; }
     setStudyTab(tab);
     setCurrentView(View.STUDY);
+  };
+
+  const openSettings = (page: SettingsPage = 'hub') => {
+    setSettingsPage(page);
+    setCurrentView(View.SETTINGS);
+  };
+
+  const navTab: NavTab | null =
+    currentView === View.STUDY ? 'plan'
+    : currentView === View.TIMETABLE ? 'timetable'
+    : currentView === View.HISTORY ? 'history'
+    : currentView === View.SETTINGS || currentView === View.MODEL_SELECT ? 'settings'
+    : currentView === View.SETUP || currentView === View.DASHBOARD || currentView === View.LOADING || currentView === View.INTERVIEW ? 'home'
+    : null;
+
+  const selectTab = (tab: NavTab) => {
+    if (tab === 'home') handleGoHome();
+    else if (tab === 'plan') openStudy('today');
+    else if (tab === 'timetable') setCurrentView(View.TIMETABLE);
+    else if (tab === 'history') setCurrentView(View.HISTORY);
+    else openSettings('hub');
   };
 
   /** Starts a timetable slot's session: revision needs nothing; practice and mock need the syllabus. */
@@ -685,8 +713,12 @@ const App: React.FC = () => {
         case View.QUIZ:
         case View.REVISION:
           return window.confirm('Leave this test? Your answers will be lost.') ? (handleGoHome(), true) : true;
-        case View.STUDY:
         case View.SETTINGS:
+          if (settingsPage !== 'hub') { setSettingsPage('hub'); return true; }
+          handleGoHome();
+          return true;
+        case View.STUDY:
+        case View.TIMETABLE:
         case View.RESULT:
         case View.REVIEW:
         case View.INTERVIEW:
@@ -707,7 +739,7 @@ const App: React.FC = () => {
       }
     });
     return () => setBackButtonHandler(null);
-  }, [currentView, syllabus, apiKeys, ignoreSystemKeys]);
+  }, [currentView, syllabus, apiKeys, ignoreSystemKeys, settingsPage]);
 
   const handleReviewStoredExam = (paper: HistoryPaper) => {
     setReviewData({
@@ -752,29 +784,37 @@ const App: React.FC = () => {
     return [...localPapers, ...cloud].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [localPapers, examHistory]);
 
+  // First start: sign in (Google or email) or play as a guest, before anything else.
+  const [authWaitOver, setAuthWaitOver] = useState(false);
+  useEffect(() => {
+    if (onboarded) return;
+    const t = setTimeout(() => setAuthWaitOver(true), 2500);
+    return () => clearTimeout(t);
+  }, [onboarded]);
+  useEffect(() => {
+    if (!onboarded && syncStatus?.user) { markOnboarded('account'); setOnboarded(true); }
+  }, [onboarded, syncStatus?.user]);
+  if (!onboarded && !syncStatus?.user) {
+    // Wait briefly for a saved sign-in (an update from an older version), so it doesn't flash.
+    if (!syncStatus?.authReady && !authWaitOver) return <div className="h-screen h-dvh w-full bg-[#FAF9F6]" aria-busy="true" />;
+    return <WelcomeScreen engine={syncEngine} status={syncStatus} onGuest={() => { markOnboarded('guest'); setOnboarded(true); }} />;
+  }
+
   return (
     <Layout
       onGoHome={handleGoHome}
       showNav={!setupLocked}
-      onReviewPaper={() => setCurrentView(View.REVIEW)}
-      onOpenHistory={() => setCurrentView(View.HISTORY)}
-      hasReviewData={!!reviewData}
-      title={syllabus?.title}
       disableScroll={currentView === View.QUIZ || currentView === View.REVISION}
       focusMode={currentView === View.QUIZ || currentView === View.REVISION}
-      user={currentUser}
-      onSignIn={handleGoogleSignIn}
-      onSignOut={handleSignOut}
-      onOpenStudy={() => openStudy('today')}
-      headerExtra={!setupLocked ? (
+      headerExtra={
         <div className="flex items-center gap-2">
           {currentView !== View.STUDY && <StreakChip game={study.game} due={study.due.length} onClick={() => openStudy('today')} />}
-          <button type="button" onClick={() => setCurrentView(View.SETTINGS)} aria-label="Profile and settings"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#C96442] text-[15px] font-black text-white">
-            {(study.settings.displayName || syncStatus?.user?.displayName || '').charAt(0).toUpperCase() || <UserRound className="h-4 w-4" />}
+          <button type="button" onClick={() => openSettings('hub')} aria-label="Profile and settings" className="rounded-full">
+            <Avatar avatar={study.settings.avatar} name={study.settings.displayName || syncStatus?.user?.displayName || ''} size={36} />
           </button>
         </div>
-      ) : null}
+      }
+      bottomNav={<BottomNav active={navTab} onSelect={selectTab} badges={{ plan: study.due.length ? (study.due.length > 99 ? '99+' : study.due.length) : undefined }} />}
     >
       <ErrorBoundary>
         {storageNotice && (
@@ -791,7 +831,12 @@ const App: React.FC = () => {
         )}
 
         {(currentView === View.SETUP || currentView === View.DASHBOARD) && !setupLocked && (
-          <StudyStrip onOpen={() => openStudy('today')} />
+          <HomeModules
+            onStartRevision={() => handleStartRevision('daily')}
+            onOpenMistakes={() => openStudy('mistakes')}
+            onOpenPlan={() => openStudy('today')}
+            onOpenProgress={() => openSettings('badges')}
+          />
         )}
 
         {currentView === View.SETUP && (
@@ -866,23 +911,32 @@ const App: React.FC = () => {
             onStartRevision={kind => handleStartRevision(kind)}
             onStartSlot={slot => startSlot(slot)}
             onOpenHistory={() => setCurrentView(View.HISTORY)}
+            onOpenTimetable={() => setCurrentView(View.TIMETABLE)}
+            onOpenAccount={() => openSettings('account')}
             historyCount={historyPapers.length}
           />
         )}
 
         {currentView === View.SETTINGS && (
-          <ProfileSettings
+          <SettingsHub
+            page={settingsPage}
+            onPage={setSettingsPage}
             engine={syncEngine}
             syncStatus={syncStatus}
             prefs={lastPrefs}
-            onBack={handleGoHome}
             onChangeExam={() => setCurrentView(View.SETUP)}
             onOpenAICore={() => setCurrentView(View.MODEL_SELECT)}
-            onOpenStudy={() => openStudy('badges')}
             onOpenHistory={() => setCurrentView(View.HISTORY)}
-            onOpenPlan={() => openStudy('today')}
+            onOpenTimetable={() => setCurrentView(View.TIMETABLE)}
             historyCount={historyPapers.length}
           />
+        )}
+
+        {currentView === View.TIMETABLE && (
+          <div className="mx-auto w-full max-w-3xl space-y-4 py-2 sm:py-4">
+            <h1 className="px-1 font-display text-[22px] font-extrabold text-[#1F1E1D]">Timetable</h1>
+            <TimetablePanel slots={study.slots} settings={study.settings} syllabus={syllabus} examType={prefs?.examType || lastPrefs?.examType} onStartSlot={slot => startSlot(slot)} />
+          </div>
         )}
 
         {currentView === View.REVISION && (

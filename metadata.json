@@ -1,5 +1,5 @@
 {
-  "name": "EduQuestAI Prep",
+  "name": "EduQuestAI",
   "description": "A comprehensive AI-powered preparation platform for Class 1 to 12 and competitive exams, featuring Google Firebase authentication, automatic exam API keys, cloud exam paper archiving, and deep performance analytics.",
   "requestFramePermissions": [
     "geolocation",

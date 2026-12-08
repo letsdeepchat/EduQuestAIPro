@@ -79,7 +79,7 @@ class ErrorBoundary extends Component<Props, State> {
             </div>
             
             <p className="text-[13px] text-gray-400 font-medium uppercase tracking-widest">
-              EduQuest AI Recovery System
+              EduQuestAI Recovery System
             </p>
           </div>
         </div>

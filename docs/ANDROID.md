@@ -1,4 +1,4 @@
-# EduQuestAI Prep for Android
+# EduQuestAI for Android
 
 The Android app is the existing React/Vite web app packaged with
 [Capacitor](https://capacitorjs.com/) (v8). One codebase serves the web and the
@@ -410,6 +410,22 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 **Today's plan** (Study plan, Today). Every timetable slot that runs today is a task. Finishing the scheduled session ticks it ("done on schedule"); students can also tick, skip or re-open by hand and add their own tasks. A 7-day strip shows planned against done. Manual ticks do not change the streak or XP. Ticks are kept 60 days in `eq_tasks_v1` and synced in the state document (`tasks`, newer wins).
 
 **Test history.** Revision sets are now saved to history with the practice and mock papers, and history opens from Study plan and Profile.
+
+## New navigation, welcome screen and loud alarms (1.0.16)
+
+**Name.** The app is called EduQuestAI everywhere (launcher label, title, manifest). The package id stays `com.eduquestai.prep` and the signing key is unchanged, so 1.0.16 installs over earlier versions and keeps all data.
+
+**Welcome screen.** On first start: Continue with Google, Continue with Email, or Play as Guest (`components/WelcomeScreen.tsx`, flag `eq_onboarded_v1`). A saved sign-in skips it. Guests can sign in later under Settings, Account & backup.
+
+**Bottom navigation.** Home, Study Plan, Timetable, History, Settings (`components/BottomNav.tsx`), hidden during tests and first-run AI setup. The hardware back button steps back from a settings page to the settings menu, then home.
+
+**Home.** Level, streak and badge cards, then Today's revision, Weak spots and Today's plan cards, then the exam paper form (live syllabus research or a custom exam).
+
+**Settings** is a menu of pages (`components/settings/SettingsHub.tsx`): Profile (name, target exam, avatar), Account & backup, Activity history, Study plan & timetable (revision loop counts, revision size, snooze), Achievements & badges, Reminders & alarms, AI keys & appearance.
+
+**Alarms ring.** When a timetable alarm fires, `AlarmRingService` (a foreground service, type mediaPlayback) shows the reminder with a "Stop sound" button and `AlarmTone` loops the chosen sound on the alarm stream for the ring length (10, 12 or 15 s, default 15) with vibration. Then the reminder stays with Start and Snooze. Start, Snooze, Stop sound or swiping the reminder away stop the sound. If Android refuses the service (exact alarms not allowed on Android 12+), the receiver rings itself while it is kept alive. The notification channel is now `study_alarms_v2` and silent, because the app plays the sound; the old channel is deleted.
+
+**Tones.** Five built-in tones (`public/tones/*.wav`, generated, about 80 KB each): Classic beeps, Digital, Chime, Rising, Marimba. "Choose audio from my phone" opens Android's file picker (`ACTION_OPEN_DOCUMENT`, `audio/*`) and keeps read access to the file. The custom file stays on the device (`eq_alarm_custom_v1`); if it can't be opened, the alarm falls back to Classic beeps, then the phone's default alarm. Alarms use the alarm volume, so they ring on silent.
 
 ## Lite shell safety
 

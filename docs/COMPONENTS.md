@@ -1,6 +1,6 @@
-# EduQuestAI Prep - Component Documentation
+# EduQuestAI - Component Documentation
 
-EduQuestAI Prep is built with a modular and reusable component architecture. This document details the key components and their roles in the application.
+EduQuestAI is built with a modular and reusable component architecture. This document details the key components and their roles in the application.
 
 ## Core Components
 
@@ -103,4 +103,4 @@ All icons in the application are imported from the `lucide-react` library.
 The application uses `motion` from `motion/react` for smooth transitions and animations.
 
 ## Conclusion
-The component architecture of EduQuestAI Prep is designed for maintainability and scalability, allowing for easy updates and the addition of new features in the future.
+The component architecture of EduQuestAI is designed for maintainability and scalability, allowing for easy updates and the addition of new features in the future.
