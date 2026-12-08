@@ -1,0 +1,8 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-eduquestaiprep-b0a22590-b26b-48a2-bd44-f8d5b4215e31",
+      "rules": "firestore.rules"
+    }
+  ]
+}

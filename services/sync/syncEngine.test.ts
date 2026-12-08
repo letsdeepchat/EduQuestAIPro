@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Question } from '../../types';
 import type { MistakeItem } from '../study/mistakes';
 import { logPaperMistakes } from '../study/mistakes';
-import { getDirty, loadMistakes, loadSlots, loadTasks, resetStudyStoreForTests, saveSlot } from '../study/store';
+import { getDirty, markDirty, loadMistakes, loadSlots, loadTasks, resetStudyStoreForTests, saveSlot } from '../study/store';
 import { addCustomTask } from '../study/tasks';
 import { getGame, recordSession } from '../study/gamification';
 import { listLocalPapers, makeLocalPaper, saveLocalPaper, resetLocalHistoryForTests } from '../localHistory';
@@ -148,5 +148,92 @@ describe('sync engine', () => {
     expect(friendlyError({ code: 'auth/operation-not-allowed' })).toMatch(/not switched on/);
     expect(friendlyError({ code: 'auth/invalid-credential' })).toMatch(/wrong/);
     expect(friendlyError({ code: 'resource-exhausted' })).toMatch(/tomorrow/);
+  });
+});
+
+/** A cloud with several accounts; commits land under the signed-in uid. */
+function multiCloud(opts: { refuse?: (p: LocalExamPaper) => boolean } = {}) {
+  const byUid: Record<string, { state: RemoteState | null; buckets: Record<number, MistakeItem[]>; papers: Record<string, LocalExamPaper> }> = {};
+  const space = (uid: string) => (byUid[uid] ||= { state: null, buckets: {}, papers: {} });
+  let userCb: ((u: CloudUser | null) => void) | null = null;
+  const as = (uid: string): CloudUser => ({ uid, email: `${uid}@example.com`, displayName: uid });
+  const backend: SyncBackend = {
+    name: 'multi',
+    onUser(cb) { userCb = cb; cb(null); return () => { userCb = null; }; },
+    async signUp(email) { const u = as(email.split('@')[0]); setTimeout(() => userCb?.(u)); return u; },
+    async signIn(email) { const u = as(email.split('@')[0]); setTimeout(() => userCb?.(u)); return u; },
+    async signInWithGoogle() { throw new Error('n/a'); },
+    async resumeGoogle() { return null; },
+    async updateDisplayName() {},
+    async resetPassword() {},
+    async signOut() { userCb?.(null); },
+    async pullState(uid) { const s = space(uid).state; return s ? JSON.parse(JSON.stringify(s)) : null; },
+    async pullBuckets(uid, buckets) { return Object.fromEntries(buckets.map(b => [b, space(uid).buckets[b] || []])); },
+    async pullPapers(uid, ids) { return ids.map(id => space(uid).papers[id]).filter(Boolean); },
+    async commit(uid, p: CommitPayload) {
+      if ((p.papers || []).some(x => opts.refuse?.(x))) throw Object.assign(new Error('too large'), { code: 'invalid-argument' });
+      const d = space(uid);
+      if (p.state) d.state = JSON.parse(JSON.stringify(p.state));
+      Object.entries(p.buckets || {}).forEach(([b, items]) => { d.buckets[+b] = JSON.parse(JSON.stringify(items)); });
+      (p.papers || []).forEach(x => { d.papers[x.id] = JSON.parse(JSON.stringify(x)); });
+    },
+  };
+  return { backend, byUid };
+}
+
+describe('accounts are kept apart (1.0.17)', () => {
+  it("a different account signing in never receives the previous account's data", async () => {
+    const cloud = multiCloud();
+    const engine = new SyncEngine(cloud.backend);
+    engine.start(() => {});
+    // Account A studies and backs up.
+    await engine.signUp('alice@example.com', 'secret1');
+    await settle(engine);
+    const paper = makeLocalPaper({ examType: 'SSC CGL', mode: 'mock', score: 0, total: 1, questions: [q('a1')], userAnswers: [0] });
+    await saveLocalPaper(paper);
+    markDirty(`p:${paper.id}`);
+    logPaperMistakes(paper);
+    saveSlot({ id: 'slot-alice', topic: 'Quant', mode: 'practice', time: '07:00', repeat: { kind: 'daily' }, durationMinutes: 30, enabled: true, createdAt: 1, updatedAt: 1 });
+    await engine.push(true);
+    await settle(engine);
+    expect(Object.keys(cloud.byUid.alice.papers)).toEqual([paper.id]);
+
+    // Alice signs out, Bob signs in on the same phone.
+    await engine.signOut();
+    await engine.signIn('bob@example.com', 'secret2');
+    await settle(engine);
+    await engine.push(true);
+    await settle(engine);
+
+    expect(loadSlots()['slot-alice']).toBeUndefined();
+    expect(Object.keys(loadMistakes())).toHaveLength(0);
+    expect(await listLocalPapers()).toHaveLength(0);
+    expect(Object.keys(cloud.byUid.bob?.papers || {})).toHaveLength(0);
+    expect(cloud.byUid.bob?.state?.slots['slot-alice']).toBeUndefined();
+
+    // Alice comes back: her data is restored from her account.
+    await engine.signOut();
+    await engine.signIn('alice@example.com', 'secret1');
+    await settle(engine);
+    expect(loadSlots()['slot-alice'].time).toBe('07:00');
+    expect((await listLocalPapers()).map(p => p.id)).toEqual([paper.id]);
+  });
+
+  it('a paper the cloud refuses is set aside and the rest still backs up', async () => {
+    const cloud = multiCloud({ refuse: p => p.topicName === 'huge' });
+    const good = makeLocalPaper({ examType: 'X', mode: 'practice', score: 1, total: 1, questions: [q('g')], userAnswers: [2], timestamp: 1000 });
+    const bad = makeLocalPaper({ examType: 'X', mode: 'practice', topicName: 'huge', score: 1, total: 1, questions: [q('b')], userAnswers: [2], timestamp: 2000 });
+    await saveLocalPaper(good);
+    await saveLocalPaper(bad);
+    const engine = new SyncEngine(cloud.backend);
+    engine.start(() => {});
+    await engine.signUp('carol@example.com', 'secret3');
+    await settle(engine);
+    await engine.push(true);
+    await settle(engine);
+    expect(Object.keys(cloud.byUid.carol.papers)).toEqual([good.id]);
+    expect(cloud.byUid.carol.state?.paperIndex.map(p => p.id)).not.toContain(bad.id);
+    expect(getDirty().filter(k => k.startsWith('p:'))).toEqual([]);
+    expect(engine.getStatus().phase).not.toBe('error');
   });
 });

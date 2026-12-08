@@ -503,6 +503,8 @@ export const OPENROUTER_FREE_MODELS = [
   'particle-ai/particle-1:free',
   'recursive/flint-v1.1:free',
 ];
+/** The quick tier tried first for the first syllabus and first questions. */
+export const OPENROUTER_FAST_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 /** How many OpenRouter free models one request may cycle through before Gemini. */
 export const OPENROUTER_MAX_FALLBACKS = 10;
 
@@ -1024,6 +1026,33 @@ export const loadAIPriority = (): AIConfig[] | undefined => {
   }
 };
 
+/** Model names of the quick-answer tiers (Nemotron Lightning, Flash-Lite, nano, mini, Haiku...). */
+const LITE_RE = /(^|[-_/.])(lite|nano|mini|haiku|instant|small)([-_.:]|$)/i;
+const FAST_MODEL_RE = /lightning|flash/i;
+/** Lower is faster. Lightning first, then lite/nano/mini, then flash, then the rest. */
+const speedTier = (model: string) =>
+  /lightning/i.test(model) ? 0 : LITE_RE.test(model) ? 1 : /flash/i.test(model) ? 2 : 3;
+
+/**
+ * For the first syllabus and the first questions: the same models and keys,
+ * but each provider's fastest tier goes first (for OpenRouter that is NVIDIA
+ * Nemotron Lightning). Provider order is kept, so the student's choice of
+ * provider still wins; a provider without a fast model is unchanged.
+ */
+export const fastFirst = (chain: AIConfig[]): AIConfig[] => {
+  const providers: AIProvider[] = [];
+  chain.forEach(c => { if (!providers.includes(c.provider)) providers.push(c.provider); });
+  const withLightning = (p: AIProvider, list: AIConfig[]) =>
+    p === 'openrouter' && !list.some(c => /lightning/i.test(c.model))
+      ? [{ provider: p, model: OPENROUTER_FAST_MODEL } as AIConfig, ...list]
+      : list;
+  return providers.flatMap(p => {
+    const list = withLightning(p, chain.filter(c => c.provider === p));
+    return list.map((c, i) => ({ c, i })).sort((a, b) => speedTier(a.c.model) - speedTier(b.c.model) || a.i - b.i).map(x => x.c);
+  });
+};
+export const isFastModel = (model: string) => FAST_MODEL_RE.test(model) || LITE_RE.test(model);
+
 /** Saves the student's order; null goes back to the automatic order. */
 export const saveAIPriority = (list: AIConfig[] | null) => {
   try {
@@ -1109,12 +1138,14 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
  */
 export async function withProviderFailover<T>(
   prefs: UserPreferences,
-  operation: (providerPrefs: UserPreferences) => Promise<T>
+  operation: (providerPrefs: UserPreferences) => Promise<T>,
+  opts: { fast?: boolean } = {}
 ): Promise<T> {
-  let chain = getProviderChain(prefs);
+  const order = (c: AIConfig[]) => (opts.fast ? fastFirst(c) : c);
+  let chain = order(getProviderChain(prefs));
   if (chain.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
     clearCooldowns();
-    chain = getProviderChain(prefs);
+    chain = order(getProviderChain(prefs));
   }
   if (chain.length === 0) {
     if (!hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) throw new Error(NO_KEYS_MESSAGE);
@@ -1666,7 +1697,7 @@ export async function fetchQuickSyllabus(prefs: UserPreferences, signal?: AbortS
     } catch (err: any) {
       throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
     }
-  });
+  }, { fast: true });
 }
 
 // --- Question generation -------------------------------------------------------
@@ -1686,6 +1717,8 @@ export interface QuestionBatchOptions {
   timeoutMs?: number;
   /** Concepts the student got wrong before: about a third of the batch revises them. */
   focus?: string[];
+  /** Try each provider's fastest model first (the first questions of a paper). */
+  fast?: boolean;
 }
 
 export class AIRequestTimeoutError extends Error {
@@ -1894,7 +1927,7 @@ export async function generateQuestions(
     const batch = normalizeQuestionBatch(raw, sectionName, options.avoid);
     if (batch.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
     return batch;
-  });
+  }, { fast: options.fast });
   return questions;
 }
 

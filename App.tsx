@@ -50,6 +50,7 @@ import { recordSession } from './services/study/gamification';
 import { loadSettings, loadSlots, markDirty, subscribeStudy } from './services/study/store';
 import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
 import { completeScheduledTask } from './services/study/tasks';
+import { prefetchMockStarters } from './services/mockPrefetch';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
 import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
 import type { SyncedPrefs } from './services/sync/types';
@@ -769,6 +770,16 @@ const App: React.FC = () => {
       loadExamHistory(currentUser.uid);
     }
   };
+
+  // With the syllabus on screen (and its background research done), write the
+  // mock test's first questions ahead of time so "Start mock test" opens at once.
+  useEffect(() => {
+    if (currentView !== View.DASHBOARD || !syllabus || !prefs || detailsPending) return;
+    if (!hasAnyStoredKey(apiKeys, ignoreSystemKeys)) return;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => { prefetchMockStarters(prefs, syllabus, ctrl.signal).catch(() => {}); }, 1500);
+    return () => { clearTimeout(t); ctrl.abort(); };
+  }, [currentView, syllabus, prefs, detailsPending]);
 
   // Weak concepts from past papers of this exam, fed into the next paper.
   const weakConcepts = useMemo(

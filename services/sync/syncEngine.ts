@@ -16,10 +16,10 @@
  * daily students fit. A per-device daily cap (below) keeps a runaway client
  * from spending the shared quota.
  */
-import { listLocalPapers, saveLocalPaper, type LocalExamPaper } from '../localHistory';
+import { clearLocalPapers, listLocalPapers, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 import { safeGetItem, safeSetItem } from '../storageService';
 import {
-  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks,
+  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks, clearAccountData,
   markDirty, replaceMistakes, replaceSlots, saveGame, saveSettings,
 } from '../study/store';
 import type { MistakeItem } from '../study/mistakes';
@@ -49,6 +49,13 @@ export const BUDGET = {
 interface SyncMeta {
   deviceId: string;
   uid?: string;
+  /**
+   * The account the data on this device belongs to. Kept after sign-out, so
+   * a different account signing in later never receives this account's data.
+   */
+  boundUid?: string;
+  /** Papers the cloud refused (too large or invalid); not retried. */
+  rejected?: string[];
   lastPushAt: number;
   lastPullAt: number;
   /** Bucket revs this device has merged. */
@@ -80,6 +87,8 @@ function loadMeta(): SyncMeta {
   return {
     deviceId: meta.deviceId || `d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     uid: meta.uid,
+    boundUid: meta.boundUid ?? meta.uid,
+    rejected: meta.rejected || [],
     lastPushAt: meta.lastPushAt || 0,
     lastPullAt: meta.lastPullAt || 0,
     bucketRevs: meta.bucketRevs || {},
@@ -168,15 +177,13 @@ export class SyncEngine {
     this.backend.resumeGoogle().catch(() => {});
     this.unsubAuth = this.backend.onUser(user => {
       if (!user) { this.set({ phase: 'signed-out', user: null, authReady: true }); return; }
-      const meta = loadMeta();
-      if (meta.uid && meta.uid !== user.uid) {
-        // Another account on this device: forget which buckets were merged.
-        meta.bucketRevs = {};
-      }
-      meta.uid = user.uid;
-      saveMeta(meta);
-      this.set({ phase: 'idle', user, authReady: true });
-      this.pull(true).catch(() => {});
+      this.bindAccount(user.uid)
+        .catch(err => console.warn('Account switch failed', err))
+        .then(() => {
+          this.set({ phase: 'idle', user, authReady: true });
+          return this.pull(true);
+        })
+        .catch(() => {});
     });
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -184,6 +191,37 @@ export class SyncEngine {
         else if (Date.now() - loadMeta().lastPullAt > BUDGET.resumePullMs) this.pull().catch(() => {});
       });
     }
+  }
+
+  /**
+   * Binds the data on this device to one account (users/{uid}/... in the cloud).
+   *  - Guest data (never signed in) is adopted by the first account: all of it is uploaded.
+   *  - The same account again: nothing changes.
+   *  - A different account: this device's copy of the previous account is cleared,
+   *    then the new account's data is restored from the cloud.
+   */
+  private async bindAccount(uid: string) {
+    const meta = loadMeta();
+    if (meta.boundUid === uid) {
+      meta.uid = uid;
+      saveMeta(meta);
+      return;
+    }
+    if (meta.boundUid) {
+      clearAccountData();
+      await clearLocalPapers();
+      [TOPIC_PROGRESS_KEY, ATTEMPTS_KEY, LAST_PREFS_KEY].forEach(k => { try { localStorage.removeItem(k); } catch { /* */ } });
+      meta.bucketRevs = {};
+      meta.lastPullAt = 0;
+      meta.rejected = [];
+      this.onRestore?.();
+    } else {
+      markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
+      (await listLocalPapers()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
+    }
+    meta.uid = uid;
+    meta.boundUid = uid;
+    saveMeta(meta);
   }
 
   stop() {
@@ -196,9 +234,7 @@ export class SyncEngine {
 
   async signUp(email: string, password: string, name?: string) {
     if (!this.backend) throw new Error('Cloud sync is not set up in this build.');
-    // Everything on this device goes up with the new account.
-    markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
-    (await listLocalPapers()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
+    // bindAccount() uploads this device's data with the new account.
     return this.backend.signUp(email, password, name);
   }
 
@@ -228,7 +264,7 @@ export class SyncEngine {
     await this.flush();
     await this.backend?.signOut();
     const meta = loadMeta();
-    meta.uid = undefined;
+    meta.uid = undefined; // boundUid stays: the data on this device is still that account's
     saveMeta(meta);
   }
 
@@ -293,18 +329,44 @@ export class SyncEngine {
     if (!this.spend('commits', 1) || !this.spend('writes', writes)) return;
 
     this.set({ phase: 'syncing', error: undefined });
-    try {
-      await this.backend!.commit(uid, { state, buckets: bucketItems, papers });
+    const finish = (pushedPapers: string[]) => {
       const after = loadMeta();
       after.lastPushAt = now;
       after.bucketRevs = { ...after.bucketRevs, ...state.bucketRevs };
       saveMeta(after);
       // Papers beyond this commit's limit stay dirty for the next one.
-      clearDirty(dirty.filter(k => !k.startsWith('p:') || paperIds.includes(k.slice(2))));
+      clearDirty(dirty.filter(k => !k.startsWith('p:') || pushedPapers.includes(k.slice(2))));
       this.set({ phase: 'idle', lastSyncAt: now });
       if (getDirty().length) this.schedulePush(BUDGET.minPushGapMs);
+    };
+    try {
+      await this.backend!.commit(uid, { state, buckets: bucketItems, papers });
+      finish(paperIds);
     } catch (e: any) {
-      this.set({ phase: 'error', error: friendlyError(e) });
+      const code = String(e?.code || e?.message || e);
+      const retryable = code.includes('unavailable') || code.includes('network') || code.includes('offline') || code.includes('deadline');
+      if (retryable || !papers.length) { this.set({ phase: 'error', error: friendlyError(e) }); return; }
+      // One bad paper (too large, odd data) must not block the rest: send the
+      // small things first, then each paper on its own, and set aside any the
+      // cloud refuses.
+      try {
+        const refused: string[] = [];
+        for (const p of papers) {
+          try { await this.backend!.commit(uid, { papers: [p] }); } catch (pe) {
+            const pc = String((pe as any)?.code || pe);
+            if (pc.includes('unavailable') || pc.includes('network')) throw pe;
+            refused.push(p.id);
+          }
+        }
+        const m = loadMeta();
+        m.rejected = [...new Set([...(m.rejected || []), ...refused])].slice(-100);
+        saveMeta(m);
+        // The paper index leaves out the refused ones, so other devices don't look for them.
+        await this.backend!.commit(uid, { state: this.localState({ ...m, bucketRevs: state.bucketRevs }, local, now), buckets: bucketItems });
+        finish(paperIds);
+      } catch (e2) {
+        this.set({ phase: 'error', error: friendlyError(e2) });
+      }
     }
   }
 
@@ -316,7 +378,7 @@ export class SyncEngine {
       updatedAt: now,
       deviceId: meta.deviceId,
       bucketRevs: { ...meta.bucketRevs },
-      paperIndex: papers.slice(0, 200).map(p => ({ id: p.id, t: p.timestamp })),
+      paperIndex: papers.filter(p => !(meta.rejected || []).includes(p.id)).slice(0, 200).map(p => ({ id: p.id, t: p.timestamp })),
       game: getGame(),
       slots: loadSlots(),
       tasks: loadTasks(),
@@ -422,7 +484,8 @@ export class SyncEngine {
     }
     // Local papers the cloud doesn't list yet.
     const remoteIds = new Set((remote.paperIndex || []).map(p => p.id));
-    (await listLocalPapers()).slice(0, 200).filter(p => !remoteIds.has(p.id)).forEach(p => markDirty(`p:${p.id}`));
+    const refused = new Set(loadMeta().rejected || []);
+    (await listLocalPapers()).slice(0, 200).filter(p => !remoteIds.has(p.id) && !refused.has(p.id)).forEach(p => markDirty(`p:${p.id}`));
 
     // If this device knows anything the cloud doesn't, the state doc goes back up.
     const mine = this.localState(loadMeta(), await listLocalPapers(), Date.now());

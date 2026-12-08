@@ -160,14 +160,30 @@ final class StudyAlarms {
             .putExtra(EXTRA_KIND, kind);
     }
 
+    /**
+     * Sets the alarm on the device itself (works offline). An alarm clock
+     * (setAlarmClock) rings on the exact minute even in Doze and shows the
+     * alarm icon; without exact permission it falls back to the closest
+     * inexact alarm.
+     */
     static void setAlarm(Context ctx, long at, PendingIntent pi) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         try {
-            if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            if (canExact(ctx)) {
+                PendingIntent show = PendingIntent.getActivity(ctx, 0x7ff00001,
+                    new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, show), pi);
+                return;
+            }
         } catch (SecurityException e) {
+            Log.w(TAG, "Exact alarm refused, using an inexact one", e);
+        }
+        try {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        } catch (SecurityException e) {
+            am.set(AlarmManager.RTC_WAKEUP, at, pi);
         }
     }
 

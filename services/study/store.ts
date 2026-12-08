@@ -211,6 +211,18 @@ export function saveSettings(patch: Partial<StudySettings>, opts: { fromSync?: b
   return next;
 }
 
+/**
+ * Forgets the study data of the account that was signed in (another account
+ * is signing in on this device). Device preferences (theme, alarm sound,
+ * snooze) stay.
+ */
+export function clearAccountData(): void {
+  const keep = loadSettings();
+  [KEYS.mistakes, KEYS.slots, KEYS.game, KEYS.tasks, KEYS.dirty].forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });
+  write(KEYS.settings, { ...DEFAULT_SETTINGS, theme: keep.theme, alarmTone: keep.alarmTone, ringSeconds: keep.ringSeconds, snoozeMinutes: keep.snoozeMinutes, updatedAt: 0 });
+  emit();
+}
+
 /** For tests. */
 export function resetStudyStoreForTests(): void {
   Object.values(KEYS).forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });

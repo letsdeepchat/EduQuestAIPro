@@ -36,6 +36,18 @@ const slimPaper = (p: LocalExamPaper): LocalExamPaper => clean({
   questions: p.questions.map(q => (q.imageUrl?.startsWith('data:') ? { ...q, imageUrl: undefined } : q)),
 });
 
+/** Mistakes carry a copy of the question; drop generated images there too. */
+const slimMistake = (m: MistakeItem): MistakeItem => clean(
+  m.question?.imageUrl?.startsWith('data:') ? { ...m, question: { ...m.question, imageUrl: undefined } } : m,
+);
+
+/** Firestore's document limit is 1 MiB; refuse early with a clear code so one paper can be set aside. */
+const MAX_DOC_BYTES = 1_000_000;
+const checkSize = (what: string, data: unknown) => {
+  const bytes = new Blob([JSON.stringify(data)]).size;
+  if (bytes > MAX_DOC_BYTES) throw Object.assign(new Error(`${what} is too large to back up (${Math.round(bytes / 1024)} KB)`), { code: 'invalid-argument' });
+};
+
 const toUser = (u: { uid: string; email: string | null; displayName: string | null }): CloudUser =>
   ({ uid: u.uid, email: u.email, displayName: u.displayName });
 
@@ -84,7 +96,9 @@ export const firestoreBackend: SyncBackend = {
 
   async pullState(uid) {
     const snap = await getDoc(doc(db, 'users', uid, 'sync', 'state'));
-    return snap.exists() ? (snap.data() as RemoteState) : null;
+    if (!snap.exists()) return null;
+    const { ownerUid: _owner, ...state } = snap.data();
+    return state as RemoteState;
   },
 
   async pullBuckets(uid, buckets) {
@@ -100,18 +114,31 @@ export const firestoreBackend: SyncBackend = {
   async pullPapers(uid, ids) {
     const papers = await Promise.all(ids.map(async id => {
       const snap = await getDoc(doc(db, 'users', uid, 'papers', id));
-      return snap.exists() ? (snap.data() as LocalExamPaper) : null;
+      if (!snap.exists()) return null;
+      const { ownerUid: _owner, ...paper } = snap.data();
+      return paper as LocalExamPaper;
     }));
     return papers.filter((p): p is LocalExamPaper => !!p);
   },
 
   async commit(uid, payload: CommitPayload) {
     const batch = writeBatch(db);
-    if (payload.state) batch.set(doc(db, 'users', uid, 'sync', 'state'), clean(payload.state));
+    // Every document lives under users/{uid}: the rules only let that signed-in user touch it.
+    if (payload.state) {
+      const state = clean({ ...payload.state, ownerUid: uid });
+      checkSize('Progress', state);
+      batch.set(doc(db, 'users', uid, 'sync', 'state'), state);
+    }
     Object.entries(payload.buckets || {}).forEach(([b, items]) => {
-      batch.set(doc(db, 'users', uid, 'mistakes', `b${b}`), { items: clean(Object.fromEntries(items.map(m => [m.id, m]))) });
+      const data = { ownerUid: uid, items: Object.fromEntries(items.map(m => [m.id, slimMistake(m)])) };
+      checkSize('Mistakes', data);
+      batch.set(doc(db, 'users', uid, 'mistakes', `b${b}`), data);
     });
-    (payload.papers || []).forEach(p => batch.set(doc(db, 'users', uid, 'papers', p.id), slimPaper(p)));
+    (payload.papers || []).forEach(p => {
+      const data = { ...slimPaper(p), ownerUid: uid };
+      checkSize('A paper', data);
+      batch.set(doc(db, 'users', uid, 'papers', p.id), data);
+    });
     await batch.commit();
   },
 };

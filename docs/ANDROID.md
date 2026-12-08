@@ -427,6 +427,17 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Tones.** Five built-in tones (`public/tones/*.wav`, generated, about 80 KB each): Classic beeps, Digital, Chime, Rising, Marimba. "Choose audio from my phone" opens Android's file picker (`ACTION_OPEN_DOCUMENT`, `audio/*`) and keeps read access to the file. The custom file stays on the device (`eq_alarm_custom_v1`); if it can't be opened, the alarm falls back to Classic beeps, then the phone's default alarm. Alarms use the alarm volume, so they ring on silent.
 
+## Speed, exact alarms and cloud sync fixes (1.0.17)
+
+**Faster start.** The first syllabus and the first questions of every paper try each provider's fastest model first (`fastFirst` in `services/aiService.ts`): NVIDIA Nemotron Lightning on OpenRouter, then lite/nano/mini models, then Flash, then the rest. Provider order is unchanged. A cached syllabus still opens at once. When the syllabus is on screen and its background research is done, the mock test's starter questions are written ahead, one small request at a time (`services/mockPrefetch.ts`, kept 12 hours, used once), so "Start mock test" opens a paper straight away.
+
+**Exact offline alarms.** The APK declares `USE_EXACT_ALARM` (granted at install on Android 13+; `SCHEDULE_EXACT_ALARM` for 12 and older) and sets each alarm with `AlarmManager.setAlarmClock`, which rings on the minute even in Doze and needs no network. The web version sets a timer for the next alarm instead of checking every 30 seconds.
+
+**Cloud sync.**
+- Rules: everything under `users/{uid}` is readable and writable only by that signed-in user, and synced documents carry `ownerUid`, which must equal the uid (`firestore.rules`). `firebase.json` points the rules at the named database, so `firebase deploy --only firestore:rules` publishes to the right one.
+- Accounts are kept apart: the device remembers which account its data belongs to (`boundUid`). Guest data is uploaded to the first account that signs in. If a different account signs in, this device's copy of the previous account is cleared and the new account's data is restored; the previous account's data stays in its own cloud space.
+- A paper the cloud refuses (over 1 MB, or invalid) no longer blocks the whole backup: the rest is saved and that paper is set aside. Generated images are stripped from mistakes as well as papers.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

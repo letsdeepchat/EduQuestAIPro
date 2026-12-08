@@ -163,34 +163,52 @@ export const toNative = (s: StudySlot): NativeSlot => ({
 
 // ------------------------------------------------------------------ web fallback
 
-let webTimer: ReturnType<typeof setInterval> | null = null;
+let webTimer: ReturnType<typeof setTimeout> | null = null;
+let webOnFire: ((a: AlarmAction) => void) | null = null;
 let webSlots: StudySlot[] = [];
 const FIRED_KEY = 'eq_web_alarm_fired';
+/** Browsers slow timers in background tabs; re-check at least this often. */
+const WEB_MAX_WAIT_MS = 15000;
+
+function fireWeb(slot: StudySlot, at: number) {
+  const key = `${slot.id}@${at}`;
+  if (localStorage.getItem(FIRED_KEY) === key) return;
+  localStorage.setItem(FIRED_KEY, key);
+  const n = toNative(slot);
+  const st = loadSettings();
+  playTone(st.alarmTone, clampRing(st.ringSeconds)).catch(() => {});
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const note = new Notification(n.title, { body: n.body, tag: `eq-slot-${slot.id}` });
+      note.onclick = () => { window.focus(); webOnFire?.({ action: 'start', slotId: slot.id, topic: slot.topic, mode: slot.mode }); };
+    }
+  } catch { /* notifications unavailable */ }
+}
+
+/**
+ * Web: a timer set for the next alarm itself (not a 30-second poll), so it
+ * rings on the second while the tab is open. Alarms missed by under two
+ * minutes (a sleeping tab) still ring once.
+ */
+function armWebTimer() {
+  if (typeof window === 'undefined' || !webOnFire) return;
+  if (webTimer) clearTimeout(webTimer);
+  const now = Date.now();
+  for (const slot of webSlots) {
+    const due = nextOccurrence(slot, now - 120000);
+    if (due !== null && due <= now) fireWeb(slot, due);
+  }
+  const next = webSlots
+    .map(s => nextOccurrence(s, now))
+    .filter((t): t is number => t !== null)
+    .sort((a, b) => a - b)[0];
+  const wait = next ? Math.max(0, Math.min(next - now, WEB_MAX_WAIT_MS)) : WEB_MAX_WAIT_MS;
+  webTimer = setTimeout(armWebTimer, wait + 50);
+}
 
 function startWebTimer(onFire: (a: AlarmAction) => void) {
-  if (webTimer || typeof window === 'undefined') return;
-  let last = Date.now();
-  webTimer = setInterval(() => {
-    const now = Date.now();
-    for (const slot of webSlots) {
-      if (!slot.enabled || slot.deleted) continue;
-      const at = nextOccurrence(slot, last - 1);
-      if (at === null || at > now) continue;
-      const key = `${slot.id}@${at}`;
-      if (localStorage.getItem(FIRED_KEY) === key) continue;
-      localStorage.setItem(FIRED_KEY, key);
-      const n = toNative(slot);
-      const st = loadSettings();
-      playTone(st.alarmTone, clampRing(st.ringSeconds)).catch(() => {});
-      try {
-        if ('Notification' in window && Notification.permission === 'granted') {
-          const note = new Notification(n.title, { body: n.body, tag: `eq-slot-${slot.id}` });
-          note.onclick = () => { window.focus(); onFire({ action: 'start', slotId: slot.id, topic: slot.topic, mode: slot.mode }); };
-        }
-      } catch { /* notifications unavailable */ }
-    }
-    last = now;
-  }, 30000);
+  webOnFire = onFire;
+  armWebTimer();
 }
 
 // ------------------------------------------------------------------ public API
@@ -213,6 +231,7 @@ export async function syncAlarms(slots: StudySlot[], snoozeMinutes: number): Pro
   }
   webSlots = active;
   if (actionHandler) startWebTimer(actionHandler);
+  else armWebTimer();
   return { scheduled: active.length, exact: false, platform: 'web' };
 }
 

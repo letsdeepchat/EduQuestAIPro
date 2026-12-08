@@ -169,5 +169,18 @@ export const makeLocalPaper = (input: Omit<LocalExamPaper, 'id' | 'createdAt' | 
   };
 };
 
+/** Removes every saved paper (another account signed in on this device). */
+export async function clearLocalPapers(): Promise<void> {
+  const db = await openDb();
+  if (db) {
+    try {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      await done(tx);
+    } catch { /* fall through */ }
+  }
+  try { localStorage.removeItem(LS_KEY); } catch { /* blocked */ }
+}
+
 /** For tests: forget the open database. */
 export const resetLocalHistoryForTests = () => { dbPromise = null; };

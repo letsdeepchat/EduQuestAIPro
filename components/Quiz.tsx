@@ -7,6 +7,7 @@ import { useQuestionStream } from './exam/useQuestionStream';
 import { ExamPaperView, ExamSubmission } from './exam/ExamPaperView';
 import { ExamErrorView, ExamLoadingView } from './exam/ExamStatusViews';
 import { focusFor, type WeakConcept } from '../services/weakAreas';
+import { takeMockStarter } from '../services/mockPrefetch';
 
 interface QuizProps {
   topic?: Topic;
@@ -43,7 +44,12 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
   const generate = useCallback((job: BatchJob, ctx: StreamContext) => {
     const section = isMock && job.section ? job.section : undefined;
     const focus = focusFor(weakConcepts, section || (isMock ? undefined : topic?.section));
-    return generateQuestions(targetTopic, prefs, job.count, syllabus, section, { ...ctx, focus });
+    // Mock test: the first questions of each section were written in the background.
+    if (isMock && job.starter && syllabus) {
+      const ready = takeMockStarter(prefs, syllabus, job.section, job.count);
+      if (ready) return Promise.resolve(ready);
+    }
+    return generateQuestions(targetTopic, prefs, job.count, syllabus, section, { ...ctx, focus, fast: job.starter });
   }, [targetTopic, prefs, syllabus, isMock, weakConcepts, topic?.section]);
 
   const stream = useQuestionStream(plan.jobs, generate, runKey);
