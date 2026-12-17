@@ -86,7 +86,7 @@ export const FitLine: React.FC<{ text: string; maxPx?: number; className?: strin
   }, [text, maxPx]);
   return (
     <span ref={box} className={`block overflow-hidden whitespace-nowrap ${className}`} style={{ width: 0, minWidth: '100%' }}>
-      <span ref={inner} className="inline-block"
+      <span ref={inner} className="inline-block" data-fit
         style={fit ? { fontSize: fit.size, letterSpacing: fit.spacing, marginRight: -fit.spacing } : { fontSize: maxPx, letterSpacing: '0.06em' }}>
         {text}
       </span>
@@ -94,17 +94,70 @@ export const FitLine: React.FC<{ text: string; maxPx?: number; className?: strin
   );
 };
 
-/** Emblem plus the EduQuestAI wordmark and the "Exam AI Platform" subtitle, never wider than the wordmark. */
-export const BrandLogo: React.FC<{ onClick?: () => void }> = ({ onClick }) => (
-  <button type="button" onClick={onClick} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="EduQuestAI home">
-    <BrandMark size={36} className="shrink-0 drop-shadow-[0_2px_6px_rgba(201,100,66,0.28)]" />
-    <span className="inline-flex min-w-0 flex-col" data-testid="brand-wordmark">
-      <span className="whitespace-nowrap font-display text-[19px] font-extrabold leading-none tracking-[-0.02em] text-[#1F1E1D]" data-testid="brand-title">
-        EduQuest<span className="text-[#C96442]">AI</span>
+/**
+ * Where the ink of one line of text sits inside its line box: how far the
+ * tallest glyph's top is below the box top, and how far the baseline (or
+ * the lowest glyph) is above the box bottom. Measured with the font that is
+ * actually in use, so it holds for the web font and for its fallback.
+ */
+export function inkInsets(el: HTMLElement, text: string, toBaseline = false): { top: number; bottom: number } | null {
+  const cs = getComputedStyle(el);
+  const size = parseFloat(cs.fontSize);
+  const lh = cs.lineHeight === 'normal' ? NaN : parseFloat(cs.lineHeight);
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx || !size || !Number.isFinite(lh)) return null;
+  ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText(cs.textTransform === 'uppercase' ? text.toUpperCase() : text);
+  const fA = m.fontBoundingBoxAscent ?? size * 0.92, fD = m.fontBoundingBoxDescent ?? size * 0.24;
+  const baseline = (lh - (fA + fD)) / 2 + fA;
+  const top = baseline - m.actualBoundingBoxAscent;
+  const bottom = lh - (baseline + (toBaseline ? 0 : m.actualBoundingBoxDescent));
+  return Number.isFinite(top) && Number.isFinite(bottom) ? { top, bottom } : null;
+}
+
+const TITLE = 'EduQuestAI';
+const SUBTITLE = 'Exam AI Platform';
+
+/**
+ * Emblem plus the EduQuestAI wordmark and the "Exam AI Platform" subtitle.
+ * The two lines form one block exactly as tall as the emblem: the top of the
+ * title's tallest letter lines up with the emblem's top, the subtitle's
+ * baseline with its bottom, so the gap between the lines stays tight. The
+ * subtitle is never wider than the title.
+ */
+export const BrandLogo: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
+  const title = React.useRef<HTMLSpanElement>(null);
+  const sub = React.useRef<HTMLSpanElement>(null);
+  const [trim, setTrim] = React.useState<{ t: number; b: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const measure = () => {
+      const label = sub.current?.querySelector<HTMLElement>('[data-fit]');
+      if (!title.current || !label) return;
+      const t = inkInsets(title.current, TITLE);
+      const b = inkInsets(label, SUBTITLE, true);
+      if (!t || !b) return;
+      setTrim(prev => (prev && Math.abs(prev.t - t.top) < 0.1 && Math.abs(prev.b - b.bottom) < 0.1 ? prev : { t: t.top, b: b.bottom }));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (sub.current) ro?.observe(sub.current);
+    document.fonts?.ready.then(measure).catch(() => {});
+    return () => ro?.disconnect();
+  }, []);
+  return (
+    <button type="button" onClick={onClick} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="EduQuestAI home">
+      <BrandMark size={36} className="shrink-0 drop-shadow-[0_2px_6px_rgba(201,100,66,0.28)]" />
+      <span className="inline-flex h-9 min-w-0 flex-col justify-between overflow-visible" data-testid="brand-wordmark">
+        <span ref={title} className="whitespace-nowrap font-display text-[clamp(21px,7vw,24px)] font-extrabold leading-none tracking-[-0.025em] text-[#1F1E1D]" data-testid="brand-title"
+          style={trim ? { marginTop: -trim.t } : undefined}>
+          EduQuest<span className="text-[#C96442]">AI</span>
+        </span>
+        <span ref={sub} className="block" style={trim ? { marginBottom: -trim.b } : undefined}>
+          <FitLine text={SUBTITLE} maxPx={12} className="font-semibold uppercase leading-none text-[#75716A]" />
+        </span>
       </span>
-      <FitLine text="Exam AI Platform" className="mt-1 font-semibold uppercase leading-none text-[#75716A]" />
-    </span>
-  </button>
-);
+    </button>
+  );
+};
 
 export default BrandLogo;

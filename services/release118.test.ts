@@ -80,24 +80,6 @@ describe('Lens (1.0.18)', () => {
     expect(s[0]).toMatchObject({ n: 3, steps: ['a', 'b'], answer: '(c)', trick: 't', memoryNote: 'm' });
   });
 
-  it('solves in chunks and retries missing questions one at a time', async () => {
-    const { visionComplete } = await import('./aiService');
-    const { solveItems } = await import('./lens');
-    const calls: number[][] = [];
-    (visionComplete as any).mockImplementation(async (_p: any, _s: string, text: string) => {
-      const nums = [...text.matchAll(/Question (\d+):/g)].map(m => +m[1]);
-      calls.push(nums);
-      // The first chunk "forgets" question 2.
-      const answer = nums.filter(n => !(n === 2 && nums.length > 1));
-      return JSON.stringify({ solutions: answer.map(n => ({ n, question: `q${n}`, topic: 't', steps: ['s'], answer: 'a', trick: 'k', memoryNote: 'm' })) });
-    });
-    const items = Array.from({ length: 7 }, (_, i) => ({ n: i + 1, source: `question ${i + 1}`, status: 'pending' as LensItemStatus }));
-    const updates: string[] = [];
-    await solveItems({ language: 'English', className: '', examType: 'SSC' } as any, items, { chunkSize: 3, concurrency: 2, onUpdate: it => updates.push(`${it.n}:${it.status}`) });
-    expect(items.every(i => i.status === 'done')).toBe(true);
-    expect(calls).toContainEqual([2]);
-    expect(calls.filter(c => c.length > 1)).toHaveLength(2);
-  });
 });
 
 describe('harder questions (1.0.18)', () => {

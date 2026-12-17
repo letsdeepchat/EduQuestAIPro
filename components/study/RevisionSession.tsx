@@ -6,6 +6,8 @@ import { buildRevisionSet, revisionQuestions } from '../../services/study/mistak
 interface Props {
   kind: 'daily' | 'weekly';
   prefs: UserPreferences;
+  /** The active course: only its mistakes are revised. */
+  examType?: string;
   onSubmit: (questions: Question[], submission: ExamSubmission) => void;
   onExit: () => void;
 }
@@ -18,10 +20,10 @@ const SECTION = 'Revision';
  * questions are the student's own past mistakes, so it needs no AI and works
  * offline.
  */
-export const RevisionSession: React.FC<Props> = ({ kind, prefs, onSubmit, onExit }) => {
+export const RevisionSession: React.FC<Props> = ({ kind, prefs, examType, onSubmit, onExit }) => {
   // Fixed when the session opens: grading must not reshuffle the paper.
   const questions = useMemo(
-    () => revisionQuestions(buildRevisionSet(kind)).map(q => ({ ...q, section: SECTION })),
+    () => revisionQuestions(buildRevisionSet(kind, { examType })).map(q => ({ ...q, section: SECTION })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [kind]);
   const sections = useMemo(() => [{ name: SECTION, planned: questions.length }], [questions.length]);

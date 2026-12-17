@@ -32,6 +32,8 @@ export interface MistakeItem {
   status: 'learning' | 'mastered';
   updatedAt: number;
   deleted?: boolean;
+  /** Its course was deleted: kept (and synced) but out of revision and weak spots until the course is added again. */
+  archived?: boolean;
 }
 
 const norm = (s?: string) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -209,7 +211,7 @@ const DAY = 86400000;
 export function analyzePatterns(items: MistakeItem[], now = Date.now()): WeaknessPattern[] {
   const groups = new Map<string, MistakeItem[]>();
   for (const m of items) {
-    if (m.deleted) continue;
+    if (m.deleted || m.archived) continue;
     const key = conceptKey(m.section, m.concept);
     groups.set(key, [...(groups.get(key) || []), m]);
   }
@@ -276,7 +278,7 @@ export function buildRevisionSet(
   const now = opts.now ?? Date.now();
   const size = opts.size ?? (kind === 'daily' ? loadSettings().revisionSetSize : 30);
   const all = (opts.items ?? Object.values(loadMistakes()))
-    .filter(m => !m.deleted && m.status === 'learning')
+    .filter(m => !m.deleted && !m.archived && m.status === 'learning')
     .filter(m => !opts.examType || norm(m.examType) === norm(opts.examType));
   const patterns = analyzePatterns(all, now);
   const persistent = new Set(patterns.filter(p => p.persistent).map(p => conceptKey(p.section, p.concept)));
@@ -312,5 +314,5 @@ export const revisionQuestions = (set: RevisionSet): Question[] =>
   set.items.map((m, i) => ({ ...m.question, id: `rev-${i}-${m.id}`, mistakeId: m.id, revision: true } as Question));
 
 export const dueCount = (examType?: string, now = Date.now()): number =>
-  Object.values(loadMistakes()).filter(m => !m.deleted && m.status === 'learning' && isDue(m.srs, now)
+  Object.values(loadMistakes()).filter(m => !m.deleted && !m.archived && m.status === 'learning' && isDue(m.srs, now)
     && (!examType || norm(m.examType) === norm(examType))).length;

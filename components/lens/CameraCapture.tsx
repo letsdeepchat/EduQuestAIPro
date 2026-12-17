@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { pushBackHandler } from '../../services/backStack';
 import { Camera, Check, Crop, ImagePlus, QrCode, RotateCcw, X, Zap, ZapOff } from 'lucide-react';
 import jsQR from 'jsqr';
 
@@ -43,6 +44,9 @@ const cameraError = (err: any): string => {
   return 'The camera could not be opened. Pick a photo instead.';
 };
 
+/** A 1×1 transparent image: no default poster graphic before the first frame. */
+const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 export const CameraCapture: React.FC<Props> = ({ mode, onClose, onCapture, onQr, onSwitchMode, title }) => {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -80,6 +84,19 @@ export const CameraCapture: React.FC<Props> = ({ mode, onClose, onCapture, onQr,
   }, []);
 
   useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
+
+  /**
+   * Cancel: the camera is released at once (the light goes off) and only this
+   * overlay closes. The back button and back gesture do exactly the same.
+   */
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const close = useCallback(() => {
+    stream.current?.getTracks().forEach(t => t.stop());
+    stream.current = null;
+    closeRef.current();
+  }, []);
+  useEffect(() => pushBackHandler(close), [close]);
 
   const toggleTorch = async () => {
     const track = stream.current?.getVideoTracks()[0];
@@ -183,7 +200,7 @@ export const CameraCapture: React.FC<Props> = ({ mode, onClose, onCapture, onQr,
         onChange={e => { pickInstead(e.target.files); e.target.value = ''; }} />
 
       <div className="relative z-10 flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <button type="button" onClick={onClose} aria-label="Close camera" className="rounded-full bg-white/10 p-2.5 active:bg-white/20"><X className="h-5 w-5" /></button>
+        <button type="button" onClick={close} aria-label="Close camera" className="rounded-full bg-white/10 p-2.5 active:bg-white/20"><X className="h-5 w-5" /></button>
         <span className="min-w-0 truncate text-[15px] font-bold">{title || (mode === 'qr' ? 'Scan a QR code' : mode === 'pages' ? 'Photograph your pages' : 'Snap a question')}</span>
         {torch !== null && !shot ? (
           <button type="button" onClick={toggleTorch} aria-label={torch ? 'Turn flash off' : 'Turn flash on'} className="rounded-full bg-white/10 p-2.5 active:bg-white/20">
@@ -194,8 +211,16 @@ export const CameraCapture: React.FC<Props> = ({ mode, onClose, onCapture, onQr,
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {!shot && (
-          <video ref={video} playsInline muted autoPlay onLoadedData={() => setReady(true)}
-            className="absolute inset-0 h-full w-full object-cover" aria-label="Camera preview" />
+          // Hidden until frames arrive: Android's WebView otherwise paints its own
+          // stretched "video" placeholder. The transparent poster removes it too.
+          <video ref={video} playsInline muted autoPlay poster={BLANK_POSTER} onPlaying={() => setReady(true)}
+            className={`absolute inset-0 h-full w-full bg-black object-cover transition-opacity duration-200 ${ready ? 'opacity-100' : 'opacity-0'}`} aria-label="Camera preview" />
+        )}
+        {!shot && !ready && !error && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black" data-testid="camera-starting" role="status">
+            <span className="h-8 w-8 animate-spin rounded-full border-[3px] border-white/25 border-t-white" aria-hidden="true" />
+            <span className="text-[14px] font-semibold text-white/80">Starting camera…</span>
+          </div>
         )}
 
         {!shot && !error && mode === 'photo' && (

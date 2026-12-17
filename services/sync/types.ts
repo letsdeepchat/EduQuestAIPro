@@ -2,7 +2,7 @@ import type { MistakeItem } from '../study/mistakes';
 import type { StudySlot } from '../study/timetable';
 import type { PlanTask } from '../study/tasks';
 import type { GameState } from '../study/gamification';
-import type { MemoryNote, StudySettings } from '../study/store';
+import type { Course, MemoryNote, StudySettings } from '../study/store';
 import type { LocalExamPaper } from '../localHistory';
 import type { AttemptRecord, TopicProgress, UserPreferences } from '../../types';
 
@@ -33,6 +33,8 @@ export interface RemoteState {
   tasks?: Record<string, PlanTask>;
   /** Lens memory notes (newest 300). Absent in older docs. */
   notes?: Record<string, MemoryNote>;
+  /** Study Plan courses. Absent in older docs. */
+  courses?: Record<string, Course>;
   settings: StudySettings | null;
   topicProgress: TopicProgress[];
   attempts: AttemptRecord[];

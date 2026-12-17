@@ -33,6 +33,28 @@ export interface MemoryNote {
 
 export const MAX_MEMORY_NOTES = 300;
 
+/**
+ * A course the student studies for: an exam or syllabus with its class and
+ * language. The active one is the exam set up last (the synced exam setup);
+ * mistakes, weak spots and revision follow it.
+ */
+export interface Course {
+  /** `course-<hash of the exam name>`: one course per exam name. */
+  id: string;
+  examType: string;
+  className: string;
+  language: string;
+  subject?: string;
+  state?: string;
+  createdAt: number;
+  updatedAt: number;
+  /** When it was last made the active course. */
+  usedAt: number;
+  deleted?: boolean;
+}
+
+export const MAX_COURSES = 30;
+
 export const KEYS = {
   mistakes: 'eq_mistakes_v1',
   slots: 'eq_slots_v1',
@@ -40,6 +62,7 @@ export const KEYS = {
   settings: 'eq_study_settings_v1',
   tasks: 'eq_tasks_v1',
   notes: 'eq_memory_notes_v1',
+  courses: 'eq_courses_v1',
   dirty: 'eq_sync_dirty_v1',
 } as const;
 
@@ -241,6 +264,31 @@ export function replaceNotes(all: Record<string, MemoryNote>): void {
   emit();
 }
 
+// ------------------------------------------------------------------ courses (Study Plan)
+
+export const loadCourses = (): Record<string, Course> => read(KEYS.courses, {} as Record<string, Course>);
+
+/** Newest 30 courses; deleted ones are remembered 30 days so the delete syncs. */
+function pruneCourses(all: Record<string, Course>): Record<string, Course> {
+  const now = Date.now();
+  const live = Object.values(all).filter(c => !c.deleted).sort((a, b) => b.usedAt - a.usedAt).slice(0, MAX_COURSES);
+  const gone = Object.values(all).filter(c => c.deleted && now - c.updatedAt < 30 * 86400000);
+  return Object.fromEntries([...live, ...gone].map(c => [c.id, c]));
+}
+
+export function saveCourse(course: Course, opts: { fromSync?: boolean } = {}): void {
+  const all = loadCourses();
+  all[course.id] = course;
+  write(KEYS.courses, pruneCourses(all));
+  if (!opts.fromSync) markDirty('state');
+  emit();
+}
+
+export function replaceCourses(all: Record<string, Course>): void {
+  write(KEYS.courses, pruneCourses(all));
+  emit();
+}
+
 // ------------------------------------------------------------------ gamification
 
 export const loadGame = (): GameState | null => read<GameState | null>(KEYS.game, null);
@@ -270,7 +318,7 @@ export function saveSettings(patch: Partial<StudySettings>, opts: { fromSync?: b
  */
 export function clearAccountData(): void {
   const keep = loadSettings();
-  [KEYS.mistakes, KEYS.slots, KEYS.game, KEYS.tasks, KEYS.notes, KEYS.dirty].forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });
+  [KEYS.mistakes, KEYS.slots, KEYS.game, KEYS.tasks, KEYS.notes, KEYS.courses, KEYS.dirty].forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });
   write(KEYS.settings, { ...DEFAULT_SETTINGS, theme: keep.theme, alarmTone: keep.alarmTone, ringSeconds: keep.ringSeconds, snoozeMinutes: keep.snoozeMinutes, updatedAt: 0 });
   emit();
 }

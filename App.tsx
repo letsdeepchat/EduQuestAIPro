@@ -26,7 +26,8 @@ import {
   saveTopicProgressToStorage,
   recordQuizAttempt,
   safeGetItem,
-  safeSetItem
+  safeSetItem,
+  safeRemoveItem
 } from './services/storageService';
 import {
   auth,
@@ -42,6 +43,9 @@ import {
 import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
 import { StudyHub, type StudyTab } from './components/study/StudyHub';
+import { activateCourse, deleteCourse, editCourse, listCourses, sameExam, type Course, type CourseInput } from './services/study/courses';
+import { loadCourses } from './services/study/store';
+import { handleOverlayBack } from './services/backStack';
 import { SettingsHub, Avatar, type SettingsPage } from './components/settings/SettingsHub';
 import { HomeModules } from './components/study/HomeModules';
 import { TimetablePanel } from './components/study/TimetablePanel';
@@ -209,7 +213,13 @@ const App: React.FC = () => {
   const [pendingSlot, setPendingSlot] = useState<StudySlot | null>(null);
   const [syncEngine, setSyncEngine] = useState<SyncEngine | null>(null);
   const syncStatus = useSyncStatus(syncEngine);
-  const study = useStudy();
+  // The active course is the exam set up last: the Study Plan, revision and the due badge follow it.
+  const activeExam = prefs?.examType || lastPrefs?.examType || undefined;
+  const study = useStudy(activeExam);
+  // Courses started before 1.0.19: the exam set up last becomes the first course.
+  useEffect(() => {
+    if (lastPrefs?.examType && Object.keys(loadCourses()).length === 0) activateCourse(lastPrefs);
+  }, [lastPrefs]);
 
   // Cloud sync: after sign-in or a restore, reload what came back.
   useEffect(() => {
@@ -312,8 +322,9 @@ const App: React.FC = () => {
     setCurrentView(View.SETUP);
   };
 
-  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean } & SetupExtras = {}) => {
+  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean; stay?: boolean } & SetupExtras = {}) => {
     setError(null);
+    if (userPrefs.examType?.trim()) activateCourse(userPrefs);
     const requestId = ++researchRequest.current;
     // Custom exam material: read newly attached files, or reuse what was read before for this exam.
     let customContext = userPrefs.customContext;
@@ -398,7 +409,8 @@ const App: React.FC = () => {
       setSyllabus(cached.data);
       setResearchedAt(cached.at);
       setDetailsPending(false);
-      setCurrentView(View.DASHBOARD);
+      // Switching course in the Study Plan stays there when its syllabus is saved.
+      if (!options.stay) setCurrentView(View.DASHBOARD);
       if (!cached.data.detailed) addDetails(cached.data);
       return;
     }
@@ -508,6 +520,34 @@ const App: React.FC = () => {
     setIsMockTest(false);
     setSelectedTopic(undefined);
     setCurrentView(View.REVISION);
+  };
+
+  // ---- Study Plan courses: switch, add, edit, delete
+  const coursePrefs = (c: CourseInput): UserPreferences => ({ ...DEFAULT_PREFS, language: c.language || 'English', className: c.className || '', examType: c.examType, subject: c.subject, state: c.state });
+  const switchCourse = (c: CourseInput) => { handleSetupComplete(coursePrefs(c), { stay: true }); };
+  const courseActions = {
+    courses: study.courses,
+    activeExam,
+    onSwitch: (c: Course) => switchCourse(c),
+    onAdd: (input: CourseInput) => switchCourse(input),
+    onEdit: (c: Course, input: CourseInput) => {
+      const next = editCourse(c.id, input);
+      if (sameExam(c.examType, activeExam)) switchCourse(next);
+    },
+    onDelete: (c: Course) => {
+      deleteCourse(c.id);
+      saveCustomContext(c.examType, '');
+      if (!sameExam(c.examType, activeExam)) return;
+      const next = listCourses()[0];
+      if (next) { switchCourse(next); return; }
+      // The last course is gone: nothing is active until a new one is added.
+      safeRemoveItem(LAST_PREFS_KEY);
+      setLastPrefs(null);
+      setPrefs(null);
+      setSyllabus(null);
+      markDirty('state');
+      syncEngine?.schedulePush();
+    },
   };
 
   const openStudy = (tab: StudyTab | 'timetable' | 'account' = 'today') => {
@@ -816,6 +856,8 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!isNativeApp()) return;
     setBackButtonHandler(() => {
+      // An open overlay (the camera, a sheet) closes first, on every screen.
+      if (handleOverlayBack()) return true;
       switch (currentView) {
         case View.QUIZ:
         case View.REVISION:
@@ -1038,7 +1080,8 @@ const App: React.FC = () => {
           <StudyHub
             key={studyTab}
             initialTab={studyTab}
-            examType={prefs?.examType || lastPrefs?.examType}
+            examType={activeExam}
+            courses={courseActions}
             syllabus={syllabus}
             engine={syncEngine}
             syncStatus={syncStatus}
@@ -1092,6 +1135,7 @@ const App: React.FC = () => {
           <RevisionSession
             kind={revisionKind}
             prefs={prefs || { ...DEFAULT_PREFS, ...(lastPrefs || {}) }}
+            examType={activeExam}
             onSubmit={(_, sub) => handleRevisionComplete(sub)}
             onExit={() => openStudy('today')}
           />

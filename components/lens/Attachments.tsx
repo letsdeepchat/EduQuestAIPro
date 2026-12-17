@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 import { Camera, FileSpreadsheet, FileText, FolderOpen, Image as ImageIcon, Presentation, X } from 'lucide-react';
 import { ACCEPT_ALL, SUPPORTED_EXTENSIONS, formatBytes, type Attachment } from '../../services/fileReader';
 
@@ -14,6 +15,7 @@ export const AttachSheet: React.FC<{
   onFiles: (files: FileList) => void;
   title?: string;
 }> = ({ open, onClose, onCamera, onFiles, title = 'Attach syllabus or notes' }) => {
+  useOverlayBack(open, onClose);
   const input = useRef<HTMLInputElement>(null);
   if (!open) return null;
   return (

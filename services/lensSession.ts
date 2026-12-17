@@ -83,10 +83,20 @@ const begin = (title: string, items: LensItem[] = [], phase: LensPhase = 'readin
   return controller.signal;
 };
 
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+/** Saves the session soon (several solutions arriving together are written once). */
+const persistSoon = () => {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => { persistTimer = null; persist(); }, 250);
+};
+
 const setItem = (item: LensItem) => {
   if (!session) return;
   const items = session.items.map(i => (i.n === item.n ? { ...item } : i));
   update({ items });
+  // Each solution is kept on the device as soon as it arrives: reopening or
+  // moving between questions never asks the AI again.
+  if (item.status === 'done') persistSoon();
 };
 
 /** Runs (or resumes) solving of the session's unsolved items. */
@@ -170,7 +180,7 @@ export async function startTextSolve(prefs: UserPreferences, text: string, title
   }
 }
 
-/** Question papers and documents (PDF, Word, slides, photos of pages): read, split, solved in chunks. */
+/** Question papers and documents (PDF, Word, slides, photos of pages): read, split, then solved in one request. */
 export async function startPaperSolve(prefs: UserPreferences, atts: Attachment[]) {
   const title = atts.length === 1 ? atts[0].name : `${atts.length} files`;
   const signal = begin(title, [], 'reading', 'Reading your files…');
@@ -186,6 +196,7 @@ export async function startPaperSolve(prefs: UserPreferences, atts: Attachment[]
     const items = await itemsFromText(prefs, read.text, signal);
     if (signal.aborted) return;
     update({ items, message: undefined });
+    persist();
     await runSolve(prefs, signal);
   } catch (err: any) {
     if (!signal.aborted) { update({ phase: 'error', message: undefined, error: formatError(err) }); persist(); }

@@ -9,6 +9,8 @@ import { useStudy } from './useStudy';
 import { BadgesGrid, StreakCard } from './StreakCard';
 import { MistakesPanel, PatternList } from './MistakesPanel';
 import { dayKey } from '../../services/study/mistakes';
+import { CoursePanel, type CourseActions } from './CoursePanel';
+import { sameExam } from '../../services/study/courses';
 
 export type StudyTab = 'today' | 'mistakes' | 'badges';
 
@@ -25,6 +27,8 @@ interface Props {
   onOpenAccount: () => void;
   onOpenHistory?: () => void;
   historyCount?: number;
+  /** Course list and actions (add, edit, delete, switch). */
+  courses?: CourseActions;
 }
 
 const TABS: { id: StudyTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
@@ -33,13 +37,15 @@ const TABS: { id: StudyTab; label: string; Icon: React.ComponentType<{ className
   { id: 'badges', label: 'Badges', Icon: Trophy },
 ];
 
-export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot, onOpenHistory, onOpenTimetable, onOpenAccount, historyCount = 0 }: Props) => {
+export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine, syncStatus, onBack, onStartRevision, onStartSlot, onOpenHistory, onOpenTimetable, onOpenAccount, historyCount = 0, courses }: Props) => {
   const [tab, setTab] = useState<StudyTab>(initialTab);
-  // Revision covers every exam: a mistake in one paper is still worth fixing.
-  const study = useStudy();
-  const daily = useMemo(() => buildRevisionSet('daily', { items: study.mistakes }), [study.version]);
-  const weekly = useMemo(() => buildRevisionSet('weekly', { items: study.mistakes }), [study.version]);
+  // Everything here follows the active course: its mistakes, weak spots and revision.
+  const study = useStudy(examType);
+  const daily = useMemo(() => buildRevisionSet('daily', { items: study.mistakes }), [study.mistakes]);
+  const weekly = useMemo(() => buildRevisionSet('weekly', { items: study.mistakes }), [study.mistakes]);
   const doneToday = study.game.activeDays.includes(dayKey(Date.now()));
+  // Timetable slots of other courses stay in the timetable but not in today's plan.
+  const courseSlots = useMemo(() => study.slots.filter(sl => !sl.examType || !examType || sameExam(sl.examType, examType)), [study.slots, examType]);
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 py-2 sm:py-4">
@@ -48,6 +54,8 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
         <h1 className="font-display text-[22px] font-extrabold text-[#1F1E1D]">Study plan</h1>
         {syncStatus?.user && <span className="ml-auto flex items-center gap-1 text-[12px] font-semibold text-emerald-700"><Cloud className="h-3.5 w-3.5" />Backed up</span>}
       </div>
+
+      {courses && <CoursePanel {...courses} />}
 
       <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Study plan sections">
         {TABS.map(({ id, label, Icon }) => (
@@ -64,7 +72,7 @@ export const StudyHub = memo(({ initialTab = 'today', examType, syllabus, engine
           <StreakCard game={study.game} />
           {!doneToday && <p className="rounded-xl bg-orange-50 px-4 py-2.5 text-[14px] font-semibold text-orange-800">Finish one practice paper or revision set today to keep your streak.</p>}
 
-          <TodayPlan version={study.version} slots={study.slots} onStartSlot={onStartSlot} onEditTimetable={onOpenTimetable} />
+          <TodayPlan version={study.version} slots={courseSlots} onStartSlot={onStartSlot} onEditTimetable={onOpenTimetable} />
 
           <section className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">

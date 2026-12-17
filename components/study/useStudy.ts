@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { loadMistakes, loadSettings, loadSlots, studyVersion, subscribeStudy } from '../../services/study/store';
+import { listCourses } from '../../services/study/courses';
 import { getGame } from '../../services/study/gamification';
 import { analyzePatterns } from '../../services/study/mistakes';
 import { isDue } from '../../services/study/srs';
@@ -11,7 +12,8 @@ export function useStudy(examType?: string) {
   return useMemo(() => {
     const now = Date.now();
     const norm = (s?: string) => (s || '').trim().toLowerCase();
-    const allMistakes = Object.values(loadMistakes()).filter(m => !m.deleted);
+    // Archived mistakes belong to a deleted course: they stay out of every view.
+    const allMistakes = Object.values(loadMistakes()).filter(m => !m.deleted && !m.archived);
     const mistakes = examType ? allMistakes.filter(m => norm(m.examType) === norm(examType)) : allMistakes;
     const learning = mistakes.filter(m => m.status === 'learning');
     return {
@@ -24,6 +26,7 @@ export function useStudy(examType?: string) {
       slots: Object.values(loadSlots()).filter(s => !s.deleted).sort((a, b) => a.time.localeCompare(b.time)),
       game: getGame(),
       settings: loadSettings(),
+      courses: listCourses(),
     };
   }, [version, examType]);
 }

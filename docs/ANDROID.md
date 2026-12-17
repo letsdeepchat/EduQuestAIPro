@@ -458,6 +458,20 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Android shell.** `CAMERA` permission; `getUserMedia` video is granted to the app's own page once Android grants the camera; `<input type="file">` opens the gallery (images) or the document picker (several files, mixed types).
 
+## One-request Lens, courses and camera back button (1.0.19)
+
+**Lens solves a paper in one request.** All extracted questions (up to 50) go to the model in ONE structured request at temperature 0 (`solveItems` in `services/lens.ts`). Requests are strictly one at a time: whatever the reply missed (a reply cut off at the model's output limit is salvaged up to the cut by `salvageObjects`, or a solution that only restated the question) goes in a follow-up request after a 4 s gap; a failed request is retried quietly with half the batch (20 s wait after a rate limit), and only after three requests in a row solve nothing are the rest marked failed with one Retry. No per-question or parallel requests. Every solution is saved on the device as it arrives (`eq_lens_last_v1`), so moving between questions or reopening the app never calls the AI. Temperature 0 is sent to Gemini, Mistral, OpenRouter open models and non-reasoning OpenAI models; current Claude models and OpenAI's reasoning models reject a temperature, so it is left out there (`acceptsTemperature` in `services/aiService.ts`).
+
+**Real worked solutions.** The solver prompt forbids restating the question, describing its format and placeholders; `validateSolution` drops steps that copy the question (90% of their three-word runs) or describe it ("the question asks", "this is a multiple choice question"), and rejects a solution with no working left, a stub final answer, trick or memory note. Rejected ones are asked again with a firmer note. The reply fields are `steps`, `finalAnswer`, `shortTrick`, `memoryNote` (older names still parse).
+
+**Fixed template.** The question card and the three sections (Step-by-step with the answer, Short trick, One-liner memory note with Save) stay mounted and only their text changes, so Q1 to Q50 is instant; unsolved questions show placeholders in the same layout. The question strip has room for the selected pill's ring (no clipped corners).
+
+**Header.** The wordmark is one block exactly as tall as the 36 px emblem: the top of the title's tallest letter lines up with the emblem's top and the subtitle's baseline with its bottom (measured with the font in use, `inkInsets` in `components/BrandLogo.tsx`), leaving a tight gap; the subtitle still never exceeds the title's width.
+
+**Study Plan courses** (`services/study/courses.ts`, `components/study/CoursePanel.tsx`). Add, edit, delete (in-app confirm) and switch courses; the active course is the exam set up last. Revision, weak spots, mistakes and today's plan show only the active course. Renaming moves its mistakes and timetable slots; deleting archives its mistakes (out of every view, back if the course is added again) and turns its slots off; test history stays. Switching to a course whose syllabus is saved stays in the Study Plan with no AI call. Courses sync in the state document (`courses`).
+
+**Camera.** The preview stays hidden behind a "Starting camera…" state until frames play, with a transparent poster, so the WebView's own stretched placeholder never shows; the stream is shown with `object-fit: cover` at its own aspect ratio. The back button and back gesture close only the camera (same as Cancel: the camera is released at once), in Custom Exam and in Lens. Overlays register with `services/backStack.ts`, which the app's back handler asks first on every screen; sheets (attach, QR result, courses) use it too.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

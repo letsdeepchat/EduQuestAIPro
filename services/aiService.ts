@@ -1281,7 +1281,27 @@ export const visionChain = (chain: AIConfig[]): AIConfig[] => {
   });
 };
 
-export interface VisionOptions { json?: boolean; timeoutMs?: number; signal?: AbortSignal; /** Thinking effort; 'low' for transcription. */ effort?: 'low' | 'medium' }
+export interface VisionOptions {
+  json?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Thinking effort; 'low' for transcription. */
+  effort?: 'low' | 'medium';
+  /** Sampling temperature (0 = deterministic), sent only to models that accept it. */
+  temperature?: number;
+}
+
+/**
+ * Does this model take a sampling temperature? Current Claude models reject
+ * one (400), and OpenAI's reasoning models only allow their default, so it is
+ * left out there; those models are steered by the prompt instead.
+ */
+export const acceptsTemperature = (c: AIConfig): boolean => {
+  if (c.provider === 'anthropic') return false;
+  if (c.provider === 'openai') return !/^(gpt-5|o\d)/.test(c.model);
+  if (c.provider === 'openrouter') return !/^(anthropic\/|openai\/(gpt-5|o\d))/.test(c.model);
+  return true;
+};
 
 /** One request with images on the model in prefs.aiConfig (no failover). */
 async function visionOnce(prefs: UserPreferences, system: string, text: string, images: ImagePart[], opts: VisionOptions): Promise<string> {
@@ -1300,7 +1320,8 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
         config: {
           systemInstruction: system,
           ...(opts.json ? { responseMimeType: 'application/json' } : {}),
-          ...(geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
+          ...(geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: opts.effort === 'medium' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW } } : {}),
         },
       });
       reply = response.text || '';
@@ -1324,6 +1345,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
       if (opts.json && config.provider === 'openai') params.response_format = { type: 'json_object' };
       if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = opts.effort || 'low';
       if (config.provider === 'openrouter') params.reasoning = { effort: opts.effort || 'low' };
+      if (opts.temperature != null && acceptsTemperature(config)) params.temperature = opts.temperature;
       const response = await client.chat.completions.create(params, { signal: opts.signal });
       reply = response.choices[0]?.message?.content || '';
     }
@@ -1338,7 +1360,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
  */
 export async function visionComplete(prefs: UserPreferences, system: string, text: string, images: ImagePart[] = [], opts: VisionOptions = {}): Promise<string> {
   if (!images.length) {
-    return chatComplete(prefs, system, [{ role: 'user', text }], { json: opts.json, timeoutMs: opts.timeoutMs, signal: opts.signal, fast: opts.effort === 'low' });
+    return chatComplete(prefs, system, [{ role: 'user', text }], { json: opts.json, timeoutMs: opts.timeoutMs, signal: opts.signal, fast: opts.effort === 'low', temperature: opts.temperature, effort: opts.effort });
   }
   return withProviderFailover(prefs, p => {
     if (opts.signal?.aborted) throw new AIAbortedError();
@@ -1359,6 +1381,10 @@ export interface ChatOptions {
   json?: boolean;
   /** Short thinking for quick replies. */
   fast?: boolean;
+  /** Thinking effort for Claude (default low for chat). */
+  effort?: 'low' | 'medium';
+  /** Sampling temperature (0 = deterministic), sent only to models that accept it. */
+  temperature?: number;
 }
 
 /** One chat request on the model in prefs.aiConfig (no failover). */
@@ -1373,6 +1399,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
         config: {
           systemInstruction: system,
           ...(opts.json ? { responseMimeType: 'application/json' } : {}),
+          ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
           ...(opts.fast && geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
         },
       });
@@ -1384,7 +1411,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
         apiKey,
         config.model,
         history.map(t => ({ role: t.role === 'model' ? 'assistant' : 'user', content: t.text })),
-        { system, effort: 'low' }
+        { system, effort: opts.effort || 'low' }
       );
       if (!text) throw Object.assign(new Error('Claude returned an empty reply'), { status: 502, tryNextModel: true });
       return text;
@@ -1394,7 +1421,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
       ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
     ];
     if (config.provider === 'mistral') {
-      const response = await new Mistral({ apiKey }).chat.complete({ model: config.model, messages });
+      const response = await new Mistral({ apiKey }).chat.complete({ model: config.model, messages, ...(opts.temperature != null ? { temperature: opts.temperature } : {}) });
       return (response.choices?.[0]?.message?.content as string) || '';
     }
     const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
@@ -1403,6 +1430,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
     if (opts.fast && config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
     // OpenRouter's unified reasoning setting: short thinking for quick replies (ignored by models without it).
     if (opts.fast && config.provider === 'openrouter') params.reasoning = { effort: 'low' };
+    if (opts.temperature != null && acceptsTemperature(config)) params.temperature = opts.temperature;
     const response = await client.chat.completions.create(params, { signal: opts.signal });
     const text = response.choices[0]?.message?.content;
     // An empty reply (e.g. a free model that spent its tokens thinking) moves on to the next model.

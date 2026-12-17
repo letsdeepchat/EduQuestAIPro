@@ -6,6 +6,7 @@ import {
 import type { UserPreferences } from '../../types';
 import { formatMathText } from '../exam/mathText';
 import { CameraCapture, type CameraMode, type CapturedImage } from './CameraCapture';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 import { ACCEPT_ALL, ACCEPT_IMAGES, acceptFiles, type Attachment } from '../../services/fileReader';
 import {
   closeLensSession, getLensSession, isLensRunning, lensVersion, resumeLensSession, startImageSolve, startImagesSolve,
@@ -149,7 +150,7 @@ export const LensView: React.FC<Props> = ({ prefs, backRef, onOpenAICore }) => {
               <ChevronRight className="h-5 w-5 shrink-0 text-[#9C978E]" />
             </button>
           )}
-          <p className="px-1 text-[12.5px] leading-snug text-[#75716A]">Tip: for a long paper, attach the PDF. Lens finds every question, solves them a few at a time and shows each one as soon as it is ready.</p>
+          <p className="px-1 text-[12.5px] leading-snug text-[#75716A]">Tip: for a long paper, attach the PDF. Lens finds every question and solves the whole paper in one go, then you can move between answers instantly.</p>
         </>
       )}
 
@@ -182,6 +183,7 @@ const summary = (s: LensSession) => {
 // ------------------------------------------------------------------ QR result
 
 const QrResult: React.FC<{ text: string; onClose: () => void; onRescan: () => void; onSolve: () => void }> = ({ text, onClose, onRescan, onSolve }) => {
+  useOverlayBack(true, onClose);
   const url = isUrl(text);
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="QR code found">
@@ -222,7 +224,6 @@ const SessionView: React.FC<{ session: LensSession; prefs: UserPreferences; onBa
   const failed = items.filter(i => i.status === 'failed').length;
   const pending = items.filter(i => i.status === 'pending').length;
   const current = items[Math.min(index, Math.max(0, items.length - 1))];
-  const solvingNow = items.find(i => i.status === 'solving');
 
   // Follow the first answer until the student picks a question themselves.
   const picked = useRef(false);
@@ -237,8 +238,11 @@ const SessionView: React.FC<{ session: LensSession; prefs: UserPreferences; onBa
 
   const go = (i: number) => { picked.current = true; setIndex(Math.max(0, Math.min(items.length - 1, i))); };
 
+  const solvingCount = items.filter(i => i.status === 'solving').length;
   const progressText = session.phase === 'solving' && items.length > 1
-    ? `Solving question ${solvingNow?.n ?? done + 1} of ${items.length}…`
+    ? (solvingCount && !done ? `Solving all ${solvingCount} questions in one go…`
+      : solvingCount ? `${done} of ${items.length} solved · solving the last ${solvingCount}…`
+      : `${done} of ${items.length} solved · finishing up…`)
     : session.message || (session.phase === 'splitting' ? 'Finding the questions…' : session.phase === 'reading' ? 'Reading…' : '');
 
   return (
@@ -264,7 +268,10 @@ const SessionView: React.FC<{ session: LensSession; prefs: UserPreferences; onBa
           </div>
           {items.length > 1 && (
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-white" aria-hidden="true">
-              <div className="h-full rounded-full bg-[#C96442] transition-all" style={{ width: `${Math.round(((done + failed) / items.length) * 100)}%` }} />
+              {solvingCount && !done
+                // One request for the whole paper: nothing to count until it answers.
+                ? <div className="h-full w-full animate-pulse rounded-full bg-[#C96442]/35" />
+                : <div className="h-full rounded-full bg-[#C96442] transition-all" style={{ width: `${Math.round(((done + failed) / items.length) * 100)}%` }} />}
             </div>
           )}
         </div>
@@ -287,7 +294,7 @@ const SessionView: React.FC<{ session: LensSession; prefs: UserPreferences; onBa
       )}
 
       {items.length > 1 && (
-        <div ref={strip} className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 custom-scrollbar" role="tablist" aria-label="Questions">
+        <div ref={strip} className="-mx-1.5 flex scroll-px-3 gap-1.5 overflow-x-auto px-2 pb-2 pt-1.5 custom-scrollbar" role="tablist" aria-label="Questions" data-testid="lens-strip">
           {items.map((it, i) => (
             <button key={it.n} type="button" data-n={it.n} role="tab" aria-selected={i === index} onClick={() => go(i)}
               aria-label={`Question ${it.n}: ${it.status}`}
@@ -318,68 +325,66 @@ const Section: React.FC<{ title: string; Icon: React.ComponentType<{ className?:
   </section>
 );
 
+/**
+ * One fixed template for every question: the question card and the three
+ * sections stay mounted and only their text changes, so moving from Q1 to
+ * Q50 is instant (nothing is rebuilt and nothing is fetched).
+ */
 const ItemCard: React.FC<{ item: LensItem; prefs: UserPreferences }> = ({ item, prefs }) => {
   const s = item.solution;
   const notes = useNotes();
-  if (!s) {
-    return (
-      <div className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
-        <p className="text-[12px] font-black uppercase tracking-wider text-[#75716A]">Question {item.n}</p>
-        {item.source && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-[14px] text-[#1F1E1D]">{formatMathText(item.source)}</p>}
-        <p className={`mt-3 text-[14px] font-semibold ${item.status === 'failed' ? 'text-red-700' : 'text-[#75716A]'}`}>
-          {item.status === 'failed' ? (item.error || 'Could not be solved.') : item.status === 'solving' ? 'Solving…' : 'Waiting its turn…'}
-        </p>
-      </div>
-    );
-  }
-  const id = noteId(s);
-  const saved = notes.some(n => n.id === id);
+  const id = s ? noteId(s) : '';
+  const saved = !!s && notes.some(n => n.id === id);
   const toggle = () => {
+    if (!s) return;
     if (saved) { deleteNote(id); return; }
     const now = Date.now();
     saveNote({ id, text: s.memoryNote || s.trick, topic: s.topic, exam: prefs.examType || undefined, question: s.question.slice(0, 220), trick: s.trick.slice(0, 300), createdAt: now, updatedAt: now });
   };
+  const waiting = item.status === 'failed' ? (item.error || 'Could not be solved.') : item.status === 'solving' ? 'Solving…' : 'Waiting its turn…';
+  const placeholder = (lines: number) => (
+    <div className="space-y-2" aria-hidden="true">
+      {Array.from({ length: lines }, (_, i) => <div key={i} className={`h-3.5 rounded bg-[#EFEDE8] ${item.status === 'solving' ? 'animate-pulse' : ''}`} style={{ width: `${92 - i * 14}%` }} />)}
+    </div>
+  );
   return (
-    <div className="space-y-3" data-testid="lens-solution">
+    <div className="space-y-3" data-testid="lens-solution" data-status={item.status} data-n={item.n}>
       <div className="rounded-2xl border border-[#E5E2DC] bg-white p-4 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[12px] font-black uppercase tracking-wider text-[#75716A]">Question {item.n}</p>
-          <span className="truncate rounded-full bg-[#F4F3EE] px-2 py-0.5 text-[12px] font-bold text-[#5C5A55]">{s.topic}</span>
+          <span className={`truncate rounded-full bg-[#F4F3EE] px-2 py-0.5 text-[12px] font-bold text-[#5C5A55] ${s ? '' : 'invisible'}`}>{s?.topic || '·'}</span>
         </div>
-        <p className="mt-1.5 whitespace-pre-wrap text-[15px] leading-relaxed text-[#1F1E1D]">{formatMathText(s.question)}</p>
+        <p className="mt-1.5 line-clamp-[12] whitespace-pre-wrap text-[15px] leading-relaxed text-[#1F1E1D]">{formatMathText(s?.question || item.source)}</p>
+        {!s && <p className={`mt-3 text-[14px] font-semibold ${item.status === 'failed' ? 'text-red-700' : 'text-[#75716A]'}`} data-testid="lens-wait">{waiting}</p>}
       </div>
 
       <Section title="Step-by-step solution" Icon={ListOrdered}>
-        <ol className="space-y-2">
-          {s.steps.map((st, i) => (
-            <li key={i} className="flex gap-2.5 text-[14.5px] leading-relaxed text-[#1F1E1D]">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F4F3EE] text-[11px] font-black text-[#5C5A55]">{i + 1}</span>
-              <span className="min-w-0 whitespace-pre-wrap">{formatMathText(st)}</span>
-            </li>
-          ))}
-        </ol>
-        {s.answer && (
-          <p className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[15px] font-extrabold text-emerald-800" data-testid="lens-answer">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" /> <span className="min-w-0">Answer: {formatMathText(s.answer)}</span>
-          </p>
-        )}
+        {s ? (
+          <ol className="space-y-2">
+            {s.steps.map((st, i) => (
+              <li key={i} className="flex gap-2.5 text-[14.5px] leading-relaxed text-[#1F1E1D]">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F4F3EE] text-[11px] font-black text-[#5C5A55]">{i + 1}</span>
+                <span className="min-w-0 whitespace-pre-wrap">{formatMathText(st)}</span>
+              </li>
+            ))}
+          </ol>
+        ) : placeholder(3)}
+        <p className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[15px] font-extrabold ${s ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-[#E5E2DC] bg-[#F9F8F5] text-[#9C978E]'}`} data-testid="lens-answer">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" /> <span className="min-w-0">Answer: {s ? formatMathText(s.answer) : '…'}</span>
+        </p>
       </Section>
 
-      {s.trick && (
-        <Section title="Short trick / exam shortcut" Icon={Zap} tone="trick">
-          <p className="whitespace-pre-wrap text-[14.5px] leading-relaxed text-[#1F1E1D]">{formatMathText(s.trick)}</p>
-        </Section>
-      )}
+      <Section title="Short trick / exam shortcut" Icon={Zap} tone="trick">
+        {s ? <p className="whitespace-pre-wrap text-[14.5px] leading-relaxed text-[#1F1E1D]" data-testid="lens-trick">{formatMathText(s.trick)}</p> : placeholder(2)}
+      </Section>
 
-      {(s.memoryNote || s.trick) && (
-        <Section title="One-liner memory note" Icon={Lightbulb} tone="note">
-          <p className="text-[16px] font-bold leading-snug text-[#1F1E1D]">“{formatMathText(s.memoryNote || s.trick)}”</p>
-          <button type="button" onClick={toggle} aria-pressed={saved} data-testid="save-note"
-            className={`mt-3 inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-[14px] font-bold ${saved ? 'bg-[#C96442] text-white' : 'border border-[#C96442] bg-white text-[#C96442]'}`}>
-            {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}{saved ? 'Saved to memory notes' : 'Save memory note'}
-          </button>
-        </Section>
-      )}
+      <Section title="One-liner memory note" Icon={Lightbulb} tone="note">
+        {s ? <p className="text-[16px] font-bold leading-snug text-[#1F1E1D]" data-testid="lens-note">“{formatMathText(s.memoryNote || s.trick)}”</p> : placeholder(1)}
+        <button type="button" onClick={toggle} aria-pressed={saved} data-testid="save-note" disabled={!s}
+          className={`mt-3 inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-[14px] font-bold disabled:opacity-40 ${saved ? 'bg-[#C96442] text-white' : 'border border-[#C96442] bg-white text-[#C96442]'}`}>
+          {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}{saved ? 'Saved to memory notes' : 'Save memory note'}
+        </button>
+      </Section>
     </div>
   );
 };
