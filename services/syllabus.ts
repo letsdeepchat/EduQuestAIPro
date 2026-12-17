@@ -120,8 +120,16 @@ const CACHE_MAX = 8;
 
 interface CacheEntry { at: number; data: SyllabusData }
 
-export const syllabusCacheKey = (p: Pick<UserPreferences, 'examType' | 'className' | 'state' | 'subject' | 'language'>) =>
-  [p.examType, p.className, p.state, p.subject, p.language].map(v => String(v || '').trim().toLowerCase()).join('|');
+const shortHash = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+};
+
+/** Same exam, class, state, subject and language (and the same attached material, if any). */
+export const syllabusCacheKey = (p: Pick<UserPreferences, 'examType' | 'className' | 'state' | 'subject' | 'language' | 'customContext'>) =>
+  [p.examType, p.className, p.state, p.subject, p.language].map(v => String(v || '').trim().toLowerCase()).join('|')
+  + (p.customContext ? `|ctx:${shortHash(p.customContext)}` : '');
 
 const readCache = (): Record<string, CacheEntry> => {
   try {

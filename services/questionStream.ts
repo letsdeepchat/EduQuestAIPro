@@ -60,6 +60,8 @@ export interface StreamOptions {
   backoffMs?: number[];
   /** Makes question ids unique across runs. */
   idPrefix?: string;
+  /** Questions already on screen (a saved paper being completed): never repeated. */
+  seed?: Question[];
 }
 
 export interface QuestionStream {
@@ -98,7 +100,8 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
   const seen = new Set<string>();
   const written: string[] = [];
   let running = 0;
-  let emittedAny = false;
+  let emittedAny = (opts.seed?.length ?? 0) > 0;
+  (opts.seed || []).forEach(q => { seen.add(stemKey(q)); written.push(q.text); });
   let lastError: unknown;
   let finished = false;
   let preferred: string | null = null;
@@ -173,7 +176,10 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
   const nextIndex = (): number | undefined => {
     if (!queue.length) return undefined;
     // Starters always go first; after that, the section the student is in.
-    let pick = queue.findIndex(i => jobs[i].starter);
+    // Starters always go first (the section the student is in leads them); after that,
+    // the rest of the section the student is in, then the others top-down.
+    let pick = preferred !== null ? queue.findIndex(i => jobs[i].starter && jobs[i].section === preferred) : -1;
+    if (pick < 0) pick = queue.findIndex(i => jobs[i].starter);
     if (pick < 0 && preferred !== null) pick = queue.findIndex(i => jobs[i].section === preferred);
     if (pick < 0) pick = 0;
     return queue.splice(pick, 1)[0];

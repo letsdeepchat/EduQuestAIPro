@@ -483,7 +483,7 @@ const checkGeminiKey = async (key: string, model?: string): Promise<KeyCheckResu
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 const OPENROUTER_MODELS_CACHE = 'edu_quest_openrouter_models';
 
-export interface OpenRouterModelInfo { id: string; name: string; free: boolean; context?: number }
+export interface OpenRouterModelInfo { id: string; name: string; free: boolean; context?: number; /** Reads images (Lens, photo OCR). */ vision?: boolean }
 
 /**
  * OpenRouter free chat models in the order they are tried (checked Dec 2026).
@@ -540,6 +540,7 @@ export const rankOpenRouterModels = (data: any[]): OpenRouterModelInfo[] => {
         name: (m.name || m.id) as string,
         free: m.id === 'openrouter/free' || m.id.endsWith(':free') || (prompt === 0 && completion === 0),
         context: Number(m.context_length) || undefined,
+        vision: Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities.includes('image') : undefined,
         router: prompt < 0,
       };
     });
@@ -1139,9 +1140,12 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
 export async function withProviderFailover<T>(
   prefs: UserPreferences,
   operation: (providerPrefs: UserPreferences) => Promise<T>,
-  opts: { fast?: boolean } = {}
+  opts: { fast?: boolean; /** Reorders or filters the models tried (e.g. image-reading models only). */ chain?: (c: AIConfig[]) => AIConfig[] } = {}
 ): Promise<T> {
-  const order = (c: AIConfig[]) => (opts.fast ? fastFirst(c) : c);
+  const order = (c: AIConfig[]) => {
+    const ordered = opts.fast ? fastFirst(c) : c;
+    return opts.chain ? opts.chain(ordered) : ordered;
+  };
   let chain = order(getProviderChain(prefs));
   if (chain.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
     clearCooldowns();
@@ -1185,7 +1189,7 @@ export async function withProviderFailover<T>(
 // Server-side refusal fallback is available on these models; Haiku has none.
 const CLAUDE_SERVER_FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
 
-type ClaudeMessage = { role: 'user' | 'assistant'; content: string };
+type ClaudeMessage = { role: 'user' | 'assistant'; content: string | any[] };
 
 /**
  * One Claude request, returning the concatenated text blocks. Current Claude
@@ -1223,6 +1227,124 @@ async function claudeText(
     .filter((b: any) => b.type === 'text')
     .map((b: any) => b.text)
     .join('');
+}
+
+// --- Image input (Lens, photos of a syllabus) ---------------------------------
+
+/** One image for a vision request: base64 data without the data: prefix. */
+export interface ImagePart { mime: string; data: string }
+
+/**
+ * Free OpenRouter models that read images, tried in this order when the live
+ * catalogue (which marks image input) is not cached yet.
+ */
+export const OPENROUTER_VISION_MODELS = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'openrouter/free',
+];
+
+const TEXT_ONLY_RE = /(^|[-_/])(o1-mini|o3-mini|gpt-3\.5|deepseek|llama-3\.3|mistral-small|lightning)/i;
+
+/** Can this model read an image? Gemini, Claude and current OpenAI models can; OpenRouter depends on the model. */
+export const isVisionModel = (c: AIConfig): boolean => {
+  if (c.provider === 'google') return !/gemma|tts|image|embed/i.test(c.model);
+  if (c.provider === 'anthropic') return true;
+  if (c.provider === 'openai') return !TEXT_ONLY_RE.test(c.model);
+  if (c.provider === 'openrouter') {
+    const live = getCachedOpenRouterModels().find(m => m.id === c.model);
+    if (live && typeof live.vision === 'boolean') return live.vision;
+    return OPENROUTER_VISION_MODELS.includes(c.model) || /(-vl|omni|vision|gemma-[34]|gemini|claude|gpt-4o|gpt-5|llama-4|qwen.*vl|pixtral)/i.test(c.model);
+  }
+  return false;
+};
+
+/**
+ * The provider chain for an image request: same provider order, only models
+ * that read images. OpenRouter gets its free vision models (from the live
+ * catalogue when cached) in place of its text-only ones.
+ */
+export const visionChain = (chain: AIConfig[]): AIConfig[] => {
+  const providers: AIProvider[] = [];
+  chain.forEach(c => { if (!providers.includes(c.provider)) providers.push(c.provider); });
+  return providers.flatMap(p => {
+    const list = chain.filter(c => c.provider === p && isVisionModel(c));
+    if (p === 'openrouter') {
+      const live = getCachedOpenRouterModels().filter(m => m.vision).map(m => m.id);
+      const ids = Array.from(new Set([...list.map(c => c.model), ...OPENROUTER_VISION_MODELS.filter(id => !live.length || live.includes(id) || id === OPENROUTER_FREE_ROUTER), ...live]))
+        .filter(isOpenRouterFreeModel).slice(0, 6);
+      return ids.map(model => ({ provider: p, model } as AIConfig));
+    }
+    return list;
+  });
+};
+
+export interface VisionOptions { json?: boolean; timeoutMs?: number; signal?: AbortSignal; /** Thinking effort; 'low' for transcription. */ effort?: 'low' | 'medium' }
+
+/** One request with images on the model in prefs.aiConfig (no failover). */
+async function visionOnce(prefs: UserPreferences, system: string, text: string, images: ImagePart[], opts: VisionOptions): Promise<string> {
+  const config = prefs.aiConfig!;
+  const heic = images.some(i => /heic|heif/i.test(i.mime));
+  if (heic && config.provider !== 'google') {
+    throw Object.assign(new Error('Only Gemini can read HEIC photos'), { status: 415, tryNextModel: true });
+  }
+  return callAI(config.provider, prefs, async (apiKey) => {
+    let reply = '';
+    if (config.provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
+        model: config.model,
+        contents: [{ role: 'user', parts: [...images.map(i => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text }] }],
+        config: {
+          systemInstruction: system,
+          ...(opts.json ? { responseMimeType: 'application/json' } : {}),
+          ...(geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+        },
+      });
+      reply = response.text || '';
+    } else if (config.provider === 'anthropic') {
+      reply = await claudeText(apiKey, config.model, [{
+        role: 'user',
+        content: [
+          ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } })),
+          { type: 'text', text },
+        ],
+      }], { system, effort: opts.effort || 'medium' });
+    } else {
+      const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+      const params: any = {
+        model: config.model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: [{ type: 'text', text }, ...images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))] },
+        ],
+      };
+      if (opts.json && config.provider === 'openai') params.response_format = { type: 'json_object' };
+      if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = opts.effort || 'low';
+      if (config.provider === 'openrouter') params.reasoning = { effort: opts.effort || 'low' };
+      const response = await client.chat.completions.create(params, { signal: opts.signal });
+      reply = response.choices[0]?.message?.content || '';
+    }
+    if (!reply) throw Object.assign(new Error(`${PROVIDER_LABELS[config.provider]} (${config.model}) returned an empty reply`), { status: 502, tryNextModel: true });
+    return reply;
+  });
+}
+
+/**
+ * A request that may carry images, with failover across image-reading models.
+ * Without images it is an ordinary chat request (every model qualifies).
+ */
+export async function visionComplete(prefs: UserPreferences, system: string, text: string, images: ImagePart[] = [], opts: VisionOptions = {}): Promise<string> {
+  if (!images.length) {
+    return chatComplete(prefs, system, [{ role: 'user', text }], { json: opts.json, timeoutMs: opts.timeoutMs, signal: opts.signal, fast: opts.effort === 'low' });
+  }
+  return withProviderFailover(prefs, p => {
+    if (opts.signal?.aborted) throw new AIAbortedError();
+    const call = visionOnce(p, system, text, images, opts);
+    return opts.timeoutMs ? withTimeout(call, opts.timeoutMs, opts.signal) : call;
+  }, { chain: visionChain });
 }
 
 // --- Multi-turn chat (AI interview) ---------------------------------------------
@@ -1396,7 +1518,7 @@ async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<Syllabu
   - ${stateStr}
   - ${subjectStr}
   - Language: ${prefs.language}
-
+${prefs.customContext ? `\n  The student attached their own syllabus / notes for this exam. Units and topics MUST follow this material (search only to fill in the official pattern, marking and cutoffs):\n  """\n${prefs.customContext.slice(0, 8000)}\n  """\n` : ''}
   Based on search results, provide:
   1. A specific title reflecting the exam, class, and year (e.g., "Delhi Police Constable 2025-26 Official Syllabus").
   2. A summary of the latest marking scheme or exam changes found in OFFICIAL notifications.
@@ -1677,7 +1799,7 @@ Return ONLY JSON:
  "hasInterview": true|false,
  "sections": [{"name": "", "icon": one emoji, "questionCount": number, "description": under 12 words,
    "topics": [{"id": "s1-t1", "name": "", "description": under 12 words}]}]}
-Use the official section names (4-7 sections, 3-4 topics each) and the official number of questions: the questionCount values add up to totalQuestions (for example 35 for SOF IMO Class 3, 100 for UPSC CSE Prelims GS Paper I, 180 for NEET UG). Write every value in ${prefs.language}; keep the JSON keys in English.`;
+${prefs.customContext ? `The student attached their own syllabus / notes. Build the sections and topics from THIS material (keep its unit names and order; fill the pattern from your knowledge of the exam if it is not stated):\n"""\n${prefs.customContext.slice(0, 6000)}\n"""\n` : ''}Use the official section names (4-7 sections, 3-4 topics each) and the official number of questions: the questionCount values add up to totalQuestions (for example 35 for SOF IMO Class 3, 100 for UPSC CSE Prelims GS Paper I, 180 for NEET UG). Write every value in ${prefs.language}; keep the JSON keys in English.`;
 };
 
 /**
@@ -1865,14 +1987,25 @@ const QUESTION_SCHEMA = {
   },
 };
 
+/**
+ * Difficulty scale for every generated paper (mock tests, practice, custom
+ * exams). Each tier sits one full level above the usual meaning of the word:
+ * students found the old "Easy" questions trivial.
+ */
+export const DIFFICULTY_RUBRIC = `Difficulty scale (strict, shifted up one level from the usual meaning):
+- "Easy" = a normal paper's Medium. No one-line recall, no definition lookups, no plug-into-one-formula questions. Test real conceptual understanding: apply a standard formula or rule over 2-3 steps, or interpret a situation before computing.
+- "Medium" = a normal paper's Hard, the competitive-exam standard. Needs analysis: multi-step calculation, statement-based or assertion-reason logic, or linking 2+ concepts.
+- "Hard" = the toughest questions this exam has ever set. Subtle conceptual traps, edge cases, multi-concept synthesis, non-obvious setups where the first approach that comes to mind is wrong.
+Distractors at every level: each wrong option is the exact result of a common student mistake (sign slip, skipped step, wrong unit or base, partial condition, misread "not"/"except", formula for the wrong case), so it looks right to someone who made that mistake. Never an obviously absurd option.`;
+
 export const buildQuestionPrompt = (
   topic: Topic, prefs: UserPreferences, count: number,
   syllabus?: SyllabusData | null, sectionName?: string, avoid: string[] = [], focus: string[] = [],
 ) => {
   const year = new Date().getFullYear();
-  const syllabusContext = syllabus
+  const syllabusContext = (syllabus
     ? `Exam pattern: ${syllabus.examPattern}\nMarking: ${syllabus.negativeMarking}\nAbout the exam: ${String(syllabus.examInfo || '').slice(0, 600)}`
-    : '';
+    : '') + (prefs.customContext ? `\nThe student's own syllabus / notes (from files they attached), stay within it: ${prefs.customContext.slice(0, 1500)}` : '');
   const avoidList = avoid.length ? `\nDo NOT repeat or paraphrase these existing questions:\n${avoid.slice(-25).map(a => `- ${a.slice(0, 90)}`).join('\n')}` : '';
   const focusList = focus.length
     ? `\nRevision: this student got these concepts wrong or skipped them before: ${focus.slice(0, 5).map(f => `"${f.slice(0, 80)}"`).join(', ')}. Make about a third of the questions (at least one) new questions on these concepts and set "revision": true on them.`
@@ -1899,13 +2032,15 @@ Return ONLY a JSON array of ${count} questions. No prose, no markdown, no HTML. 
 
 Check every question before you write it (keep this working to yourself):
 1. Solve it step by step.
-2. Exactly one option matches your answer; the other three are believable but clearly wrong. No "None of these" or "All of these".
+2. Exactly one option matches your answer; the other three are strong distractors (see below) that are still provably wrong. No "None of these" or "All of these".
 3. "correctAnswer" points to that option, "answer" repeats its text, and the explanation and steps reach the same option.
 If a check fails, fix the question or write a different one.
 
 Style: write like an experienced paper-setter for this exam: plain, natural exam wording, short clear stems, no filler or AI-sounding phrases ("delve", "crucial", "it is important to note", "furthermore"), and vary how sentences start.
 
-Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; difficulty about one third each Easy, Medium and Hard.${avoidList}${focusList}`;
+Rules: original questions; all text in ${prefs.language}; write maths in plain text with Unicode (x², √, π, ×, ÷, ≤, a/b), never LaTeX; mix kinds when the exam uses them; difficulty about one third each Easy, Medium and Hard on the scale below, never easier.
+
+${DIFFICULTY_RUBRIC}${avoidList}${focusList}`;
 };
 
 /**

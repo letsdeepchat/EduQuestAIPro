@@ -22,6 +22,8 @@ export function useQuestionStream(
   jobs: BatchJob[],
   generate: (job: BatchJob, ctx: StreamContext) => Promise<Question[]>,
   runKey: number,
+  /** Questions already written (a saved paper): shown at once, never asked for again. */
+  initial: Question[] = [],
 ): QuestionStreamState & { retryFailed: () => void; prioritize: (section: string) => void } {
   const [state, setState] = useState<QuestionStreamState>({ phase: 'loading', questions: [], pending: 0, failed: 0, bySection: {} });
   const streamRef = useRef<QuestionStream | null>(null);
@@ -29,9 +31,9 @@ export function useQuestionStream(
   generateRef.current = generate;
 
   useEffect(() => {
-    setState({ phase: 'loading', questions: [], pending: jobs.reduce((a, j) => a + j.count, 0), failed: 0, bySection: {} });
+    setState({ phase: initial.length ? 'ready' : 'loading', questions: initial, pending: jobs.reduce((a, j) => a + j.count, 0), failed: 0, bySection: {} });
     const stream = startQuestionStream(
-      { jobs, generate: (job, ctx) => generateRef.current(job, ctx), idPrefix: `r${runKey}-${Date.now().toString(36)}` },
+      { jobs, generate: (job, ctx) => generateRef.current(job, ctx), idPrefix: `r${runKey}-${Date.now().toString(36)}`, seed: initial },
       {
         onQuestions: (batch, isFirst) => {
           const apply = () => setState(prev => ({ ...prev, phase: 'ready', questions: [...prev.questions, ...batch] }));
@@ -43,7 +45,7 @@ export function useQuestionStream(
     );
     streamRef.current = stream;
     return () => { stream.cancel(); streamRef.current = null; };
-  }, [jobs, runKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [jobs, runKey, initial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const retryFailed = useCallback(() => streamRef.current?.retryFailed(), []);
   const prioritize = useCallback((section: string) => streamRef.current?.prioritize(section), []);

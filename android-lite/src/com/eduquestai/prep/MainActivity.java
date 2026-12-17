@@ -75,6 +75,9 @@ public class MainActivity extends Activity {
     private static final int REQ_SPEECH = 103;
     private static final int REQ_WEB_AUDIO = 104;
     private static final int REQ_TONE = 105;
+    private static final int REQ_FILES = 106;
+    /** <input type="file"> waiting for the system picker (Custom Exam attach, Lens). */
+    private android.webkit.ValueCallback<Uri[]> pendingFiles;
     private JSONObject pendingTone;
     private static final String CHANNEL_ID = "revision_reminders";
 
@@ -138,6 +141,38 @@ public class MainActivity extends Activity {
             @Override
             public void onPermissionRequestCanceled(PermissionRequest request) {
                 if (request == pendingWebAudio) pendingWebAudio = null;
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
+                return showFilePicker(callback, params);
+            }
+
+            // Plain in-app dialogs: never the WebView's "localhost says" title.
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, final android.webkit.JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { result.confirm(); } })
+                    .setNegativeButton("Cancel", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { result.cancel(); } })
+                    .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface d) { result.cancel(); } })
+                    .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, final android.webkit.JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { result.confirm(); } })
+                    .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface d) { result.confirm(); } })
+                    .show();
+                return true;
             }
         });
         // Android 15+ enforces edge-to-edge for targetSdk 35: pad the WebView by
@@ -906,17 +941,99 @@ public class MainActivity extends Activity {
     private void grantMicrophone(PermissionRequest request) {
         String[] res = request.getResources();
         Uri origin = request.getOrigin();
-        boolean audio = res != null && res.length > 0;
-        if (audio) for (String r : res) if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audio = false;
-        if (!audio || origin == null || !"localhost".equals(origin.getHost())) {
+        boolean ok = res != null && res.length > 0;
+        ArrayList<String> needed = new ArrayList<>();
+        if (ok) for (String r : res) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) needed.add(Manifest.permission.RECORD_AUDIO);
+            else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) needed.add(Manifest.permission.CAMERA);
+            else ok = false;
+        }
+        if (!ok || origin == null || !"localhost".equals(origin.getHost())) {
             request.deny();
-        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        ArrayList<String> missing = new ArrayList<>();
+        for (String p : needed) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
+        if (missing.isEmpty()) {
             request.grant(request.getResources());
         } else {
             if (pendingWebAudio != null) pendingWebAudio.deny();
             pendingWebAudio = request;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_WEB_AUDIO);
+            requestPermissions(missing.toArray(new String[0]), REQ_WEB_AUDIO);
         }
+    }
+
+    private static final String[][] EXT_MIME = {
+        {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".png", "image/png"}, {".webp", "image/webp"}, {".heic", "image/heic"},
+        {".pdf", "application/pdf"}, {".doc", "application/msword"},
+        {".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        {".rtf", "application/rtf"}, {".txt", "text/plain"}, {".md", "text/markdown"}, {".csv", "text/csv"},
+        {".ppt", "application/vnd.ms-powerpoint"},
+        {".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+        {".xls", "application/vnd.ms-excel"},
+        {".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+    };
+
+    /**
+     * <input type="file">: the system picker, several files at once when the
+     * input allows it. Images only (Lens gallery) opens the gallery picker; any
+     * other accept list opens the document picker filtered to those types
+     * (phones label .md and .heic inconsistently, so text/* and image/* are
+     * always included alongside).
+     */
+    private boolean showFilePicker(android.webkit.ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (pendingFiles != null) pendingFiles.onReceiveValue(null);
+        pendingFiles = callback;
+        java.util.LinkedHashSet<String> mimes = new java.util.LinkedHashSet<>();
+        boolean imagesOnly = true;
+        String[] accept = params.getAcceptTypes();
+        if (accept != null) for (String raw : accept) for (String a : raw.split(",")) {
+            String t = a.trim().toLowerCase(Locale.ROOT);
+            if (t.isEmpty()) continue;
+            if (t.startsWith(".")) {
+                for (String[] em : EXT_MIME) if (em[0].equals(t)) mimes.add(em[1]);
+                if (!t.matches("\\.(jpe?g|png|webp|heic|heif)")) imagesOnly = false;
+            } else {
+                mimes.add(t);
+                if (!t.startsWith("image/")) imagesOnly = false;
+            }
+        }
+        if (mimes.isEmpty()) { imagesOnly = false; mimes.add("*/*"); }
+        boolean multiple = params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        Intent i;
+        if (imagesOnly) {
+            i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        } else {
+            mimes.add("text/*");
+            mimes.add("image/*");
+            i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+        }
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_FILES);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            pendingFiles = null;
+            callback.onReceiveValue(null);
+            return true;
+        }
+    }
+
+    private void finishFileChooser(int resultCode, Intent data) {
+        android.webkit.ValueCallback<Uri[]> cb = pendingFiles;
+        pendingFiles = null;
+        if (cb == null) return;
+        if (resultCode != RESULT_OK || data == null) { cb.onReceiveValue(null); return; }
+        ArrayList<Uri> uris = new ArrayList<>();
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null) for (int k = 0; k < clip.getItemCount(); k++) {
+            Uri u = clip.getItemAt(k).getUri();
+            if (u != null) uris.add(u);
+        }
+        if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+        cb.onReceiveValue(uris.isEmpty() ? null : uris.toArray(new Uri[0]));
     }
 
     private String audioPermission() {
@@ -994,6 +1111,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_TONE) { finishPickTone(resultCode, data); return; }
+        if (requestCode == REQ_FILES) { finishFileChooser(resultCode, data); return; }
         if (requestCode != REQ_SPEECH || pendingSpeech == null) return;
         JSONObject call = pendingSpeech;
         pendingSpeech = null;
@@ -1014,7 +1132,9 @@ public class MainActivity extends Activity {
                 resolve(pendingNotificationPerm, new JSONObject().put("display", granted ? "granted" : "denied"), false);
                 pendingNotificationPerm = null;
             } else if (requestCode == REQ_WEB_AUDIO && pendingWebAudio != null) {
-                if (granted) pendingWebAudio.grant(pendingWebAudio.getResources()); else pendingWebAudio.deny();
+                boolean all = grantResults.length > 0;
+                for (int g : grantResults) if (g != PackageManager.PERMISSION_GRANTED) all = false;
+                if (all) pendingWebAudio.grant(pendingWebAudio.getResources()); else pendingWebAudio.deny();
                 pendingWebAudio = null;
             } else if (requestCode == REQ_AUDIO && pendingAudioPerm != null) {
                 resolve(pendingAudioPerm, new JSONObject().put("speechRecognition", granted ? "granted" : "denied"), false);

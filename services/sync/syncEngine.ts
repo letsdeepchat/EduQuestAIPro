@@ -19,7 +19,7 @@
 import { clearLocalPapers, listLocalPapers, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 import { safeGetItem, safeSetItem } from '../storageService';
 import {
-  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks, clearAccountData,
+  MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks, clearAccountData, loadNotes, replaceNotes, type MemoryNote,
   markDirty, replaceMistakes, replaceSlots, saveGame, saveSettings,
 } from '../study/store';
 import type { MistakeItem } from '../study/mistakes';
@@ -382,6 +382,7 @@ export class SyncEngine {
       game: getGame(),
       slots: loadSlots(),
       tasks: loadTasks(),
+      notes: loadNotes(),
       settings: loadSettings(),
       topicProgress: readJson<TopicProgress[]>(TOPIC_PROGRESS_KEY, []),
       attempts: readJson<AttemptRecord[]>(ATTEMPTS_KEY, []).slice(0, 150),
@@ -439,6 +440,9 @@ export class SyncEngine {
     const localTasks = loadTasks();
     const tasks = newerWins<PlanTask>(localTasks, remote.tasks || {});
     if (stable(tasks) !== stable(localTasks)) { replaceTasks(tasks); restored.other = true; }
+    const localNotes = loadNotes();
+    const notes = newerWins<MemoryNote>(localNotes, remote.notes || {});
+    if (stable(notes) !== stable(localNotes)) { replaceNotes(notes); restored.other = true; }
     const localGame = getGame();
     const game = mergeGame(localGame, remote.game || emptyGame());
     if (stable(game) !== stable(localGame)) { saveGame(game, { fromSync: true }); restored.other = true; }

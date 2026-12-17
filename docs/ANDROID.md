@@ -438,6 +438,26 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 - Accounts are kept apart: the device remembers which account its data belongs to (`boundUid`). Guest data is uploaded to the first account that signs in. If a different account signs in, this device's copy of the previous account is cleared and the new account's data is restored; the previous account's data stays in its own cloud space.
 - A paper the cloud refuses (over 1 MB, or invalid) no longer blocks the whole backup: the rest is saved and that paper is set aside. Generated images are stripped from mistakes as well as papers.
 
+## Lens, file attachments, navigation and saved papers (1.0.18)
+
+**Navigation.** The header shows a Settings gear (it replaced the avatar); Settings opens with a Profile section at the top (name, account, target exam, level, "View & edit profile"). The bottom bar is Home, Study Plan, Timetable, History, **Lens**.
+
+**Header.** "Exam AI Platform" is fitted to the exact width of the EduQuestAI wordmark (`FitLine` in `components/BrandLogo.tsx`): it never widens the logo, shrinks at large system font sizes and spaces out so both edges line up.
+
+**Harder questions.** Every paper prompt (mock, practice, custom) carries `DIFFICULTY_RUBRIC` (`services/aiService.ts`): Easy is a normal paper's Medium (no one-line recall), Medium is competitive standard, Hard is the exam's toughest; every wrong option is the result of a common mistake.
+
+**Custom exam attachments.** An Attach button sits beside Clear. Camera comes first (in-app camera, several pages in a row), then Gallery / Browse files (one picker, any mix). 16 formats: jpg jpeg png webp heic pdf doc docx rtf txt md ppt pptx csv xls xlsx (`services/fileReader.ts`). Documents are read on the device (pdf.js, Office Open XML via fflate, RTF, best-effort text from old binary Office files); photos and scanned PDF pages are transcribed by an image-reading model. The text (up to 12k characters) goes into the syllabus and question prompts as `customContext`, is cached by exam name on the device, and changes the syllabus cache key. Limits: 20 files, 25 MB each, 80 MB in all, 40 scanned pages.
+
+**Lens** (`components/lens`, `services/lens.ts`, `services/lensSession.ts`): Camera (crop box after the shot), QR scanner (BarcodeDetector or jsQR), Gallery and PDF / documents. A photo is solved in one request. A paper is read, split by its numbering (only markers that continue 1, 2, 3...; the AI splits when there is none), then solved 3 questions a request, 2 requests at a time, with "Solving question 12 of 50…", a question strip and Retry for failures. Solving continues while the student uses other tabs; the last result is kept on the device. Each answer shows Step-by-step solution, Short trick, and a One-liner memory note with Save. Saved notes (`eq_memory_notes_v1`, newest 300) have search and topic/exam filters and sync in the state document (`notes`). Image requests use `visionComplete`: the same provider order, only models that read images (OpenRouter's free vision models, Gemini, Claude, OpenAI).
+
+**Back button in a test.** The hardware back button and back gesture open the exam's own Stay / Leave sheet (`services/examExit.ts`); in browsers a history guard does the same. The lite shell shows any remaining `confirm()`/`alert()` as plain Android dialogs, never "localhost says".
+
+**Saved papers** (`services/paperCache.ts`, IndexedDB `eduquest-papercache`, newest 30). Every paper is saved as its batches arrive, with the student's answers, flags and time. Starting the same mock test or practice topic again offers "Open / Resume saved paper" (no AI calls; only missing questions are written) or "Generate new paper". "Try again" on the result screen retakes the same questions. Revision sets were already built from the on-device Mistake Repository with no AI.
+
+**Section priority.** Two starter questions per section go first, top-down; the starter of the section the student is in jumps ahead, then that section's remaining questions, then the rest.
+
+**Android shell.** `CAMERA` permission; `getUserMedia` video is granted to the app's own page once Android grants the camera; `<input type="file">` opens the gallery (images) or the document picker (several files, mixed types).
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

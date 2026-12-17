@@ -13,6 +13,8 @@ import { ExamToolbar, QuestionTimer } from './ExamToolbar';
 import { useTranslatedQuestion } from './useTranslation';
 import { layoutPaper } from './paperLayout';
 import { useWakeLock } from '../../lib/wakeLock';
+import { onExamBack } from '../../services/examExit';
+import { isNativeApp } from '../../lib/native';
 
 export interface ExamSubmission {
   questions: Question[];
@@ -46,6 +48,19 @@ interface ExamPaperViewProps {
   prefs: UserPreferences;
   onSubmit: (result: ExamSubmission) => void;
   onExit: () => void;
+  /** Answers, flags and time from a paper left earlier (resume). */
+  initialState?: ExamProgressState;
+  /** Called (throttled by the caller) whenever answers, flags or position change, so Leave can resume later. */
+  onProgress?: (state: ExamProgressState) => void;
+}
+
+/** What a student has done on a paper so far. */
+export interface ExamProgressState {
+  answers: Record<string, number>;
+  marked: string[];
+  visited: string[];
+  elapsedSeconds: number;
+  currentId?: string | null;
 }
 
 /**
@@ -54,21 +69,22 @@ interface ExamPaperViewProps {
  */
 export const ExamPaperView = memo(({
   title, subject, mode, sections, questions, pending, failed, bySection = {}, onRetryFailed, onSectionFocus,
-  durationSeconds, prefs, onSubmit, onExit,
+  durationSeconds, prefs, onSubmit, onExit, initialState, onProgress,
 }: ExamPaperViewProps) => {
   const paper = useMemo(() => layoutPaper(sections, questions), [sections, questions]);
   const { entries, total } = paper;
 
-  const [currentId, setCurrentId] = useState<string | null>(() => entries[0]?.question.id ?? null);
+  const [currentId, setCurrentId] = useState<string | null>(() =>
+    (initialState?.currentId && entries.some(e => e.question.id === initialState.currentId) ? initialState.currentId : entries[0]?.question.id) ?? null);
   // A section the student opened before its questions arrived.
   const [waitingSection, setWaitingSection] = useState<string | null>(null);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [marked, setMarked] = useState<Record<string, true>>({});
-  const [visited, setVisited] = useState<Record<string, true>>({});
+  const [answers, setAnswers] = useState<Record<string, number>>(() => ({ ...(initialState?.answers || {}) }));
+  const [marked, setMarked] = useState<Record<string, true>>(() => Object.fromEntries((initialState?.marked || []).map(id => [id, true as const])));
+  const [visited, setVisited] = useState<Record<string, true>>(() => Object.fromEntries((initialState?.visited || []).map(id => [id, true as const])));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [exitOpen, setExitOpen] = useState(false);
-  const startedAt = useRef(Date.now());
+  const startedAt = useRef(Date.now() - Math.max(0, initialState?.elapsedSeconds || 0) * 1000);
   const deadline = useMemo(() => startedAt.current + durationSeconds * 1000, [durationSeconds]);
   const submitted = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -179,6 +195,35 @@ export const ExamPaperView = memo(({
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const askSubmit = useCallback(() => { setPaletteOpen(false); setConfirmOpen(true); }, []);
   const askExit = useCallback(() => setExitOpen(true), []);
+
+  // System back button / back gesture: the same Stay / Leave sheet as the Cancel button.
+  // A second back while the sheet is open means Stay.
+  useEffect(() => onExamBack(() => {
+    setPaletteOpen(false);
+    setConfirmOpen(false);
+    setExitOpen(open => !open);
+  }), []);
+  // Web browsers: guard the history entry so a back swipe opens the sheet instead of leaving.
+  useEffect(() => {
+    if (isNativeApp() || typeof window === 'undefined' || !window.history?.pushState) return;
+    window.history.pushState({ eqExam: true }, '');
+    const onPop = () => { window.history.pushState({ eqExam: true }, ''); setExitOpen(true); };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (window.history.state?.eqExam) window.history.back();
+    };
+  }, []);
+
+  // Progress for resume (answers, flags, time, position).
+  const progressRef = useRef(onProgress);
+  progressRef.current = onProgress;
+  useEffect(() => {
+    progressRef.current?.({
+      answers, marked: Object.keys(marked), visited: Object.keys(visited),
+      elapsedSeconds: Math.round((Date.now() - startedAt.current) / 1000), currentId,
+    });
+  }, [answers, marked, visited, currentId]);
 
   const answeredBySection = useMemo(() => {
     const out: Record<string, number> = {};
@@ -326,13 +371,17 @@ export const ExamPaperView = memo(({
       />
       <ConfirmSheet
         open={exitOpen}
-        title="Leave this exam?"
-        message="Your answers so far will be lost."
+        title={mode === 'exam' ? 'Leave this exam?' : 'Leave this practice?'}
+        message={onProgress ? 'Your answers so far are saved on this device. Open the same paper again later to carry on.' : 'Your answers so far will be lost.'}
         confirmLabel="Leave"
         cancelLabel="Stay"
         danger
         onCancel={() => setExitOpen(false)}
-        onConfirm={onExit}
+        onConfirm={() => {
+          setExitOpen(false);
+          onProgress?.({ answers, marked: Object.keys(marked), visited: Object.keys(visited), elapsedSeconds: Math.round((Date.now() - startedAt.current) / 1000), currentId });
+          onExit();
+        }}
       />
     </div>
   );

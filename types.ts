@@ -48,6 +48,11 @@ export interface UserPreferences {
   ignoreSystemKeys?: boolean;
   /** Student's own failover order (AI Core). Tried top to bottom before the automatic fallbacks. */
   aiPriority?: AIConfig[];
+  /**
+   * Custom exams: text read from the files and photos the student attached
+   * (syllabus, notes), merged with what they typed. Kept on this device only.
+   */
+  customContext?: string;
 }
 
 export interface Topic {

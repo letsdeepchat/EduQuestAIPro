@@ -25,7 +25,7 @@ describe('1.0.16 bottom navigation', () => {
   it('has the five main places and marks the current one', () => {
     const onSelect = vi.fn();
     render(<BottomNav active="timetable" onSelect={onSelect} badges={{ plan: 3 }} />);
-    for (const name of ['Home', 'Study Plan', 'Timetable', 'History', 'Settings']) expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+    for (const name of ['Home', 'Study Plan', 'Timetable', 'History', 'Lens']) expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Timetable/ })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: /History/ }));
     expect(onSelect).toHaveBeenCalledWith('history');

@@ -45,15 +45,64 @@ export const BrandMark: React.FC<{ size?: number; className?: string; title?: st
   );
 };
 
-/** Emblem plus the EduQuestAI wordmark and the "Exam AI Platform" subtitle. */
+/**
+ * A one-line label that always spans exactly the width of its container and
+ * never more: the font shrinks if the text is too long (large system font
+ * scale), and the letter spacing opens up so both edges line up with the
+ * wordmark above. Width 0 + min-width 100% means the label never widens the
+ * container; the wordmark alone sets it.
+ */
+export const FitLine: React.FC<{ text: string; maxPx?: number; className?: string }> = ({ text, maxPx = 9.5, className = '' }) => {
+  const box = React.useRef<HTMLSpanElement>(null);
+  const inner = React.useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = React.useState<{ size: number; spacing: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const el = box.current, label = inner.current;
+    if (!el || !label) return;
+    const measure = () => {
+      const avail = el.clientWidth;
+      if (!avail) return;
+      // Natural width at the largest size with no extra spacing.
+      const prevSize = label.style.fontSize, prevSpacing = label.style.letterSpacing, prevMargin = label.style.marginRight;
+      label.style.fontSize = `${maxPx}px`;
+      label.style.letterSpacing = '0px';
+      label.style.marginRight = '0px';
+      const natural = label.scrollWidth || 1;
+      const size = Math.max(6, Math.min(maxPx, (maxPx * avail) / natural));
+      const width = (natural * size) / maxPx;
+      const gaps = Math.max(1, text.length - 1);
+      const spacing = Math.max(0, Math.min(size * 0.45, (avail - width) / gaps - 0.05));
+      // Put back what React rendered; React re-renders only if the fit changed.
+      label.style.fontSize = prevSize;
+      label.style.letterSpacing = prevSpacing;
+      label.style.marginRight = prevMargin;
+      setFit(f => (f && Math.abs(f.size - size) < 0.05 && Math.abs(f.spacing - spacing) < 0.05 ? f : { size, spacing }));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    document.fonts?.ready.then(measure).catch(() => {});
+    return () => ro?.disconnect();
+  }, [text, maxPx]);
+  return (
+    <span ref={box} className={`block overflow-hidden whitespace-nowrap ${className}`} style={{ width: 0, minWidth: '100%' }}>
+      <span ref={inner} className="inline-block"
+        style={fit ? { fontSize: fit.size, letterSpacing: fit.spacing, marginRight: -fit.spacing } : { fontSize: maxPx, letterSpacing: '0.06em' }}>
+        {text}
+      </span>
+    </span>
+  );
+};
+
+/** Emblem plus the EduQuestAI wordmark and the "Exam AI Platform" subtitle, never wider than the wordmark. */
 export const BrandLogo: React.FC<{ onClick?: () => void }> = ({ onClick }) => (
   <button type="button" onClick={onClick} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="EduQuestAI home">
     <BrandMark size={36} className="shrink-0 drop-shadow-[0_2px_6px_rgba(201,100,66,0.28)]" />
-    <span className="flex min-w-0 flex-col">
-      <span className="font-display text-[19px] font-extrabold leading-none tracking-[-0.02em] text-[#1F1E1D]">
+    <span className="inline-flex min-w-0 flex-col" data-testid="brand-wordmark">
+      <span className="whitespace-nowrap font-display text-[19px] font-extrabold leading-none tracking-[-0.02em] text-[#1F1E1D]" data-testid="brand-title">
         EduQuest<span className="text-[#C96442]">AI</span>
       </span>
-      <span className="mt-1 text-[9.5px] font-bold uppercase leading-none tracking-[0.2em] text-[#75716A]">Exam AI Platform</span>
+      <FitLine text="Exam AI Platform" className="mt-1 font-semibold uppercase leading-none text-[#75716A]" />
     </span>
   </button>
 );

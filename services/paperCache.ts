@@ -1,0 +1,148 @@
+/**
+ * Every generated paper (mock test or practice set) is kept on the device as
+ * it is being written, batch by batch, so it is never generated twice:
+ *
+ * - Opening the same mock test or practice topic again offers the saved paper,
+ *   which opens at once with no AI request ("Generate new paper" is the only
+ *   way to spend AI calls on a new one).
+ * - A paper left half-way keeps its answers, flags and time; it resumes there.
+ * - "Retake" on the result screen reopens the same questions.
+ * - Questions written before the app was closed are kept; only the missing
+ *   ones are written when the paper is opened again.
+ *
+ * IndexedDB (its own database, so the history store is untouched), with a
+ * small localStorage fallback. The newest 30 papers are kept.
+ */
+import type { Question, UserPreferences } from '../types';
+import type { PlanSection } from './examPlan';
+import type { ExamProgressState } from '../components/exam/ExamPaperView';
+
+export interface CachedPaper {
+  id: string;
+  /** Same exam, class, language, subject, state, mode and topic. */
+  key: string;
+  title: string;
+  mode: 'mock' | 'practice';
+  sections: PlanSection[];
+  durationSeconds: number;
+  questions: Question[];
+  /** Every planned question has been written. */
+  complete: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** Set while a paper is part-way done (cleared when it is submitted). */
+  progress?: ExamProgressState;
+  /** How many times it was submitted. */
+  attempts: number;
+}
+
+const DB = 'eduquest-papercache';
+const STORE = 'papers';
+const LS_KEY = 'eq_paper_cache_v1';
+const MAX = 30;
+
+export const paperKey = (prefs: Pick<UserPreferences, 'examType' | 'className' | 'language' | 'subject' | 'state'>, mode: 'mock' | 'practice', topicId?: string) =>
+  [prefs.examType, prefs.className, prefs.language, prefs.subject, prefs.state, mode, mode === 'practice' ? topicId : '']
+    .map(v => String(v || '').trim().toLowerCase()).join('|');
+
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+const openDb = (): Promise<IDBDatabase | null> => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise(resolve => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = () => {
+        const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
+        store.createIndex('key', 'key', { unique: false });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbPromise;
+};
+
+const memory = new Map<string, CachedPaper>();
+
+const lsAll = (): CachedPaper[] => {
+  try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch { return []; }
+};
+const lsWrite = (list: CachedPaper[]) => {
+  // localStorage is small: keep 6 papers there.
+  try { localStorage.setItem(LS_KEY, JSON.stringify(list.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6))); } catch { /* full */ }
+};
+
+async function all(): Promise<CachedPaper[]> {
+  const db = await openDb();
+  if (!db) return [...memory.values(), ...lsAll().filter(p => !memory.has(p.id))];
+  return new Promise(resolve => {
+    try {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
+      req.onsuccess = () => resolve((req.result || []) as CachedPaper[]);
+      req.onerror = () => resolve([]);
+    } catch { resolve([]); }
+  });
+}
+
+export async function savePaper(paper: CachedPaper): Promise<void> {
+  memory.set(paper.id, paper);
+  const db = await openDb();
+  if (!db) { lsWrite([paper, ...lsAll().filter(p => p.id !== paper.id)]); return; }
+  await new Promise<void>(resolve => {
+    try {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(paper);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch { resolve(); }
+  });
+  prune().catch(() => {});
+}
+
+async function prune() {
+  const list = await all();
+  if (list.length <= MAX) return;
+  const drop = list.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX);
+  const db = await openDb();
+  if (!db) return;
+  const tx = db.transaction(STORE, 'readwrite');
+  drop.forEach(p => { tx.objectStore(STORE).delete(p.id); memory.delete(p.id); });
+}
+
+export async function getPaper(id: string): Promise<CachedPaper | null> {
+  if (memory.has(id)) return memory.get(id)!;
+  return (await all()).find(p => p.id === id) || null;
+}
+
+/** The most recent saved paper for this exam setup (and topic, for practice). */
+export async function latestPaper(key: string): Promise<CachedPaper | null> {
+  const list = (await all()).filter(p => p.key === key && p.questions.length > 0);
+  return list.sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+}
+
+export async function deletePaper(id: string): Promise<void> {
+  memory.delete(id);
+  const db = await openDb();
+  if (!db) { lsWrite(lsAll().filter(p => p.id !== id)); return; }
+  await new Promise<void>(resolve => {
+    try {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch { resolve(); }
+  });
+}
+
+/** Questions a section still needs, given what is already saved. */
+export const missingBySection = (sections: PlanSection[], questions: Question[]) =>
+  sections.map(s => ({ section: s.name, count: Math.max(0, s.planned - questions.filter(q => (q.section || '') === s.name).length) }))
+    .filter(m => m.count > 0);
+
+/** For tests. */
+export const resetPaperCacheForTests = () => { memory.clear(); dbPromise = Promise.resolve(null); try { localStorage.removeItem(LS_KEY); } catch { /* */ } };

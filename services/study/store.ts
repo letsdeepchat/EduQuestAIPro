@@ -13,12 +13,33 @@ import type { StudySlot } from './timetable';
 import type { GameState } from './gamification';
 import type { PlanTask } from './tasks';
 
+/** A one-line takeaway saved from a Lens solution, for quick revision before exams. */
+export interface MemoryNote {
+  id: string;
+  /** The one-liner itself. */
+  text: string;
+  /** Topic or chapter, e.g. "Time and work". */
+  topic: string;
+  /** The exam the student was preparing for when it was saved. */
+  exam?: string;
+  /** The question it came from (shortened). */
+  question?: string;
+  /** The short trick that went with it. */
+  trick?: string;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export const MAX_MEMORY_NOTES = 300;
+
 export const KEYS = {
   mistakes: 'eq_mistakes_v1',
   slots: 'eq_slots_v1',
   game: 'eq_game_v1',
   settings: 'eq_study_settings_v1',
   tasks: 'eq_tasks_v1',
+  notes: 'eq_memory_notes_v1',
   dirty: 'eq_sync_dirty_v1',
 } as const;
 
@@ -189,6 +210,37 @@ export function replaceTasks(all: Record<string, PlanTask>): void {
   emit();
 }
 
+// ------------------------------------------------------------------ memory notes (Lens)
+
+export const loadNotes = (): Record<string, MemoryNote> => read(KEYS.notes, {} as Record<string, MemoryNote>);
+
+/** Newest 300 notes; deleted ones are remembered 30 days so the delete syncs. */
+function pruneNotes(all: Record<string, MemoryNote>): Record<string, MemoryNote> {
+  const now = Date.now();
+  const live = Object.values(all).filter(n => !n.deleted).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_MEMORY_NOTES);
+  const gone = Object.values(all).filter(n => n.deleted && now - n.updatedAt < 30 * 86400000);
+  return Object.fromEntries([...live, ...gone].map(n => [n.id, n]));
+}
+
+export function saveNote(note: MemoryNote, opts: { fromSync?: boolean } = {}): void {
+  const all = loadNotes();
+  all[note.id] = note;
+  write(KEYS.notes, pruneNotes(all));
+  if (!opts.fromSync) markDirty('state');
+  emit();
+}
+
+export function deleteNote(id: string): void {
+  const n = loadNotes()[id];
+  if (!n) return;
+  saveNote({ ...n, deleted: true, updatedAt: Date.now() });
+}
+
+export function replaceNotes(all: Record<string, MemoryNote>): void {
+  write(KEYS.notes, pruneNotes(all));
+  emit();
+}
+
 // ------------------------------------------------------------------ gamification
 
 export const loadGame = (): GameState | null => read<GameState | null>(KEYS.game, null);
@@ -218,7 +270,7 @@ export function saveSettings(patch: Partial<StudySettings>, opts: { fromSync?: b
  */
 export function clearAccountData(): void {
   const keep = loadSettings();
-  [KEYS.mistakes, KEYS.slots, KEYS.game, KEYS.tasks, KEYS.dirty].forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });
+  [KEYS.mistakes, KEYS.slots, KEYS.game, KEYS.tasks, KEYS.notes, KEYS.dirty].forEach(k => { delete memory[k]; try { localStorage.removeItem(k); } catch { /* */ } });
   write(KEYS.settings, { ...DEFAULT_SETTINGS, theme: keep.theme, alarmTone: keep.alarmTone, ringSeconds: keep.ringSeconds, snoozeMinutes: keep.snoozeMinutes, updatedAt: 0 });
   emit();
 }

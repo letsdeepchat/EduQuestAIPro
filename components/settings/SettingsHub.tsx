@@ -11,6 +11,7 @@ import {
 import type { SyncEngine, SyncStatus } from '../../services/sync/syncEngine';
 import type { SyncedPrefs } from '../../services/sync/types';
 import { useStudy } from '../study/useStudy';
+import { levelOf } from '../../services/study/gamification';
 import { AccountPanel } from '../study/AccountPanel';
 import { ProgressCards } from '../study/ProgressCards';
 import { BadgesGrid, StreakCard } from '../study/StreakCard';
@@ -99,14 +100,13 @@ export const SettingsHub = memo((props: Props) => {
 
 // ------------------------------------------------------------------ hub
 
-const Hub = ({ onPage, syncStatus, onOpenHistory, historyCount = 0 }: Props) => {
+const Hub = ({ onPage, syncStatus, onOpenHistory, historyCount = 0, prefs }: Props) => {
   const { settings, game, due, patterns, slots } = useStudy();
   const user = syncStatus?.user || null;
   const name = settings.displayName || user?.displayName || 'Student';
   const backedUp = !!user;
   const weak = patterns.filter(p => p.active > 0).length;
   const items: { id: SettingsPage | 'history'; label: string; hint: string; Icon: React.ComponentType<{ className?: string }>; badge?: string }[] = [
-    { id: 'profile', label: 'Profile', hint: 'Name, target exam and avatar', Icon: UserRound },
     { id: 'account', label: 'Account & backup', hint: backedUp ? `Backed up as ${user!.email || user!.displayName}` : 'Not backed up yet. Sign in to keep your progress safe.', Icon: backedUp ? Cloud : CloudOff, badge: backedUp ? undefined : '!' },
     { id: 'history', label: 'Activity history & analytics', hint: historyCount ? `${historyCount} papers and revision sets, accuracy and trends` : 'Your papers, accuracy and past attempts', Icon: History },
     { id: 'study', label: 'Study plan & timetable', hint: `${slots.length} study time${slots.length === 1 ? '' : 's'} · ${settings.revisionSetSize}-question revision · ${due.length} due${weak ? ` · ${weak} weak spot${weak === 1 ? '' : 's'}` : ''}`, Icon: BookOpen },
@@ -117,15 +117,24 @@ const Hub = ({ onPage, syncStatus, onOpenHistory, historyCount = 0 }: Props) => 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 py-2 sm:py-4">
       <h1 className="px-1 font-display text-[22px] font-extrabold text-[#1F1E1D]">Settings</h1>
-      <button type="button" onClick={() => onPage('profile')}
-        className="flex w-full items-center gap-3 rounded-2xl border border-[#E5E2DC] bg-white p-4 text-left shadow-sm hover:bg-[#FAF9F6]">
-        <Avatar avatar={settings.avatar} name={name} size={56} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[18px] font-extrabold text-[#1F1E1D]">{name}</span>
-          <span className="block truncate text-[13px] text-[#75716A]">{user?.email || 'Playing as guest'}</span>
-        </span>
-        <ChevronRight className="h-5 w-5 shrink-0 text-[#9C978E]" aria-hidden="true" />
-      </button>
+      <section aria-labelledby="settings-profile" className="rounded-2xl border border-[#F0D5C6] bg-gradient-to-br from-[#FCF3EE] to-white p-4 shadow-sm">
+        <h2 id="settings-profile" className="mb-3 flex items-center gap-2 text-[13px] font-black uppercase tracking-wider text-[#C96442]"><UserRound className="h-4 w-4" /> Profile</h2>
+        <button type="button" onClick={() => onPage('profile')} className="flex w-full items-center gap-3 text-left" data-testid="settings-profile-card">
+          <Avatar avatar={settings.avatar} name={name} size={60} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[19px] font-extrabold text-[#1F1E1D]">{name}</span>
+            <span className="block truncate text-[13px] text-[#75716A]">{user?.email || 'Playing as guest'}</span>
+            <span className="mt-0.5 block truncate text-[13px] font-semibold text-[#45433F]">
+              {prefs?.examType ? `Target: ${prefs.examType}${prefs.className ? ` · ${prefs.className}` : ''}` : 'No target exam yet'} · Level {levelOf(game.xp || 0).level}
+            </span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-[#9C978E]" aria-hidden="true" />
+        </button>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => onPage('profile')} className="h-10 rounded-xl bg-[#C96442] text-[13.5px] font-bold text-white">View & edit profile</button>
+          <button type="button" onClick={() => onPage('account')} className="h-10 rounded-xl border border-[#E5E2DC] bg-white text-[13.5px] font-bold text-[#45433F]">{backedUp ? 'Account & backup' : 'Sign in to back up'}</button>
+        </div>
+      </section>
 
       <ProgressCards game={game} onOpenLevel={() => onPage('badges')} onOpenStreak={() => onPage('badges')} onOpenBadges={() => onPage('badges')} />
 

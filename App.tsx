@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
-import SetupScreen from './components/SetupScreen';
+import SetupScreen, { type SetupExtras } from './components/SetupScreen';
+import { LensView } from './components/lens/LensView';
+import { readAttachments } from './services/lens';
+import { requestExamExit } from './services/examExit';
+import { getPaper, latestPaper, paperKey, type CachedPaper } from './services/paperCache';
+import { PaperChoiceSheet } from './components/exam/PaperChoiceSheet';
+import { Settings as SettingsIcon } from 'lucide-react';
 import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
 import { cacheSyllabus, getCachedSyllabus, mergeSyllabusDetails } from './services/syllabus';
 import Quiz from './components/Quiz';
@@ -68,8 +74,37 @@ enum View {
   STUDY,
   REVISION,
   SETTINGS,
-  TIMETABLE
+  TIMETABLE,
+  LENS
 }
+
+/** Text read from a custom exam's attached files, kept on this device by exam name. */
+const CUSTOM_CONTEXT_KEY = 'eq_custom_context_v1';
+const loadCustomContext = (examType: string): string => {
+  try { return JSON.parse(safeGetItem(CUSTOM_CONTEXT_KEY) || '{}')[examType.trim().toLowerCase()] || ''; } catch { return ''; }
+};
+const saveCustomContext = (examType: string, text: string) => {
+  try {
+    const all = JSON.parse(safeGetItem(CUSTOM_CONTEXT_KEY) || '{}');
+    const key = examType.trim().toLowerCase();
+    if (text) all[key] = text; else delete all[key];
+    // Keep the 5 most recent exams.
+    const keys = Object.keys(all);
+    if (keys.length > 5) keys.slice(0, keys.length - 5).forEach(k => delete all[k]);
+    safeSetItem(CUSTOM_CONTEXT_KEY, JSON.stringify(all));
+  } catch { /* storage full */ }
+};
+/** The keys saved in AI Core, read straight from storage. */
+const readSavedKeys = (): AIKeyEntry[] => {
+  try {
+    return Object.entries(JSON.parse(safeGetItem('edu_quest_all_keys') || '{}'))
+      .filter(([, key]) => typeof key === 'string' && key)
+      .map(([provider, key]) => ({ provider: provider as any, key: key as string, status: 'active' as const, usageCount: 0 }));
+  } catch { return []; }
+};
+
+/** Attached material used for a custom exam (about 3,000 words). */
+const MAX_CUSTOM_CONTEXT = 12000;
 
 const readLastPrefs = (): SyncedPrefs | null => {
   try { return JSON.parse(safeGetItem(LAST_PREFS_KEY) || 'null'); } catch { return null; }
@@ -147,6 +182,10 @@ const App: React.FC = () => {
   const [topicProgress, setTopicProgress] = useState<TopicProgress[]>([]);
   const [isStorageLoading, setIsStorageLoading] = useState(true);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
+  /** Progress while attached syllabus files are read (custom exam). */
+  const [fileProgress, setFileProgress] = useState<string | null>(null);
+  /** Lens handles the back button itself first (close the camera, leave a result). */
+  const lensBack = useRef<(() => boolean) | null>(null);
 
   // Firebase Auth & Cloud Exam History State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -273,11 +312,17 @@ const App: React.FC = () => {
     setCurrentView(View.SETUP);
   };
 
-  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean } = {}) => {
+  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean } & SetupExtras = {}) => {
     setError(null);
     const requestId = ++researchRequest.current;
+    // Custom exam material: read newly attached files, or reuse what was read before for this exam.
+    let customContext = userPrefs.customContext;
+    if (customContext === undefined && userPrefs.examType && !options.attachments?.length) {
+      customContext = loadCustomContext(userPrefs.examType) || undefined;
+    }
     const finalPrefs: UserPreferences = {
       ...userPrefs,
+      customContext,
       aiConfig: aiConfig || undefined,
       apiKeys: apiKeys.length > 0 ? apiKeys : undefined,
       ignoreSystemKeys,
@@ -301,6 +346,35 @@ const App: React.FC = () => {
         setCurrentView(View.SETUP);
         return;
       }
+    }
+
+    if (options.attachments?.length) {
+      setSyllabus(null);
+      setCurrentView(View.LOADING);
+      setFileProgress('Reading your files…');
+      try {
+        const read = await readAttachments(finalPrefs, options.attachments, { onProgress: p => setFileProgress(p.message), maxChars: MAX_CUSTOM_CONTEXT });
+        if (requestId !== researchRequest.current) return;
+        if (!read.text.trim()) {
+          setFileProgress(null);
+          setError(`Nothing readable was found in your files.\n${read.warnings.join('\n') || 'Try clearer photos or a PDF/Word file.'}\nYou can also type your exam name or syllabus instead.`);
+          setCurrentView(View.SETUP);
+          return;
+        }
+        finalPrefs.customContext = read.text;
+        saveCustomContext(finalPrefs.examType, read.text);
+        if (read.warnings.length) setStorageNotice(read.warnings.join(' · '));
+      } catch (err: any) {
+        if (requestId !== researchRequest.current) return;
+        setFileProgress(null);
+        setError(formatError(err));
+        setCurrentView(hasAnyStoredKey(apiKeys, ignoreSystemKeys) ? View.SETUP : View.MODEL_SELECT);
+        return;
+      }
+      setFileProgress(null);
+      setPrefs({ ...finalPrefs });
+    } else if (userPrefs.customContext === '' && userPrefs.examType) {
+      saveCustomContext(userPrefs.examType, ''); // the student cleared the files
     }
 
     // The detailed research (official cutoffs, ranks, study plan, sources) runs
@@ -379,20 +453,52 @@ const App: React.FC = () => {
     setSessionSummary(null);
   };
 
-  const handleStartPractice = (topic: Topic, fromReminder = false) => {
+  // A paper saved on this device for the same exam (and topic): offered before any AI call.
+  const [quizCached, setQuizCached] = useState<CachedPaper | null>(null);
+  const [paperChoice, setPaperChoice] = useState<{ paper: CachedPaper; retake?: boolean; open: (p: CachedPaper | null) => void } | null>(null);
+  const lastPaperId = useRef<string | null>(null);
+  const onPaperId = useCallback((id: string) => { lastPaperId.current = id; }, []);
+  const [quizRun, setQuizRun] = useState(0);
+
+  const offerSaved = async (mode: 'mock' | 'practice', topicId: string | undefined, open: (p: CachedPaper | null) => void) => {
+    const base = prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : null);
+    const saved = base ? await latestPaper(paperKey(base, mode, topicId)).catch(() => null) : null;
+    if (saved) setPaperChoice({ paper: saved, open });
+    else open(null);
+  };
+
+  const startPracticeWith = (topic: Topic, fromReminder: boolean, cached: CachedPaper | null) => {
     beginSession(fromReminder);
     setIsRevision(false);
     setSelectedTopic(topic);
     setIsMockTest(false);
+    setQuizCached(cached);
+    setQuizRun(r => r + 1);
     setCurrentView(View.QUIZ);
   };
 
-  const handleStartMock = (fromReminder = false) => {
+  const startMockWith = (fromReminder: boolean, cached: CachedPaper | null) => {
     beginSession(fromReminder);
     setIsRevision(false);
     setSelectedTopic(undefined);
     setIsMockTest(true);
+    setQuizCached(cached);
+    setQuizRun(r => r + 1);
     setCurrentView(View.QUIZ);
+  };
+
+  const handleStartPractice = (topic: Topic, fromReminder = false) =>
+    offerSaved('practice', topic.id, cached => startPracticeWith(topic, fromReminder, cached));
+
+  const handleStartMock = (fromReminder = false) =>
+    offerSaved('mock', undefined, cached => startMockWith(fromReminder, cached));
+
+  /** Result screen "Try again": the same questions (no AI), or a new paper. */
+  const handleRetake = async () => {
+    const saved = lastPaperId.current ? await getPaper(lastPaperId.current).catch(() => null) : null;
+    const open = (p: CachedPaper | null) => (isMockTest ? startMockWith(false, p) : selectedTopic ? startPracticeWith(selectedTopic, false, p) : startMockWith(false, p));
+    if (saved && saved.questions.length) setPaperChoice({ paper: { ...saved, progress: undefined }, retake: true, open });
+    else open(null);
   };
 
   const handleStartRevision = (kind: 'daily' | 'weekly', fromReminder = false) => {
@@ -420,7 +526,7 @@ const App: React.FC = () => {
     currentView === View.STUDY ? 'plan'
     : currentView === View.TIMETABLE ? 'timetable'
     : currentView === View.HISTORY ? 'history'
-    : currentView === View.SETTINGS || currentView === View.MODEL_SELECT ? 'settings'
+    : currentView === View.LENS ? 'lens'
     : currentView === View.SETUP || currentView === View.DASHBOARD || currentView === View.LOADING || currentView === View.INTERVIEW ? 'home'
     : null;
 
@@ -429,7 +535,7 @@ const App: React.FC = () => {
     else if (tab === 'plan') openStudy('today');
     else if (tab === 'timetable') setCurrentView(View.TIMETABLE);
     else if (tab === 'history') setCurrentView(View.HISTORY);
-    else openSettings('hub');
+    else setCurrentView(View.LENS);
   };
 
   /** Starts a timetable slot's session: revision needs nothing; practice and mock need the syllabus. */
@@ -713,9 +819,15 @@ const App: React.FC = () => {
       switch (currentView) {
         case View.QUIZ:
         case View.REVISION:
-          return window.confirm('Leave this test? Your answers will be lost.') ? (handleGoHome(), true) : true;
+          // The exam screen's own Stay / Leave sheet; while questions are still loading there is nothing to lose.
+          if (!requestExamExit()) handleGoHome();
+          return true;
         case View.SETTINGS:
           if (settingsPage !== 'hub') { setSettingsPage('hub'); return true; }
+          handleGoHome();
+          return true;
+        case View.LENS:
+          if (lensBack.current?.()) return true;
           handleGoHome();
           return true;
         case View.STUDY:
@@ -820,8 +932,10 @@ const App: React.FC = () => {
       headerExtra={
         <div className="flex items-center gap-2">
           {currentView !== View.STUDY && <StreakChip game={study.game} due={study.due.length} onClick={() => openStudy('today')} />}
-          <button type="button" onClick={() => openSettings('hub')} aria-label="Profile and settings" className="rounded-full">
-            <Avatar avatar={study.settings.avatar} name={study.settings.displayName || syncStatus?.user?.displayName || ''} size={36} />
+          <button type="button" onClick={() => openSettings('hub')} aria-label="Settings" title="Settings (profile, account, alarms, AI keys)"
+            aria-current={currentView === View.SETTINGS ? 'page' : undefined}
+            className={`flex h-10 w-10 items-center justify-center rounded-full border transition-colors ${currentView === View.SETTINGS ? 'border-[#F0D5C6] bg-[#F8E4D9] text-[#C96442]' : 'border-[#E5E2DC] bg-white text-[#45433F] hover:text-[#C96442]'}`}>
+            <SettingsIcon className="h-5 w-5" />
           </button>
         </div>
       }
@@ -862,6 +976,13 @@ const App: React.FC = () => {
           />
         )}
 
+        {currentView === View.LOADING && fileProgress && (
+          <div role="status" aria-live="polite" className="mx-auto mb-3 flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-[#F0D5C6] bg-[#FCF3EE] px-4 py-3 text-[14px] font-semibold text-[#7A3E26]">
+            <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#C96442] border-t-transparent" aria-hidden="true" />
+            <span className="min-w-0">{fileProgress}</span>
+          </div>
+        )}
+
         {currentView === View.LOADING && prefs && (
           <ResearchSyllabusView syllabus={null} prefs={prefs} weakConcepts={weakConcepts} pastPapers={pastPaperCount} />
         )}
@@ -899,6 +1020,9 @@ const App: React.FC = () => {
 
         {currentView === View.QUIZ && prefs && (
           <Quiz
+            key={quizRun}
+            cached={quizCached}
+            onPaperId={onPaperId}
             topic={selectedTopic}
             prefs={prefs}
             syllabus={syllabus}
@@ -943,6 +1067,20 @@ const App: React.FC = () => {
           />
         )}
 
+        {currentView === View.LENS && (
+          <LensView
+            prefs={{
+              ...(prefs || { ...DEFAULT_PREFS, ...(lastPrefs || {}) }),
+              aiConfig: aiConfig || undefined,
+              apiKeys: apiKeys.length ? apiKeys : readSavedKeys(),
+              ignoreSystemKeys,
+              aiPriority: loadAIPriority(),
+            }}
+            backRef={lensBack}
+            onOpenAICore={() => setCurrentView(View.MODEL_SELECT)}
+          />
+        )}
+
         {currentView === View.TIMETABLE && (
           <div className="mx-auto w-full max-w-3xl space-y-4 py-2 sm:py-4">
             <h1 className="px-1 font-display text-[22px] font-extrabold text-[#1F1E1D]">Timetable</h1>
@@ -969,7 +1107,7 @@ const App: React.FC = () => {
             topicName={reviewData?.topicName || selectedTopic?.name}
             subject={reviewData?.subject || selectedTopic?.section}
             extra={sessionSummary ? <RewardBanner summary={sessionSummary} onOpenStudy={() => openStudy('mistakes')} /> : null}
-            onRestart={() => (isRevision ? handleStartRevision(revisionKind) : (beginSession(), setCurrentView(View.QUIZ)))}
+            onRestart={() => (isRevision ? handleStartRevision(revisionKind) : handleRetake())}
             onGoHome={handleGoHome}
             onReview={() => setCurrentView(View.REVIEW)}
           />
@@ -999,6 +1137,12 @@ const App: React.FC = () => {
             onDeleteExam={handleDeleteStoredExam}
           />
         )}
+        <PaperChoiceSheet
+          choice={paperChoice}
+          onSaved={() => { const c = paperChoice; setPaperChoice(null); c?.open(c.paper); }}
+          onNew={() => { const c = paperChoice; setPaperChoice(null); c?.open(null); }}
+          onClose={() => setPaperChoice(null)}
+        />
       </ErrorBoundary>
     </Layout>
   );

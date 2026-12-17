@@ -1,11 +1,21 @@
 import React, { useState, useEffect } from 'react';
+import { Paperclip } from 'lucide-react';
+import { acceptFiles, releaseAttachment, type Attachment } from '../services/fileReader';
+import { AttachSheet, AttachmentChips } from './lens/Attachments';
+import { CameraCapture, type CapturedImage } from './lens/CameraCapture';
+import { ConfirmSheet } from './exam/ConfirmSheet';
 import { UserPreferences, ExamCategory } from '../types';
 import { Globe, BookOpen, Search, Zap, AlertTriangle, X, ArrowRight, Settings, Command, RotateCcw } from 'lucide-react';
 import { LANGUAGES } from '../constants';
 import { MenuOption, SelectMenu } from './ui/SelectMenu';
 
+export interface SetupExtras {
+  /** Files and photos attached to a custom exam (read by App before research). */
+  attachments?: Attachment[];
+}
+
 interface SetupScreenProps {
-  onComplete: (prefs: UserPreferences) => void;
+  onComplete: (prefs: UserPreferences, extras?: SetupExtras) => void;
   onChangeAI?: () => void;
   /** Last research error, shown on the dashboard instead of leaving it. */
   errorMessage?: string | null;
@@ -104,6 +114,10 @@ const SUGGESTIONS = [
 
 const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === name);
 
+/** Attachments survive the screen unmounting (research running, or a failed run sends the student back). */
+let keptAttachments: Attachment[] = [];
+export const CUSTOM_FROM_FILES = 'Custom exam from my attached syllabus';
+
 const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, errorMessage, onDismissError, onRetry, initialValues, coreVerified = true }) => {
   const [prefs, setPrefs] = useState<UserPreferences>(() => {
     // Nothing is pre-selected: the student picks each value (or writes a prompt).
@@ -120,12 +134,48 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
   });
 
   const [customExam, setCustomExam] = useState<string>(() =>
-    initialValues && initialValues.examType && !isListedExam(initialValues.examType) && initialValues.examType !== 'Custom AI-Researched Examination'
+    initialValues && initialValues.examType && !isListedExam(initialValues.examType) && initialValues.examType !== 'Custom AI-Researched Examination' && initialValues.examType !== CUSTOM_FROM_FILES
       ? initialValues.examType : '');
   const [customSubject, setCustomSubject] = useState<string>(() =>
     initialValues && !isListedExam(initialValues.examType) ? (initialValues.subject || '') : '');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [attachments, setAttachmentsState] = useState<Attachment[]>(keptAttachments);
+  const setAttachments = (next: Attachment[]) => { keptAttachments = next; setAttachmentsState(next); };
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [rejected, setRejected] = useState<string[]>([]);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const addFiles = (files: File[] | FileList, source: Attachment['source'] = 'file') => {
+    const { added, rejected: bad } = acceptFiles(files, attachments, source);
+    if (added.length) {
+      setAttachments([...attachments, ...added]);
+      setPrefs(p => ({ ...p, examType: CUSTOM_EXAM_OPTION }));
+      setFormError(null);
+    }
+    setRejected(bad.map(b => `${b.name}: ${b.reason}`));
+  };
+  const addPhotos = (shots: CapturedImage[]) => {
+    setCameraOpen(false);
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    addFiles(shots.map((s, i) => new File([s.blob], s.blob instanceof File ? s.blob.name : `syllabus-photo-${stamp}-${attachments.length + i + 1}.jpg`, { type: s.blob.type || 'image/jpeg' })), 'camera');
+  };
+  const removeAttachment = (id: string) => {
+    const a = attachments.find(x => x.id === id);
+    if (a) releaseAttachment(a);
+    const next = attachments.filter(x => x.id !== id);
+    setAttachments(next);
+    if (!next.length && !customExam.trim() && prefs.examType === CUSTOM_EXAM_OPTION) setPrefs(p => ({ ...p, examType: '' }));
+  };
+  const clearAll = () => {
+    attachments.forEach(releaseAttachment);
+    setAttachments([]);
+    setRejected([]);
+    setCustomExam('');
+    setConfirmClear(false);
+    if (prefs.examType === CUSTOM_EXAM_OPTION) setPrefs(p => ({ ...p, examType: '' }));
+  };
 
   const getClassLevel = (className: string) => {
     if (!className) return NaN;
@@ -178,7 +228,7 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
   }, [prefs.examType, prefs.className]);
 
   const handleSubmit = () => {
-    const isCustomActive = customExam.trim().length > 0 || prefs.examType === CUSTOM_EXAM_OPTION;
+    const isCustomActive = customExam.trim().length > 0 || attachments.length > 0 || prefs.examType === CUSTOM_EXAM_OPTION;
 
     // Either pick all three from the lists, or describe the exam in the prompt box.
     if (!isCustomActive) {
@@ -192,8 +242,8 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
         document.getElementById(!prefs.language ? 'language' : !prefs.className ? 'className' : 'examType')?.focus();
         return;
       }
-    } else if (prefs.examType === CUSTOM_EXAM_OPTION && !customExam.trim()) {
-      setFormError('Describe your exam or syllabus in the box below.');
+    } else if (prefs.examType === CUSTOM_EXAM_OPTION && !customExam.trim() && !attachments.length) {
+      setFormError('Describe your exam in the box below, or attach your syllabus or notes.');
       document.getElementById('customExam')?.focus();
       return;
     }
@@ -204,12 +254,15 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
       // A prompt alone is enough: language and class fall back to sensible defaults.
       language: prefs.language || 'English',
       className: prefs.className || 'General',
-      examType: isCustomActive ? (customExam.trim() || 'Custom AI-Researched Examination') : prefs.examType,
+      examType: isCustomActive ? (customExam.trim() || (attachments.length ? CUSTOM_FROM_FILES : 'Custom AI-Researched Examination')) : prefs.examType,
       subject: isCustomActive
         ? (customSubject.trim() || undefined)
-        : prefs.subject
+        : prefs.subject,
+      // A custom exam always says what material it has ('' = none), so an old one isn't reused.
+      customContext: isCustomActive ? '' : undefined,
     };
-    onComplete(finalPrefs);
+    if (isCustomActive && attachments.length) onComplete(finalPrefs, { attachments });
+    else onComplete(finalPrefs);
   };
 
   const handleSuggestClick = (text: string) => {
@@ -217,7 +270,7 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
     setPrefs(p => ({ ...p, examType: CUSTOM_EXAM_OPTION }));
   };
 
-  const isCustomModeActive = customExam.trim().length > 0 || prefs.examType === CUSTOM_EXAM_OPTION;
+  const isCustomModeActive = customExam.trim().length > 0 || attachments.length > 0 || prefs.examType === CUSTOM_EXAM_OPTION;
 
   const fieldClass = (extra = 'border-gray-200') =>
     `h-11 w-full rounded-xl border bg-white pl-3.5 text-[14px] font-semibold text-gray-900 transition-colors focus:border-indigo-500 ${extra}`;
@@ -328,20 +381,28 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor="customExam" className="text-[13px] font-bold text-gray-600">Exam not in the list? Describe it</label>
-            {customExam && (
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="customExam" className="min-w-0 text-[13px] font-bold text-gray-600">Exam not in the list? Describe it</label>
+            <div className="flex shrink-0 items-center gap-1" role="toolbar" aria-label="Prompt tools">
               <button
                 type="button"
-                onClick={() => {
-                  setCustomExam('');
-                  if (prefs.examType === CUSTOM_EXAM_OPTION) setPrefs(p => ({ ...p, examType: '' }));
-                }}
-                className="shrink-0 text-[13px] font-black text-indigo-700 hover:underline"
+                onClick={() => setSheetOpen(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-100 bg-indigo-50 px-2.5 text-[13px] font-black text-indigo-700 hover:border-indigo-300"
+                aria-label="Attach files or photos"
+                title="Attach your syllabus, notes or a photo"
               >
-                Clear
+                <Paperclip className="h-3.5 w-3.5" /> Attach
               </button>
-            )}
+              {(customExam || attachments.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => (attachments.length > 1 ? setConfirmClear(true) : clearAll())}
+                  className="inline-flex h-8 items-center rounded-lg px-2.5 text-[13px] font-black text-indigo-700 hover:bg-indigo-50"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
           <textarea
             id="customExam"
@@ -355,6 +416,15 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
             placeholder="e.g. Cambridge IGCSE Biology 2026, NSW HSC Maths"
             className="block h-[4.25rem] w-full resize-none rounded-xl border border-gray-200 bg-white px-3 py-2 text-[14px] font-medium leading-snug outline-none transition-colors placeholder:text-gray-500 hover:border-indigo-300 focus:border-indigo-500"
           />
+          <AttachmentChips items={attachments} onRemove={removeAttachment} />
+          {attachments.length > 0 && (
+            <p className="text-[12px] font-semibold text-gray-500">{attachments.length} file{attachments.length === 1 ? '' : 's'} attached. Their text is read and used with your prompt to build the syllabus and papers.</p>
+          )}
+          {rejected.length > 0 && (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] font-semibold leading-snug text-amber-800">
+              {rejected.map(r => <p key={r}>{r}</p>)}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -398,6 +468,10 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
           )}
         </div>
       </div>
+      <AttachSheet open={sheetOpen} onClose={() => setSheetOpen(false)} onCamera={() => setCameraOpen(true)} onFiles={f => addFiles(f)} />
+      {cameraOpen && <CameraCapture mode="pages" title="Photograph your syllabus" onClose={() => setCameraOpen(false)} onCapture={addPhotos} />}
+      <ConfirmSheet open={confirmClear} title={`Clear your prompt and ${attachments.length} files?`} message="The typed text and every attached file will be removed."
+        confirmLabel="Clear all" danger onConfirm={clearAll} onCancel={() => setConfirmClear(false)} />
     </div>
   );
 };

@@ -2,7 +2,7 @@ import type { MistakeItem } from '../study/mistakes';
 import type { StudySlot } from '../study/timetable';
 import type { PlanTask } from '../study/tasks';
 import type { GameState } from '../study/gamification';
-import type { StudySettings } from '../study/store';
+import type { MemoryNote, StudySettings } from '../study/store';
 import type { LocalExamPaper } from '../localHistory';
 import type { AttemptRecord, TopicProgress, UserPreferences } from '../../types';
 
@@ -31,6 +31,8 @@ export interface RemoteState {
   slots: Record<string, StudySlot>;
   /** Today's-plan ticks and own tasks (last 60 days). Absent in older docs. */
   tasks?: Record<string, PlanTask>;
+  /** Lens memory notes (newest 300). Absent in older docs. */
+  notes?: Record<string, MemoryNote>;
   settings: StudySettings | null;
   topicProgress: TopicProgress[];
   attempts: AttemptRecord[];

@@ -1,14 +1,14 @@
 import React, { memo } from 'react';
-import { CalendarClock, History, House, Settings, Target } from 'lucide-react';
+import { CalendarClock, History, House, ScanSearch, Target } from 'lucide-react';
 
-export type NavTab = 'home' | 'plan' | 'timetable' | 'history' | 'settings';
+export type NavTab = 'home' | 'plan' | 'timetable' | 'history' | 'lens';
 
 const TABS: { id: NavTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', Icon: House },
   { id: 'plan', label: 'Study Plan', Icon: Target },
   { id: 'timetable', label: 'Timetable', Icon: CalendarClock },
   { id: 'history', label: 'History', Icon: History },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'lens', label: 'Lens', Icon: ScanSearch },
 ];
 
 interface Props {
@@ -18,7 +18,7 @@ interface Props {
   badges?: Partial<Record<NavTab, number | string>>;
 }
 
-/** Persistent bottom bar for the five main places in the app. */
+/** Persistent bottom bar for the five main places in the app. Settings lives behind the gear in the header. */
 export const BottomNav = memo(({ active, onSelect, badges = {} }: Props) => (
   <nav aria-label="Main" className="shrink-0 border-t border-[#E5E2DC] bg-[#FAF9F6]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
     <ul className="mx-auto grid max-w-2xl grid-cols-5">
