@@ -50,7 +50,7 @@ cp "$ICONS/values/ic_launcher_background.xml" "$OUT/res/values/"
 "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/res.zip"
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$RES_JAR" \
   --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" --java "$OUT/gen" \
-  --min-sdk-version 24 --target-sdk-version 35 \
+  --min-sdk-version 24 --target-sdk-version 36 \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   --rename-manifest-package "$APP_ID" \
   "$OUT/res.zip"
@@ -59,7 +59,7 @@ if [ -n "${BUNDLETOOL:-}" ]; then
   # The same resources in protobuf format, which an App Bundle needs.
   "$BT/aapt2" link --proto-format -o "$OUT/base-proto.apk" -I "$RES_JAR" \
     --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" \
-    --min-sdk-version 24 --target-sdk-version 35 \
+    --min-sdk-version 24 --target-sdk-version 36 \
     --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   --rename-manifest-package "$APP_ID" \
     "$OUT/res.zip"

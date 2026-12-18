@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         installCrashRecorder();
+        installBackCallback();
         Window w = getWindow();
         w.setStatusBarColor(CANVAS);
         w.setNavigationBarColor(CANVAS);
@@ -338,16 +339,44 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /**
+     * Back on Android 12 and older, and on 13 to 15 (no predictive-back
+     * opt-in). From Android 16, apps targeting API 36 no longer get this call;
+     * the OnBackInvokedCallback below handles back there.
+     */
     @Override
     public void onBackPressed() {
+        if (!handleBack()) super.onBackPressed();
+    }
+
+    /** The app's back: the web app first (dialogs, screens), then WebView history. False: leave the app. */
+    private boolean handleBack() {
         if (!backButtonListeners.isEmpty()) {
             JSONObject data = new JSONObject();
             try { data.put("canGoBack", webView.canGoBack()); } catch (JSONException ignored) { }
             for (JSONObject call : backButtonListeners) resolve(call, data, true);
-            return;
+            return true;
         }
-        if (webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+        if (webView.canGoBack()) { webView.goBack(); return true; }
+        return false;
+    }
+
+    /**
+     * Android 16+ with targetSdk 36: back arrives through OnBackInvokedDispatcher
+     * (onBackPressed and KEYCODE_BACK are no longer sent). Same behaviour as
+     * onBackPressed; at the root the app goes to the background like Android's
+     * default back for a launcher activity. On 13 to 15 the system keeps using
+     * onBackPressed (this callback is ignored without the manifest opt-in).
+     */
+    private void installBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            new android.window.OnBackInvokedCallback() {
+                @Override public void onBackInvoked() {
+                    if (!handleBack()) moveTaskToBack(true);
+                }
+            });
     }
 
     // ------------------------------------------------------------------ assets

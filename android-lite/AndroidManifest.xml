@@ -4,7 +4,7 @@
     <!-- The application id (package name). build.sh can set another at link
          time (APP_ID); the Java classes stay in com.eduquestai.prep. -->
 
-    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
