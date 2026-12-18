@@ -6,20 +6,25 @@ import React from 'react';
  * preloaded once the first screen is drawn and the phone is idle, so moving
  * to them is still instant.
  */
-export type PreloadableComponent<P> = React.LazyExoticComponent<React.ComponentType<P>> & { preload: () => Promise<unknown> };
+export type PreloadableComponent<P> = React.ComponentType<P> & { preload: () => Promise<unknown> };
 
-export function lazyView<P>(load: () => Promise<{ default: React.ComponentType<P> }>): PreloadableComponent<P> {
+export function lazyView<P extends object>(load: () => Promise<{ default: React.ComponentType<P> }>): PreloadableComponent<P> {
   let pending: Promise<{ default: React.ComponentType<P> }> | null = null;
+  let Loaded: React.ComponentType<P> | null = null;
   const once = () => {
     if (!pending) {
-      pending = load();
+      pending = load().then(m => { Loaded = m.default; return m; });
       pending.catch(() => { pending = null; });
     }
     return pending;
   };
-  const C = React.lazy(once) as PreloadableComponent<P>;
-  C.preload = once;
-  return C;
+  const Lazy = React.lazy(once);
+  // Once loaded (preloaded at idle), render the screen directly. Going through
+  // React.lazy would still suspend on its first render, and React holds a
+  // suspended screen back for about 300 ms per step: opening a test took ~0.8 s.
+  const View = ((props: P) => (Loaded ? React.createElement(Loaded, props) : React.createElement(Lazy as any, props))) as PreloadableComponent<P>;
+  View.preload = once;
+  return View;
 }
 
 /** Runs work when the main thread is idle (or after `timeout` ms at the latest). */

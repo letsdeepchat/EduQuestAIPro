@@ -230,10 +230,21 @@ const App: React.FC = () => {
   const study = useStudy(activeExam);
   // Once the first screen is drawn and the phone is idle: fetch the other
   // screens' code and the AI SDK in use, so opening them later is instant.
-  useEffect(() => whenIdle(() => {
-    LAZY_VIEWS.forEach(v => { v.preload().catch(() => {}); });
-    import('./services/sdk').then(m => m.preloadSdk(aiConfig?.provider || 'openrouter')).catch(() => {});
-  }, 2500), []);
+  // Screens and the AI SDK load when the phone is idle, one at a time (most
+  // likely first), so a slow phone is never busy parsing all of them at once.
+  useEffect(() => {
+    let cancel = () => {};
+    const queue: (() => Promise<unknown>)[] = [
+      () => import('./services/sdk').then(m => m.preloadSdk(aiConfig?.provider || 'openrouter')),
+      ...LAZY_VIEWS.map(v => () => v.preload()),
+    ];
+    const next = () => {
+      const job = queue.shift();
+      if (job) cancel = whenIdle(() => { job().catch(() => {}).finally(next); }, 4000);
+    };
+    cancel = whenIdle(next, 2500);
+    return () => { queue.length = 0; cancel(); };
+  }, []);
 
   // Courses started before 1.0.19: the exam set up last becomes the first course.
   useEffect(() => {

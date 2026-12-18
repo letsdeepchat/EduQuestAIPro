@@ -492,6 +492,12 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **App Bundle.** `BUNDLETOOL=/path/to/bundletool-all.jar android-lite/build.sh` also builds `EduQuestAI-<version>.aab` (proto resources from `aapt2 link --proto-format`, base module, `bundletool build-bundle`, signed with the same key by `jarsigner`, then `bundletool validate`).
 
+## Faster test opening (1.0.21)
+
+**Screens open at once again.** 1.0.20 loaded screens on demand through `React.lazy`; even after a screen was preloaded, its first render suspended and React held it back about 300 ms per step, so opening a mock test took ~0.85 s (0.07 s in 1.0.19). `lazyView` now renders a preloaded screen directly (0.06 s). Idle preloading runs one item at a time (AI SDK first, then the test screen). The AI requests for a mock paper are unchanged from 1.0.19 (same order, models and thinking level).
+
+**Durable copy off the UI thread.** Bridge messages for `DurableStore` are parsed on the bridge's own thread and handed to its file thread; they never touch the Android UI thread.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

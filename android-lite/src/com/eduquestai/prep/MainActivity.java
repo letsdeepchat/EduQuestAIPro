@@ -489,6 +489,21 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public void postMessage(final String json) {
+            // The durable data copy can send megabytes: parse and hand it to its own
+            // thread here (the bridge's thread), never on the UI thread.
+            if (json.indexOf("\"DurableStore\"") > 0) {
+                try {
+                    JSONObject call = new JSONObject(json);
+                    if ("DurableStore".equals(call.optString("pluginId"))) {
+                        JSONObject o = call.optJSONObject("options");
+                        durableCall(call, call.optString("methodName"), o == null ? new JSONObject() : o);
+                        return;
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Bad bridge message", e);
+                    return;
+                }
+            }
             main.post(new Runnable() { @Override public void run() {
                 try {
                     JSONObject call = new JSONObject(json);
@@ -782,7 +797,7 @@ public class MainActivity extends Activity {
     // Durable copy of user data (files/userdata), on its own background thread.
     private DurableStore durableStore;
 
-    private void durableCall(final JSONObject call, String method, JSONObject o) {
+    private synchronized void durableCall(final JSONObject call, String method, JSONObject o) {
         if (durableStore == null) durableStore = new DurableStore(getApplicationContext());
         durableStore.call(method, o, new DurableStore.Result() {
             @Override public void ok(JSONObject data) { resolve(call, data, false); }
