@@ -78,10 +78,12 @@ export class InterviewVoice {
   private voices: SpeechSynthesisVoice[] = [];
   muted = false;
 
+  private onVoicesChanged = () => this.loadVoices();
+
   constructor(private opts: VoiceEngineOptions) {
     this.loadVoices();
     try {
-      window.speechSynthesis?.addEventListener?.('voiceschanged', () => this.loadVoices());
+      window.speechSynthesis?.addEventListener?.('voiceschanged', this.onVoicesChanged);
     } catch { /* not supported */ }
   }
 
@@ -286,6 +288,7 @@ export class InterviewVoice {
   }
 
   dispose() {
+    try { window.speechSynthesis?.removeEventListener?.('voiceschanged', this.onVoicesChanged); } catch { /* not supported */ }
     void this.releaseAudio();
   }
 }

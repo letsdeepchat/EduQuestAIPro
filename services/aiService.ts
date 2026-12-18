@@ -1,4 +1,5 @@
 
+import { RpmPacer, backoffDelay, sleep } from '../lib/async';
 import { Type, ThinkingLevel, newGoogleGenAI, newAnthropic, newOpenAI, newMistral, type GoogleGenAI } from "./sdk";
 import { requestKey, shareInFlight } from './inflight';
 import { normalizeSyllabus } from './syllabus';
@@ -171,6 +172,7 @@ const errorText = (err: any): string => {
 };
 
 const INVALID_KEY_RE = /api[_ ]?key[_ ]?invalid|api key not valid|invalid[ _]api[ _]key|incorrect api key|invalid x-api-key|authentication_error|unauthorized/i;
+const OUT_OF_CREDIT_HARD_RE = /credit balance|insufficient_quota|requires more credits|payment required/i;
 const OUT_OF_CREDIT_RE = /credit balance|insufficient_quota|exceeded your current quota|billing|resource_exhausted|quota/i;
 const NETWORK_RE = /failed to fetch|networkerror|network error|load failed|err_internet|err_name_not_resolved|timed out|timeout|aborted/i;
 
@@ -733,10 +735,36 @@ export const hasAnyUsableKey = (apiKeys: AIKeyEntry[] = [], ignoreSystemKeys = f
 /**
  * Wrapper for AI calls that handles key rotation on quota/auth errors.
  */
+// --- Requests-per-minute pacing ---------------------------------------------
+//
+// OpenRouter's free models share one limit of 20 requests a minute per
+// account. Other providers' limits depend on the key's plan, so they are not
+// paced until a key gets a 429; from then on that key and model are held to a
+// free-tier rate for a while. Batches are additionally bounded in size and
+// concurrency by their callers (at most half the limit at once).
+export const RPM_LIMITS = { enabled: (import.meta as any).env?.MODE !== 'test', openrouterFree: 20, afterRateLimit: 10, learnedForMs: 10 * 60 * 1000 };
+export const aiPacer = new RpmPacer();
+const learnedRpm = new Map<string, number>(); // scope -> until (epoch ms)
+const pacerScope = (provider: AIProvider, model: string | undefined, apiKey: string) =>
+  provider === 'openrouter' && isOpenRouterFreeModel(model) ? `openrouter:free:${apiKey.slice(-6)}` : `${provider}:${model || '-'}:${apiKey.slice(-6)}`;
+export const rpmLimit = (provider: AIProvider, model: string | undefined, apiKey: string): number => {
+  if (!RPM_LIMITS.enabled) return 0;
+  const scope = pacerScope(provider, model, apiKey);
+  if (scope.startsWith('openrouter:free:')) return RPM_LIMITS.openrouterFree;
+  const until = learnedRpm.get(scope);
+  if (until && until > Date.now()) return RPM_LIMITS.afterRateLimit;
+  if (until) learnedRpm.delete(scope);
+  return 0; // not paced
+};
+const noteRateLimited = (provider: AIProvider, model: string | undefined, apiKey: string) =>
+  learnedRpm.set(pacerScope(provider, model, apiKey), Date.now() + RPM_LIMITS.learnedForMs);
+export const resetPacingForTests = () => { aiPacer.reset(); learnedRpm.clear(); };
+
 async function callAI<T>(
   provider: AIProvider,
   prefs: UserPreferences,
-  operation: (apiKey: string) => Promise<T>
+  operation: (apiKey: string) => Promise<T>,
+  signal?: AbortSignal
 ): Promise<T> {
   let lastError: any = null;
   const maxRetries = (prefs.apiKeys?.filter(k => k.provider === provider).length || 0) + 1;
@@ -749,6 +777,9 @@ async function callAI<T>(
     }
 
     try {
+      // Stay under the provider's requests-per-minute ceiling (waits only when it is reached).
+      await aiPacer.acquire(pacerScope(provider, model, apiKey), rpmLimit(provider, model, apiKey), signal);
+      if (signal?.aborted) throw new AIAbortedError();
       const result = await operation(apiKey);
       incrementUsage(apiKey);
       
@@ -768,6 +799,7 @@ async function callAI<T>(
       if (kind === 'quota') {
         const { scope, ms } = quotaCooldown(provider, model, err);
         markKeyExhausted(apiKey, scope, ms);
+        noteRateLimited(provider, model, apiKey);
         continue; // Try next key
       }
       if (kind === 'auth') {
@@ -905,7 +937,7 @@ async function geminiGenerate(
   apiKey: string,
   model: string,
   contents: string,
-  cfg: { tools?: any[]; responseMimeType?: string; responseSchema?: unknown }
+  cfg: { tools?: any[]; responseMimeType?: string; responseSchema?: unknown; abortSignal?: AbortSignal }
 ): Promise<{ response: any; grounded: boolean }> {
   const wantsSearch = !!cfg.tools?.length;
   if (wantsSearch && !searchGroundingOffReason(apiKey)) {
@@ -1064,7 +1096,7 @@ export const saveAIPriority = (list: AIConfig[] | null) => {
 const isModelUnavailable = (err: any): boolean =>
   /not a valid model|no endpoints found|model .*(not found|does not exist|is not available)|unknown model/i.test(providerErrorMessage(err));
 
-interface FailoverAttempt { provider: AIProvider; model: string; kind: AIErrorKind; status?: number; message: string }
+interface FailoverAttempt { provider: AIProvider; model: string; kind: AIErrorKind; status?: number; message: string; /** Rate limit or server error that may clear on its own. */ transient?: boolean }
 
 /** Thrown when every configured key failed; its message is ready to show. */
 export class AIFailoverError extends Error {
@@ -1135,49 +1167,83 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
  * skipped, the pauses are lifted and the whole chain is tried again, so a
  * student is never locked out by an old limit.
  */
+/** Backoff between full passes over the chain when every model was rate-limited or down (tests may change it). */
+// Off in the unit-test runner (tests that cover it switch it on), on everywhere else.
+const IN_UNIT_TESTS = (import.meta as any).env?.MODE === 'test';
+export const FAILOVER_BACKOFF = { rounds: IN_UNIT_TESTS ? 0 : 2, baseMs: 1000, capMs: 8000 };
+
 export async function withProviderFailover<T>(
   prefs: UserPreferences,
   operation: (providerPrefs: UserPreferences) => Promise<T>,
-  opts: { fast?: boolean; /** Reorders or filters the models tried (e.g. image-reading models only). */ chain?: (c: AIConfig[]) => AIConfig[] } = {}
+  opts: {
+    fast?: boolean;
+    /** Reorders or filters the models tried (e.g. image-reading models only). */
+    chain?: (c: AIConfig[]) => AIConfig[];
+    /** Stops the backoff wait when the student leaves. */
+    signal?: AbortSignal;
+  } = {}
 ): Promise<T> {
   const order = (c: AIConfig[]) => {
     const ordered = opts.fast ? fastFirst(c) : c;
     return opts.chain ? opts.chain(ordered) : ordered;
   };
-  let chain = order(getProviderChain(prefs));
-  if (chain.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
-    clearCooldowns();
-    chain = order(getProviderChain(prefs));
-  }
+  const freshChain = () => {
+    let c = order(getProviderChain(prefs));
+    if (c.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
+      clearCooldowns();
+      c = order(getProviderChain(prefs));
+    }
+    return c;
+  };
+  let chain = freshChain();
   if (chain.length === 0) {
     if (!hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) throw new Error(NO_KEYS_MESSAGE);
     throw buildFailoverError(prefs, []);
   }
   const attempts: FailoverAttempt[] = [];
-  const skipProvider = new Set<AIProvider>();
-  for (const config of chain) {
-    if (skipProvider.has(config.provider)) continue;
-    // An earlier attempt may have used up this key (e.g. no credit left).
-    if (!getBestKey(config.provider, prefs, config.model)) continue;
-    try {
-      return await operation({ ...prefs, aiConfig: config });
-    } catch (err: any) {
-      if (err instanceof AIAbortedError) throw err; // the student left: stop, don't fail over
-      const kind = classifyError(err);
-      const status = getErrorStatus(err);
-      attempts.push({ provider: config.provider, model: config.model, kind, status, message: providerErrorMessage(err) });
-      const label = PROVIDER_LABELS[config.provider];
-      if (kind === 'quota' || status === 404 || err instanceof AIRequestTimeoutError || err?.tryNextModel || isModelUnavailable(err)) {
-        console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
-        continue; // another model or provider may still have quota
+  for (let round = 0; ; round++) {
+    const roundStart = attempts.length;
+    const skipProvider = new Set<AIProvider>();
+    for (const config of chain) {
+      if (skipProvider.has(config.provider)) continue;
+      // An earlier attempt may have used up this key (e.g. no credit left).
+      if (!getBestKey(config.provider, prefs, config.model)) continue;
+      try {
+        return await operation({ ...prefs, aiConfig: config });
+      } catch (err: any) {
+        if (err instanceof AIAbortedError || opts.signal?.aborted) throw err instanceof AIAbortedError ? err : new AIAbortedError(); // the student left: stop, don't fail over
+        const kind = classifyError(err);
+        const status = getErrorStatus(err);
+        const message = providerErrorMessage(err);
+        // 429 and 5xx are worth waiting for; out of credit (402), bad keys, timeouts and bad replies are not.
+        const transient = !(err instanceof AIRequestTimeoutError) && !err?.tryNextModel
+          && ((status === 429 && !OUT_OF_CREDIT_HARD_RE.test(message)) || (kind === 'unavailable' && status !== 504));
+        attempts.push({ provider: config.provider, model: config.model, kind, status, message, transient });
+        const label = PROVIDER_LABELS[config.provider];
+        if (kind === 'quota' || status === 404 || err instanceof AIRequestTimeoutError || err?.tryNextModel || isModelUnavailable(err)) {
+          console.warn(`[AI failover] ${label} ${config.model} unavailable (${kind}${status ? ' ' + status : ''}), trying next option`);
+          continue; // another model or provider may still have quota
+        }
+        if (kind === 'auth' || kind === 'network' || kind === 'unavailable') {
+          console.warn(`[AI failover] skipping ${label} (${kind}${status ? ' ' + status : ''})`);
+          skipProvider.add(config.provider);
+          continue;
+        }
+        throw err; // a real problem with this request: report it, don't spend backup credit
       }
-      if (kind === 'auth' || kind === 'network' || kind === 'unavailable') {
-        console.warn(`[AI failover] skipping ${label} (${kind}${status ? ' ' + status : ''})`);
-        skipProvider.add(config.provider);
-        continue;
-      }
-      throw err; // a real problem with this request: report it, don't spend backup credit
     }
+    // Every option failed. If that was only rate limits (429) or server errors
+    // (5xx), wait with exponential backoff and jitter, then
+    // try the chain again; anything else (bad key, offline) is final.
+    const tried = attempts.slice(roundStart);
+    const retryable = tried.length > 0 && tried.every(a => a.transient);
+    if (!retryable || round >= FAILOVER_BACKOFF.rounds || opts.signal?.aborted) break;
+    const delay = backoffDelay(round, FAILOVER_BACKOFF.baseMs, FAILOVER_BACKOFF.capMs);
+    console.warn(`[AI failover] every model was busy; trying again in ${delay} ms`);
+    await sleep(delay, opts.signal);
+    if (opts.signal?.aborted) throw new AIAbortedError();
+    chain = freshChain();
+    if (chain.length === 0) break;
   }
   throw buildFailoverError(prefs, attempts);
 }
@@ -1198,7 +1264,7 @@ async function claudeText(
   apiKey: string,
   model: string,
   messages: ClaudeMessage[],
-  options: { system?: string; effort?: 'low' | 'medium' | 'high' } = {}
+  options: { system?: string; effort?: 'low' | 'medium' | 'high'; signal?: AbortSignal } = {}
 ): Promise<string> {
   const client = await newAnthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
   const params: any = {
@@ -1215,8 +1281,8 @@ async function claudeText(
         ...params,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
-      })
-    : await client.messages.create(params);
+      }, { signal: options.signal })
+    : await client.messages.create(params, { signal: options.signal });
 
   if (response.stop_reason === 'refusal') {
     throw new Error(`Claude declined this request (${response.stop_details?.category || 'policy'})`);
@@ -1320,6 +1386,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
           ...(opts.json ? { responseMimeType: 'application/json' } : {}),
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
           ...(geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: opts.effort === 'medium' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW } } : {}),
+          abortSignal: opts.signal,
         },
       });
       reply = response.text || '';
@@ -1330,7 +1397,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
           ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } })),
           { type: 'text', text },
         ],
-      }], { system, effort: opts.effort || 'medium' });
+      }], { system, effort: opts.effort || 'medium', signal: opts.signal });
     } else {
       const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
       const params: any = {
@@ -1349,7 +1416,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
     }
     if (!reply) throw Object.assign(new Error(`${PROVIDER_LABELS[config.provider]} (${config.model}) returned an empty reply`), { status: 502, tryNextModel: true });
     return reply;
-  });
+  }, opts.signal);
 }
 
 /**
@@ -1368,9 +1435,8 @@ async function visionCompleteOnce(prefs: UserPreferences, system: string, text: 
   }
   return withProviderFailover(prefs, p => {
     if (opts.signal?.aborted) throw new AIAbortedError();
-    const call = visionOnce(p, system, text, images, opts);
-    return opts.timeoutMs ? withTimeout(call, opts.timeoutMs, opts.signal) : call;
-  }, { chain: visionChain });
+    return withDeadline(signal => visionOnce(p, system, text, images, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, opts.signal);
+  }, { chain: visionChain, signal: opts.signal });
 }
 
 // --- Multi-turn chat (AI interview) ---------------------------------------------
@@ -1405,6 +1471,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
           ...(opts.json ? { responseMimeType: 'application/json' } : {}),
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
           ...(opts.fast && geminiVersion(config.model) >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          abortSignal: opts.signal,
         },
       });
       if (!response.text) throw Object.assign(new Error('Gemini returned an empty reply'), { status: 502, tryNextModel: true });
@@ -1415,7 +1482,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
         apiKey,
         config.model,
         history.map(t => ({ role: t.role === 'model' ? 'assistant' : 'user', content: t.text })),
-        { system, effort: opts.effort || 'low' }
+        { system, effort: opts.effort || 'low', signal: opts.signal }
       );
       if (!text) throw Object.assign(new Error('Claude returned an empty reply'), { status: 502, tryNextModel: true });
       return text;
@@ -1425,7 +1492,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
       ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
     ];
     if (config.provider === 'mistral') {
-      const response = await (await newMistral({ apiKey })).chat.complete({ model: config.model, messages, ...(opts.temperature != null ? { temperature: opts.temperature } : {}) });
+      const response = await (await newMistral({ apiKey })).chat.complete({ model: config.model, messages, ...(opts.temperature != null ? { temperature: opts.temperature } : {}) }, { signal: opts.signal });
       return (response.choices?.[0]?.message?.content as string) || '';
     }
     const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
@@ -1440,7 +1507,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
     // An empty reply (e.g. a free model that spent its tokens thinking) moves on to the next model.
     if (!text) throw Object.assign(new Error(`${PROVIDER_LABELS[config.provider]} returned an empty reply`), { status: 502, tryNextModel: true });
     return text;
-  });
+  }, opts.signal);
 }
 
 /**
@@ -1455,9 +1522,8 @@ export async function chatComplete(prefs: UserPreferences, system: string, histo
 async function chatCompleteOnce(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions): Promise<string> {
   return withProviderFailover(prefs, p => {
     if (opts.signal?.aborted) throw new AIAbortedError();
-    const call = chatOnce(p, system, history, opts);
-    return opts.timeoutMs ? withTimeout(call, opts.timeoutMs, opts.signal) : call;
-  });
+    return withDeadline(signal => chatOnce(p, system, history, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, opts.signal);
+  }, { signal: opts.signal });
 }
 
 export const extractJSON = (text: string, defaultValue?: any): any => {
@@ -1539,7 +1605,7 @@ export const formatError = (error: any): string => {
   return status ? `${said}${http}` : said;
 };
 
-async function fetchDynamicSyllabusOnce(prefs: UserPreferences): Promise<SyllabusData> {
+async function fetchDynamicSyllabusOnce(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
 
@@ -1586,6 +1652,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
     return callAI('google', prefs, async (apiKey) => {
       const ai = await newGoogleGenAI({ apiKey });
       const { response, grounded } = await geminiGenerate(ai, apiKey, config.model, prompt, {
+          abortSignal: signal,
           tools: [{ googleSearch: {} }],
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1642,6 +1709,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
           model: config.model,
           contents: prompt + "\nNOTE: If you couldn't find specific web results, use your internal knowledge to generate a standard, realistic syllabus for this exam.",
           config: {
+            abortSignal: signal,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -1701,7 +1769,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
         .filter(s => s.uri) || [];
       
       return { ...data, sources };
-    });
+    }, signal);
   } else {
     return callAI(config.provider, prefs, async (apiKey) => {
       let client;
@@ -1749,11 +1817,11 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
       if (config.provider === 'openai' || config.provider === 'openrouter') {
         client = await newOpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'anthropic') {
-        const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }]);
+        const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }], { signal });
         const data = extractJSON(text || '{}');
         
         if (!data.sections || data.sections.length === 0) {
-          const fallbackText = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }]);
+          const fallbackText = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }], { signal });
           return { ...extractJSON(fallbackText || '{}'), sources: [] };
         }
         return { ...data, sources: [] };
@@ -1765,7 +1833,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
           model: config.model,
           messages: [{ role: 'user', content: finalPrompt }],
           responseFormat: { type: 'json_object' }
-        });
+        }, { signal });
         const data = extractJSON(response.choices?.[0]?.message?.content as string || '{}');
         
         if (!data.sections || data.sections.length === 0) {
@@ -1773,7 +1841,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
             model: config.model,
             messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }],
             responseFormat: { type: 'json_object' }
-          });
+          }, { signal });
           return { ...extractJSON(fallbackResponse.choices?.[0]?.message?.content as string || '{}'), sources: [] };
         }
         return { ...data, sources: [] };
@@ -1786,7 +1854,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
           model: config.model,
           messages: [{ role: 'user', content: finalPrompt }],
           ...jsonMode
-        });
+        }, { signal });
         const data = extractJSON(response.choices[0].message.content || '{}');
         
         if (!data.sections || data.sections.length === 0) {
@@ -1794,13 +1862,13 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
             model: config.model,
             messages: [{ role: 'user', content: finalPrompt + "\nNOTE: Use your internal knowledge to generate a standard syllabus." }],
             ...jsonMode
-          });
+          }, { signal });
           return { ...extractJSON(fallbackResponse.choices[0].message.content || '{}'), sources: [] };
         }
         return { ...data, sources: [] };
       }
       throw new Error("Unsupported provider configuration");
-    });
+    }, signal);
   }
 }
 
@@ -1819,7 +1887,7 @@ export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<Syll
 
 async function fetchDynamicSyllabusFailover(prefs: UserPreferences): Promise<SyllabusData> {
   return withProviderFailover(prefs, async (p) => {
-    const raw = await withTimeout(fetchDynamicSyllabusOnce(p), SYLLABUS_TIMEOUT_MS);
+    const raw = await withDeadline(signal => fetchDynamicSyllabusOnce(p, signal), SYLLABUS_TIMEOUT_MS);
     try {
       return normalizeSyllabus(raw);
     } catch (err: any) {
@@ -1858,15 +1926,15 @@ export async function fetchQuickSyllabus(prefs: UserPreferences, signal?: AbortS
 async function fetchQuickSyllabusFailover(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
   return withProviderFailover(prefs, async (p) => {
     if (signal?.aborted) throw new AIAbortedError();
-    const reply = await withTimeout(
-      chatOnce(p, 'You are an exam syllabus expert. Reply with JSON only.', [{ role: 'user', text: buildQuickSyllabusPrompt(p) }], { json: true, fast: true, signal }),
+    const reply = await withDeadline(
+      s => chatOnce(p, 'You are an exam syllabus expert. Reply with JSON only.', [{ role: 'user', text: buildQuickSyllabusPrompt(p) }], { json: true, fast: true, signal: s }),
       QUICK_SYLLABUS_TIMEOUT_MS, signal);
     try {
       return normalizeSyllabus(extractJSON(reply, {}));
     } catch (err: any) {
       throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
     }
-  }, { fast: true });
+  }, { fast: true, signal });
 }
 
 // --- Question generation -------------------------------------------------------
@@ -1913,6 +1981,36 @@ export const withTimeout = <T>(promise: Promise<T>, ms: number, signal?: AbortSi
       v => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(v); },
       e => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(e); },
     );
+  });
+};
+
+/** Time limit for an AI request whose caller set none. */
+export const DEFAULT_AI_TIMEOUT_MS = 120000;
+
+/**
+ * Runs one request with its own AbortSignal and a time limit. On timeout the
+ * signal aborts (so the HTTP request is really cancelled, not just ignored)
+ * and AIRequestTimeoutError is thrown; if the caller's signal aborts first,
+ * AIAbortedError. Timer and listener are always cleaned up.
+ */
+export const withDeadline = <T>(run: (signal: AbortSignal) => Promise<T>, ms: number, parent?: AbortSignal): Promise<T> => {
+  if (parent?.aborted) return Promise.reject(new AIAbortedError());
+  const ctl = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const settle = () => {
+      if (done) return false;
+      done = true;
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', onAbort);
+      return true;
+    };
+    const timer = setTimeout(() => { if (settle()) { ctl.abort(); reject(new AIRequestTimeoutError(ms)); } }, ms);
+    const onAbort = () => { if (settle()) { ctl.abort(); reject(new AIAbortedError()); } };
+    parent?.addEventListener('abort', onAbort, { once: true });
+    let p: Promise<T>;
+    try { p = run(ctl.signal); } catch (e) { p = Promise.reject(e); }
+    p.then(v => { if (settle()) resolve(v); }, e => { if (settle()) reject(e); });
   });
 };
 
@@ -2105,11 +2203,11 @@ export async function generateQuestions(
   const timeoutMs = options.timeoutMs ?? 60000;
   const questions = await withProviderFailover(prefs, async (p) => {
     if (options.signal?.aborted) throw new AIAbortedError();
-    const raw = await withTimeout(generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid, options.focus), timeoutMs, options.signal);
+    const raw = await withDeadline(signal => generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid, options.focus, signal), timeoutMs, options.signal);
     const batch = normalizeQuestionBatch(raw, sectionName, options.avoid);
     if (batch.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
     return batch;
-  }, { fast: options.fast });
+  }, { fast: options.fast, signal: options.signal });
   return questions;
 }
 
@@ -2120,7 +2218,8 @@ async function generateQuestionsOnce(
   syllabus?: SyllabusData | null,
   sectionName?: string,
   avoid: string[] = [],
-  focus: string[] = []
+  focus: string[] = [],
+  signal?: AbortSignal
 ): Promise<any> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
@@ -2139,25 +2238,26 @@ async function generateQuestionsOnce(
           // Fast answers: low thinking on Gemini 3+, thinking off on 2.5 Flash.
           ...(v >= 3 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
             : /2\.5-flash/.test(config.model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          abortSignal: signal,
         },
       });
       return extractJSON(response.text || '[]', []);
     }
     if (config.provider === 'anthropic') {
-      const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt }], { effort: 'low' });
+      const text = await claudeText(apiKey, config.model, [{ role: 'user', content: prompt }], { effort: 'low', signal });
       return extractJSON(text || '[]', []);
     }
     if (config.provider === 'mistral') {
       const mistral = await newMistral({ apiKey });
-      const response = await mistral.chat.complete({ model: config.model, messages: [{ role: 'user', content: prompt }] });
+      const response = await mistral.chat.complete({ model: config.model, messages: [{ role: 'user', content: prompt }] }, { signal });
       return extractJSON(response.choices?.[0]?.message?.content as string || '[]', []);
     }
     const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
     const params: any = { model: config.model, messages: [{ role: 'user', content: prompt }] };
     if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
-    const response = await client.chat.completions.create(params);
+    const response = await client.chat.completions.create(params, { signal });
     return extractJSON(response.choices?.[0]?.message?.content || '[]', []);
-  });
+  }, signal);
 }
 
 // --- On-demand diagrams -------------------------------------------------------
@@ -2185,7 +2285,7 @@ async function drawDiagram(diagramPrompt: string, prefs: UserPreferences): Promi
   if (!apiKey || imageGenUnavailable) return undefined;
   try {
     const ai = await newGoogleGenAI({ apiKey });
-    const response: any = await withTimeout(ai.models.generateContent({
+    const response: any = await withDeadline(signal => ai.models.generateContent({
       model: 'gemini-2.5-flash-image',
       contents: {
         parts: [{
@@ -2193,7 +2293,7 @@ async function drawDiagram(diagramPrompt: string, prefs: UserPreferences): Promi
             `White background, clear lines and labels where needed. Do NOT show or hint at the answer.`,
         }],
       },
-      config: { imageConfig: { aspectRatio: '4:3' } } as any,
+      config: { imageConfig: { aspectRatio: '4:3' }, abortSignal: signal } as any,
     }), 45000);
     for (const part of response.candidates?.[0]?.content?.parts || []) {
       if (part.inlineData) return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;

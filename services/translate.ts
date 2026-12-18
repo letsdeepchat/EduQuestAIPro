@@ -1,3 +1,4 @@
+import { chunk, createLimiter } from '../lib/async';
 import type { Question, UserPreferences } from '../types';
 import { chatComplete, extractJSON } from './aiService';
 import { inForeground } from './foreground';
@@ -14,6 +15,9 @@ type Fields = Pick<Question, 'text' | 'options' | 'explanation' | 'passage' | 'a
 const STORE = 'edu_quest_translations';
 const MAX_ENTRIES = 800;
 export const TRANSLATE_BATCH = 8;
+/** Translation requests running at once (well under half of a free plan's per-minute limit). */
+export const TRANSLATE_CONCURRENCY = 2;
+const translateGate = createLimiter(TRANSLATE_CONCURRENCY);
 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 const keyOf = (q: Question, lang: string) => `${lang}:${hash(`${q.text}\u0001${q.options.join('\u0001')}\u0001${q.passage || ''}`)}`;
@@ -69,17 +73,20 @@ async function translateBatch(prefs: UserPreferences, qs: Question[], lang: stri
 }
 
 /** Translates the questions that aren't cached or already being translated, a batch per request. */
-export function translateQuestions(prefs: UserPreferences, questions: Question[], lang: string): Promise<void> {
+export async function translateQuestions(prefs: UserPreferences, questions: Question[], lang: string): Promise<void> {
   const todo = questions.filter(q => !translated(q, lang) && !inflight.has(keyOf(q, lang)));
-  const jobs: Promise<void>[] = [];
-  for (let i = 0; i < todo.length; i += TRANSLATE_BATCH) {
-    const batch = todo.slice(i, i + TRANSLATE_BATCH);
-    const job = inForeground(() => translateBatch(prefs, batch, lang)).finally(() => batch.forEach(q => inflight.delete(keyOf(q, lang))));
+  // Bounded: at most TRANSLATE_CONCURRENCY requests at once, never one per batch all together.
+  const jobs = chunk(todo, TRANSLATE_BATCH).map(batch => {
+    const job = translateGate.run(() => inForeground(() => translateBatch(prefs, batch, lang)))
+      .finally(() => batch.forEach(q => inflight.delete(keyOf(q, lang))));
     batch.forEach(q => inflight.set(keyOf(q, lang), job));
-    jobs.push(job);
-  }
+    return job;
+  });
   const waits = questions.map(q => inflight.get(keyOf(q, lang))).filter(Boolean) as Promise<void>[];
-  return Promise.all([...new Set([...jobs, ...waits])]).then(() => undefined);
+  // allSettled: one failed batch never hides the others; the first failure is still reported.
+  const results = await Promise.allSettled([...new Set([...jobs, ...waits])]);
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 export const clearTranslationsForTests = () => { memory = {}; inflight.clear(); try { localStorage.removeItem(STORE); } catch { /* ignore */ } };

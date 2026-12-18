@@ -75,6 +75,16 @@ export function stopLensSession() {
   persist();
 }
 
+/** Rapid double taps on the same start button run once (the second tap within this time is ignored). */
+export const DOUBLE_TAP_MS = 1200;
+let lastStart = { key: '', at: 0 };
+const isDoubleTap = (key: string) => {
+  const now = Date.now();
+  const dup = key === lastStart.key && now - lastStart.at < DOUBLE_TAP_MS && isLensRunning();
+  if (!dup) lastStart = { key, at: now };
+  return dup;
+};
+
 const begin = (title: string, items: LensItem[] = [], phase: LensPhase = 'reading', message?: string) => {
   controller?.abort();
   controller = new AbortController();
@@ -119,6 +129,7 @@ async function runSolve(prefs: UserPreferences, signal: AbortSignal) {
 
 /** One photo or screenshot (camera or gallery): solved in one request. */
 export async function startImageSolve(prefs: UserPreferences, blob: Blob, name = 'photo') {
+  if (isDoubleTap(`image:${name}:${blob.size}`)) return;
   const signal = begin('Photo', [{ n: 1, source: '', status: 'solving' }], 'solving', 'Reading the question…');
   const release = holdScreenOn();
   try {
@@ -142,6 +153,7 @@ export async function startImageSolve(prefs: UserPreferences, blob: Blob, name =
 
 /** Several screenshots: each one is solved on its own (one or more questions each). */
 export async function startImagesSolve(prefs: UserPreferences, atts: Attachment[]) {
+  if (isDoubleTap(`images:${atts.map(a => `${a.name}:${a.file?.size ?? ''}`).join('|')}`)) return;
   const signal = begin(`${atts.length} screenshots`, atts.map((a, i) => ({ n: i + 1, source: a.name, status: 'pending' as const })), 'solving');
   const release = holdScreenOn();
   try {
@@ -169,6 +181,7 @@ export async function startImagesSolve(prefs: UserPreferences, atts: Attachment[
 
 /** Text (from a QR code, or typed): split into questions and solved. */
 export async function startTextSolve(prefs: UserPreferences, text: string, title = 'Scanned text') {
+  if (isDoubleTap(`text:${text.length}:${text.slice(0, 80)}`)) return;
   const signal = begin(title, [], 'splitting', 'Finding the questions…');
   try {
     const items = await itemsFromText(prefs, text, signal);
@@ -182,6 +195,7 @@ export async function startTextSolve(prefs: UserPreferences, text: string, title
 
 /** Question papers and documents (PDF, Word, slides, photos of pages): read, split, then solved in one request. */
 export async function startPaperSolve(prefs: UserPreferences, atts: Attachment[]) {
+  if (isDoubleTap(`paper:${atts.map(a => `${a.name}:${a.file?.size ?? ''}`).join('|')}`)) return;
   const title = atts.length === 1 ? atts[0].name : `${atts.length} files`;
   const signal = begin(title, [], 'reading', 'Reading your files…');
   try {
@@ -213,4 +227,4 @@ export async function resumeLensSession(prefs: UserPreferences) {
 }
 
 /** For tests. */
-export const resetLensForTests = () => { controller?.abort(); controller = null; session = null; emit(); };
+export const resetLensForTests = () => { controller?.abort(); controller = null; session = null; lastStart = { key: '', at: 0 }; emit(); };

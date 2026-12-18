@@ -15,6 +15,7 @@
  *
  * A single photo of one question goes to the model in one request.
  */
+import { backoffDelay, sleep } from '../lib/async';
 import type { UserPreferences } from '../types';
 import { AIAbortedError, extractJSON, formatError, visionComplete, type ImagePart } from './aiService';
 import { extractAttachment, type Attachment } from './fileReader';
@@ -309,8 +310,9 @@ export const MAX_PER_REQUEST = 50;
 const MAX_QUESTION_CHARS = 3000;
 /** Gap between requests, so free plans (a few requests a minute) are never flooded. */
 export const REQUEST_GAP_MS = 4000;
-/** Wait after a rate-limit error before trying again. */
-const RATE_LIMIT_WAIT_MS = 20000;
+/** First wait after a rate-limit or server error; doubles each time in a row, with jitter (cap 60 s). */
+const RATE_LIMIT_BASE_MS = 5000;
+const RATE_LIMIT_CAP_MS = 60000;
 
 /**
  * One request for a list of questions. Returns the valid solutions it got,
@@ -355,11 +357,8 @@ export interface SolveOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-const wait = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
-  if (signal?.aborted || ms <= 0) { resolve(); return; }
-  const t = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-});
+/** Abortable wait that also removes its abort listener (lib/async sleep). */
+const wait = sleep;
 
 const isRateLimit = (err: any) => err?.status === 429 || /\b429\b|rate.?limit|quota|resource.?exhausted|too many requests/i.test(String(err?.message || ''));
 
@@ -384,6 +383,7 @@ export async function solveItems(prefs: UserPreferences, items: LensItem[], opts
   let first = true;
   let lastError = '';
   let retry = false;
+  let busy = 0; // rate-limit or server errors in a row (exponential backoff)
   while (!opts.signal?.aborted) {
     const todo = items.filter(i => i.status !== 'done');
     if (!todo.length) return;
@@ -400,7 +400,7 @@ export async function solveItems(prefs: UserPreferences, items: LensItem[], opts
     } catch (err: any) {
       if (err instanceof AIAbortedError || opts.signal?.aborted) break;
       lastError = formatError(err);
-      if (isRateLimit(err)) await sleep(RATE_LIMIT_WAIT_MS, opts.signal);
+      if (isRateLimit(err) || Number(err?.status) >= 500) await sleep(backoffDelay(busy++, RATE_LIMIT_BASE_MS, RATE_LIMIT_CAP_MS), opts.signal);
     }
     batch.forEach(it => {
       const s = got.get(it.n);
@@ -408,6 +408,7 @@ export async function solveItems(prefs: UserPreferences, items: LensItem[], opts
     });
     if (got.size) {
       stalls = 0;
+      busy = 0;
       // Solutions that only restated the question are asked for again, with a firmer note.
       retry = rejected > 0;
       // A reply cut short: the next request carries about as many as this one returned.

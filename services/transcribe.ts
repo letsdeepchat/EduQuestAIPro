@@ -1,6 +1,6 @@
 import { ThinkingLevel, newGoogleGenAI } from './sdk';
 import type { UserPreferences } from '../types';
-import { chatComplete, extractJSON, geminiFallbackModels, getBestKey, providerErrorMessage, withTimeout } from './aiService';
+import { chatComplete, extractJSON, geminiFallbackModels, getBestKey, providerErrorMessage, withDeadline } from './aiService';
 import { bytesToBase64 } from './voiceRecorder';
 
 /**
@@ -52,7 +52,7 @@ async function viaOpenRouter(key: string, b64: string, prompt: string, signal: A
   return toResult(body?.choices?.[0]?.message?.content || '', 'OpenRouter');
 }
 
-async function viaGemini(key: string, b64: string, prompt: string): Promise<Transcription> {
+async function viaGemini(key: string, b64: string, prompt: string, signal: AbortSignal): Promise<Transcription> {
   const ai = await newGoogleGenAI({ apiKey: key });
   let last: unknown;
   for (const model of geminiFallbackModels().slice(0, 2)) {
@@ -60,11 +60,12 @@ async function viaGemini(key: string, b64: string, prompt: string): Promise<Tran
       const response = await ai.models.generateContent({
         model,
         contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: b64 } }, { text: prompt }] }],
-        config: { responseMimeType: 'application/json', ...(/gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}) },
+        config: { responseMimeType: 'application/json', abortSignal: signal, ...(/gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}) },
       });
       return toResult(response.text || '', 'Gemini');
     } catch (err) {
       last = err;
+      if (signal.aborted) break;
     }
   }
   throw last;
@@ -104,19 +105,18 @@ export async function transcribeAnswer(prefs: UserPreferences, wav: Uint8Array, 
   const google = getBestKey('google', prefs);
   const openai = getBestKey('openai', prefs);
   if (openrouter) routes.push(['OpenRouter', s => viaOpenRouter(openrouter, b64, prompt, s)]);
-  if (google) routes.push(['Gemini', () => viaGemini(google, b64, prompt)]);
+  if (google) routes.push(['Gemini', s => viaGemini(google, b64, prompt, s)]);
   if (openai) routes.push(['OpenAI', s => viaOpenAI(prefs, openai, wav, question, s)]);
   if (!routes.length) throw new Error('Voice answers need an OpenRouter, Gemini or OpenAI key. Add one in AI Core, or type your answer.');
 
   const failures: string[] = [];
   for (const [name, run] of routes) {
-    const controller = new AbortController();
     try {
-      const result = await withTimeout(run(controller.signal), ROUTE_TIMEOUT_MS);
+      // The route's own signal aborts on timeout, so the upload really stops.
+      const result = await withDeadline(signal => run(signal), ROUTE_TIMEOUT_MS);
       if (result.transcript) return result;
       failures.push(`${name}: heard no speech`);
     } catch (err: any) {
-      controller.abort();
       failures.push(`${name}: ${providerErrorMessage(err) || err?.message || 'failed'}`);
     }
   }

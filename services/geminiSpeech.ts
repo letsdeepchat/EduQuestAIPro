@@ -4,7 +4,11 @@
  * Interactions API; older keys or regions may only have the generateContent
  * preview model, which is tried last. The first route that works is reused.
  */
+import { fetchWithTimeout } from '../lib/async';
+
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+/** One sentence of speech must arrive within this time, or the next route is tried. */
+const SPEECH_TIMEOUT_MS = 30000;
 
 export interface SpeechRoute { api: 'interactions' | 'generate'; model: string }
 
@@ -82,12 +86,12 @@ const base64ToBytes = (b64: string) => {
 
 async function callRoute(route: SpeechRoute, text: string, key: string, signal?: AbortSignal) {
   const url = route.api === 'interactions' ? `${BASE}/interactions` : `${BASE}/models/${route.model}:generateContent`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(requestBody(route, text)),
     signal,
-  });
+  }, SPEECH_TIMEOUT_MS);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new SpeechHttpError(res.status, `Gemini speech ${route.model}: ${res.status} ${body.slice(0, 200)}`);
@@ -123,7 +127,7 @@ export async function geminiSpeech(text: string, key: string, signal?: AbortSign
     } catch (err) {
       last = err;
       if (signal?.aborted) throw err;
-      const status = err instanceof SpeechHttpError ? err.status : 0;
+      const status = err instanceof SpeechHttpError ? err.status : Number((err as any)?.status) || 0; // 504: this route timed out
       if (remembered && route.model === remembered.model) saveRoute(null);
       if (status === 401 || status === 0) break; // bad key or offline: no model will work
       blockedUntil.set(route.model, Date.now() + (status === 429 || status >= 500 ? BLOCK_MS.quota : BLOCK_MS.missing));

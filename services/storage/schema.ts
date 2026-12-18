@@ -73,6 +73,21 @@ export const snapshotLocalStorage = (): Record<string, string> => {
   return out;
 };
 
+/**
+ * Puts back the values a failed step changed. Keys that appeared meanwhile
+ * are left alone (they may be new data the student saved during the step),
+ * so a rollback never deletes anything.
+ */
+export const rollbackLocalStorage = (before: Record<string, string>): number => {
+  let n = 0;
+  for (const [k, v] of Object.entries(before)) {
+    try {
+      if (localStorage.getItem(k) !== v) { localStorage.setItem(k, v); n++; }
+    } catch { /* storage blocked: the backup in IndexedDB still has it */ }
+  }
+  return n;
+};
+
 export interface MigrationReport { from: number; to: number; ran: string[]; backup: boolean }
 
 let running: Promise<MigrationReport> | null = null;
@@ -92,11 +107,15 @@ async function doRun(): Promise<MigrationReport> {
   if (hasData) report.backup = await saveBackup(`before-v${CURRENT_SCHEMA_VERSION}-${Date.now()}`, { from, localStorage: snapshot });
   for (const m of MIGRATIONS) {
     if (m.to <= from) continue;
+    // Each step is all-or-nothing for the values it changes: if it fails, the
+    // keys it changed get their old values back and the version stays put.
+    const before = snapshotLocalStorage();
     try {
       await m.run();
     } catch (err) {
+      const rolledBack = rollbackLocalStorage(before);
       // Stop here; the next start tries again from this step.
-      console.warn(`Data migration to v${m.to} failed`, err);
+      console.warn(`Data migration to v${m.to} failed; ${rolledBack} changed value(s) restored`, err);
       break;
     }
     try { localStorage.setItem(SCHEMA_KEY, String(m.to)); } catch { /* blocked */ }
