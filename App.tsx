@@ -252,17 +252,15 @@ const App: React.FC = () => {
   }, [lastPrefs]);
 
   // Cloud sync: after sign-in or a restore, reload what came back.
-  // Started once the first screen is drawn: it loads Firebase, which the Home screen never needs.
   useEffect(() => {
     let alive = true;
-    const cancel = whenIdle(() => {
-      initSync(() => {
-        listPaperSummaries().then(setLocalPapers).catch(() => {});
-        setTopicProgress(loadTopicProgressFromStorage().progress);
-        setLastPrefs(readLastPrefs());
-      }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
-    }, 1500);
-    return () => { alive = false; cancel(); };
+    // Sign-in is ready from the first screen, as in 1.0.19.
+    initSync(() => {
+      listPaperSummaries().then(setLocalPapers).catch(() => {});
+      setTopicProgress(loadTopicProgressFromStorage().progress);
+      setLastPrefs(readLastPrefs());
+    }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
+    return () => { alive = false; };
   }, []);
 
   // Any change to the study data: re-arm the alarms and schedule a batched push.

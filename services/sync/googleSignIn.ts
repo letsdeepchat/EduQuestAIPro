@@ -16,7 +16,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
  * with "custom URI scheme" enabled (browser route on Android 9-13).
  */
 export const GOOGLE_WEB_CLIENT_ID: string = (firebaseConfig as any).oAuthClientId || '';
-export const GOOGLE_ANDROID_CLIENT_ID: string = (firebaseConfig as any).androidOAuthClientId || '';
+export const GOOGLE_ANDROID_CLIENT_ID = '';
 
 interface GoogleAuthPlugin {
   isAvailable(): Promise<{ credentialManager: boolean; browser: boolean }>;
