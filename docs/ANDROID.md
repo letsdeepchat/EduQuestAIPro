@@ -472,6 +472,24 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Camera.** The preview stays hidden behind a "Starting camera…" state until frames play, with a transparent poster, so the WebView's own stretched placeholder never shows; the stream is shown with `object-fit: cover` at its own aspect ratio. The back button and back gesture close only the camera (same as Cancel: the camera is released at once), in Custom Exam and in Lens. Overlays register with `services/backStack.ts`, which the app's back handler asks first on every screen; sheets (attach, QR result, courses) use it too.
 
+## Speed and upgrade-safe storage (1.0.20)
+
+**Data survives every update.** Updates keep the package (`com.eduquestai.prep`), the signing key and the WebView origin (`https://localhost`, served from the APK by `shouldInterceptRequest`); a unit test fails if `ORIGIN` or the package changes, or if the shell gains `clearCache`/`WebStorage.deleteAllData`. Android never clears an app's internal storage on update, and nothing in the app clears it: no `localStorage.clear()`, no `indexedDB.deleteDatabase()`, and on the web only the old service worker's app-shell caches are removed, by name. Store and key names never contain the app version.
+
+**Durable copy** (`services/storage/durable.ts`, `android-lite/.../DurableStore.java`). A second copy of the student's data lives in the app's own files (`files/userdata`): every app localStorage key except caches, the History papers and the generated papers kept for reopening. Writes run on a background thread, each to a temporary file that is synced and renamed (no half-written files). Only what changed is copied (a hash index, `eq_durable_index`): once when the app is idle after start, after each saved or deleted paper, and when the app goes to the background. If WebView data is ever lost, the next start puts back whatever is missing before the first screen, never overwriting a value that is present. `allowBackup` stays false: WebView storage holds the student's own AI keys, which must not go into a cloud backup; the opt-in cloud sync is the backup.
+
+**Migrations** (`services/storage/schema.ts`). `eq_schema_version` (now 2) records which forward-only migrations ran; before the first one on a device with data, a snapshot of the app's localStorage goes into IndexedDB (`backups`, newest 3). v2: the paper database gains a light index, built inside its own upgrade transaction; papers kept in the old localStorage fallback are copied in; old Lens sessions get the fields 1.0.19 added. Readers still accept older shapes. `navigator.storage.persist()` is requested after start.
+
+**Light paper index** (`services/localHistory.ts`). Home, History, Study Plan and weak spots read `paper_meta` (scores, dates and a per-question concept digest), never the questions; a paper is read in full only when opened for review, and the last 5 opened stay in memory. Saving and pruning never read all papers. The generated-paper cache reads by id and by exam key instead of loading every paper on each progress save.
+
+**Cold start.** Start-up JavaScript went from 3.8 MB to 0.57 MB: the AI SDKs (`services/sdk.ts`), Firestore and Firebase Auth, charts, PDF, QR and Office readers, and every screen other than Home load on demand and are prefetched when the phone is idle; cloud sync starts after the first screen. A skeleton is drawn with the HTML, in the student's theme, and web fonts no longer block the first paint. `hardwareAccelerated` is set explicitly.
+
+**Smoothness.** The exam countdown and per-question timer update only themselves (the question card is memoised and not redrawn by ticks); History rows off screen are not laid out (`content-visibility`); the header and navigation bar no longer use a backdrop blur.
+
+**Network and media.** Identical AI requests already running are shared (a double tap costs one call; `services/inflight.ts`), with cancelled requests never joined. Photos go to the AI at most 1800 px a side at 80% JPEG, and decoded bitmaps are released at once. Settings has "Clear temporary cache (keeps saved tests & notes)": it removes only the syllabus, translation and model-list caches.
+
+**App Bundle.** `BUNDLETOOL=/path/to/bundletool-all.jar android-lite/build.sh` also builds `EduQuestAI-<version>.aab` (proto resources from `aapt2 link --proto-format`, base module, `bundletool build-bundle`, signed with the same key by `jarsigner`, then `bundletool validate`).
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

@@ -21,7 +21,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { doc, getDoc, writeBatch } from 'firebase/firestore';
-import { auth, db, googleProvider } from '../../firebase';
+import { firebaseAuth, firestore } from '../../firebase';
 import { hasNativeGoogle, nativeGoogleIdToken, pendingNativeGoogleIdToken } from './googleSignIn';
 import type { MistakeItem } from '../study/mistakes';
 import type { LocalExamPaper } from '../localHistory';
@@ -55,21 +55,29 @@ export const firestoreBackend: SyncBackend = {
   name: 'Firebase',
 
   onUser(cb) {
-    return onAuthStateChanged(auth, u => cb(u ? toUser(u) : null));
+    let off: (() => void) | null = null;
+    let stopped = false;
+    firebaseAuth().then(({ auth }) => {
+      if (!stopped) off = onAuthStateChanged(auth, u => cb(u ? toUser(u) : null));
+    }).catch(() => cb(null));
+    return () => { stopped = true; off?.(); };
   },
 
   async signUp(email, password, displayName) {
+    const { auth } = await firebaseAuth();
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
     if (displayName?.trim()) await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
     return toUser({ ...cred.user, displayName: displayName?.trim() || cred.user.displayName });
   },
 
   async signIn(email, password) {
+    const { auth } = await firebaseAuth();
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     return toUser(cred.user);
   },
 
   async signInWithGoogle() {
+    const { auth, googleProvider } = await firebaseAuth();
     if (hasNativeGoogle()) {
       const idToken = await nativeGoogleIdToken();
       const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
@@ -80,6 +88,7 @@ export const firestoreBackend: SyncBackend = {
   },
 
   async resumeGoogle() {
+    const { auth } = await firebaseAuth();
     const idToken = await pendingNativeGoogleIdToken();
     if (!idToken) return null;
     const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
@@ -87,14 +96,16 @@ export const firestoreBackend: SyncBackend = {
   },
 
   async updateDisplayName(name) {
+    const { auth } = await firebaseAuth();
     if (auth.currentUser) await updateProfile(auth.currentUser, { displayName: name.trim() });
   },
 
-  resetPassword: email => sendPasswordResetEmail(auth, email.trim()),
+  resetPassword: async email => sendPasswordResetEmail((await firebaseAuth()).auth, email.trim()),
 
-  signOut: () => signOut(auth),
+  signOut: async () => signOut((await firebaseAuth()).auth),
 
   async pullState(uid) {
+    const { db } = await firestore();
     const snap = await getDoc(doc(db, 'users', uid, 'sync', 'state'));
     if (!snap.exists()) return null;
     const { ownerUid: _owner, ...state } = snap.data();
@@ -102,6 +113,7 @@ export const firestoreBackend: SyncBackend = {
   },
 
   async pullBuckets(uid, buckets) {
+    const { db } = await firestore();
     const out: Record<number, MistakeItem[]> = {};
     await Promise.all(buckets.map(async b => {
       const snap = await getDoc(doc(db, 'users', uid, 'mistakes', `b${b}`));
@@ -112,6 +124,7 @@ export const firestoreBackend: SyncBackend = {
   },
 
   async pullPapers(uid, ids) {
+    const { db } = await firestore();
     const papers = await Promise.all(ids.map(async id => {
       const snap = await getDoc(doc(db, 'users', uid, 'papers', id));
       if (!snap.exists()) return null;
@@ -122,6 +135,7 @@ export const firestoreBackend: SyncBackend = {
   },
 
   async commit(uid, payload: CommitPayload) {
+    const { db } = await firestore();
     const batch = writeBatch(db);
     // Every document lives under users/{uid}: the rules only let that signed-in user touch it.
     if (payload.state) {

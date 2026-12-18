@@ -715,3 +715,7 @@ html.dark .disabled\:bg-\[\#D4D0C8\]:disabled { background-color: #3A3834; color
    to every child but the last, which left a strip of page showing below). */
 .fixed.inset-0[role='dialog'],
 .fixed.inset-0[role='alertdialog'] { margin: 0 !important; }
+
+/* Long lists (History, notes, mistakes): rows off screen are not laid out or
+   painted until scrolled near, so 200 saved papers scroll like 10. */
+.cv-auto { content-visibility: auto; contain-intrinsic-size: auto 132px; }

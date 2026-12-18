@@ -104,24 +104,54 @@ export async function savePaper(paper: CachedPaper): Promise<void> {
   prune().catch(() => {});
 }
 
+// Runs after a save; reads the full list only when there are too many papers
+// (progress saves during a test happen every few answers and must stay cheap).
 async function prune() {
-  const list = await all();
-  if (list.length <= MAX) return;
-  const drop = list.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX);
   const db = await openDb();
   if (!db) return;
+  const count = await new Promise<number>(resolve => {
+    try {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    } catch { resolve(0); }
+  });
+  if (count <= MAX) return;
+  const list = await all();
+  const drop = list.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX);
   const tx = db.transaction(STORE, 'readwrite');
   drop.forEach(p => { tx.objectStore(STORE).delete(p.id); memory.delete(p.id); });
 }
 
 export async function getPaper(id: string): Promise<CachedPaper | null> {
   if (memory.has(id)) return memory.get(id)!;
-  return (await all()).find(p => p.id === id) || null;
+  const db = await openDb();
+  if (!db) return (await all()).find(p => p.id === id) || null;
+  return new Promise(resolve => {
+    try {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(id);
+      req.onsuccess = () => resolve((req.result as CachedPaper) || null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
 }
+
+/** Every saved paper (for the on-device durable copy; background only). */
+export const allCachedPapers = () => all();
 
 /** The most recent saved paper for this exam setup (and topic, for practice). */
 export async function latestPaper(key: string): Promise<CachedPaper | null> {
-  const list = (await all()).filter(p => p.key === key && p.questions.length > 0);
+  const db = await openDb();
+  const forKey = db
+    ? await new Promise<CachedPaper[]>(resolve => {
+      try {
+        const req = db.transaction(STORE, 'readonly').objectStore(STORE).index('key').getAll(key);
+        req.onsuccess = () => resolve((req.result || []) as CachedPaper[]);
+        req.onerror = () => resolve([]);
+      } catch { resolve([]); }
+    })
+    : await all();
+  const list = forKey.filter(p => p.key === key && Array.isArray(p.questions) && p.questions.length > 0);
   return list.sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
 }
 

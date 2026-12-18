@@ -9,24 +9,36 @@
     <title>EduQuestAI</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Plus+Jakarta+Sans:wght@500..800&family=Hind:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Web fonts never block the first paint (offline or a slow network would
+         hold the start screen); the system font shows until they arrive. -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Plus+Jakarta+Sans:wght@500..800&family=Hind:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <style>
         html, body { background-color: #FAF9F6; color: #1F1E1D; margin: 0; overflow-x: hidden; }
+        /* Start-up skeleton: drawn with the HTML, replaced when the app renders. */
+        .boot { display: flex; flex-direction: column; height: 100vh; }
+        .boot-bar { height: 56px; border-bottom: 1px solid #E5E2DC; display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+        .boot-dot { width: 36px; height: 36px; border-radius: 10px; background: #F0D5C6; }
+        .boot-line { height: 12px; border-radius: 6px; background: #ECEAE4; }
+        .boot-main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+        .boot-card { height: 96px; border-radius: 16px; background: #fff; border: 1px solid #E5E2DC; }
+        .boot-nav { height: 60px; border-top: 1px solid #E5E2DC; }
+        html.boot-dark, html.boot-dark body { background-color: #191817; }
+        html.boot-dark .boot-bar, html.boot-dark .boot-nav, html.boot-dark .boot-card { border-color: #2F2E2B; }
+        html.boot-dark .boot-card { background: #22211F; }
+        html.boot-dark .boot-line { background: #2F2E2B; }
+        html.boot-dark .boot-dot { background: #4A3328; }
     </style>
-<script type="importmap">
-{
-  "imports": {
-    "react/": "https://esm.sh/react@^19.2.3/",
-    "react": "https://esm.sh/react@^19.2.3",
-    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
-    "@google/genai": "https://esm.sh/@google/genai@^1.34.0"
-  }
-}
-</script>
+    <script>
+      // Skeleton in the student's theme (the app applies the full theme when it loads).
+      try {
+        var t = (JSON.parse(localStorage.getItem('eq_study_settings_v1') || '{}') || {}).theme || 'system';
+        if (t === 'dark' || (t === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('boot-dark');
+      } catch (e) {}
+    </script>
 <link rel="stylesheet" href="/index.css">
 </head>
 <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot" aria-hidden="true"><div class="boot-bar"><div class="boot-dot"></div><div class="boot-line" style="width:140px"></div></div><div class="boot-main"><div class="boot-card"></div><div class="boot-card"></div><div class="boot-card" style="height:160px"></div></div><div class="boot-nav"></div></div></div>
 <script type="module" src="/index.tsx"></script>
 </body>
 </html>

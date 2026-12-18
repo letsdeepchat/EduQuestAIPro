@@ -288,7 +288,7 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
               });
 
               return (
-                <div key={paper.id || idx} className="py-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 group hover:bg-gray-50/60 p-4 rounded-2xl transition-colors">
+                <div key={paper.id || idx} className="cv-auto py-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 group hover:bg-gray-50/60 p-4 rounded-2xl transition-colors">
                   <div className="flex items-center gap-4">
                     <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 shadow-sm ${
                       isHighMastery ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' :

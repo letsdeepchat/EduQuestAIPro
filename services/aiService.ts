@@ -1,9 +1,7 @@
 
-import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { Type, ThinkingLevel, newGoogleGenAI, newAnthropic, newOpenAI, newMistral, type GoogleGenAI } from "./sdk";
+import { requestKey, shareInFlight } from './inflight';
 import { normalizeSyllabus } from './syllabus';
-import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
-import { Mistral } from "@mistralai/mistralai";
 import { Question, QuestionKind, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from "../types";
 
 // --- API Key Management Logic ---
@@ -638,12 +636,12 @@ export const validateKey = async (provider: AIProvider, rawKey: string, model?: 
   try {
     if (provider === 'deepseek' || provider === 'meta') {
       const baseURL = PROVIDER_BASE_URLS[provider];
-      const client = new OpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
+      const client = await newOpenAI({ apiKey: key, baseURL, dangerouslyAllowBrowser: true });
       await client.models.list();
       return { valid: true };
     }
     if (provider === 'mistral') {
-      const mistral = new Mistral({ apiKey: key });
+      const mistral = await newMistral({ apiKey: key });
       await mistral.models.list();
       return { valid: true };
     }
@@ -1202,7 +1200,7 @@ async function claudeText(
   messages: ClaudeMessage[],
   options: { system?: string; effort?: 'low' | 'medium' | 'high' } = {}
 ): Promise<string> {
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
+  const client = await newAnthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
   const params: any = {
     model,
     max_tokens: 16000,
@@ -1313,7 +1311,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
   return callAI(config.provider, prefs, async (apiKey) => {
     let reply = '';
     if (config.provider === 'google') {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = await newGoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model: config.model,
         contents: [{ role: 'user', parts: [...images.map(i => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text }] }],
@@ -1334,7 +1332,7 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
         ],
       }], { system, effort: opts.effort || 'medium' });
     } else {
-      const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+      const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
       const params: any = {
         model: config.model,
         messages: [
@@ -1359,6 +1357,12 @@ async function visionOnce(prefs: UserPreferences, system: string, text: string, 
  * Without images it is an ordinary chat request (every model qualifies).
  */
 export async function visionComplete(prefs: UserPreferences, system: string, text: string, images: ImagePart[] = [], opts: VisionOptions = {}): Promise<string> {
+  const key = requestKey('vision', prefs.aiConfig, prefs.language, system, text, opts.json, opts.effort, opts.temperature,
+    images.map(i => [i.mime, i.data.length, i.data.slice(0, 64), i.data.slice(-64)]));
+  return shareInFlight(key, () => visionCompleteOnce(prefs, system, text, images, opts), opts.signal);
+}
+
+async function visionCompleteOnce(prefs: UserPreferences, system: string, text: string, images: ImagePart[], opts: VisionOptions): Promise<string> {
   if (!images.length) {
     return chatComplete(prefs, system, [{ role: 'user', text }], { json: opts.json, timeoutMs: opts.timeoutMs, signal: opts.signal, fast: opts.effort === 'low', temperature: opts.temperature, effort: opts.effort });
   }
@@ -1392,7 +1396,7 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
   const config = prefs.aiConfig!;
   return callAI(config.provider, prefs, async (apiKey) => {
     if (config.provider === 'google') {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = await newGoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model: config.model,
         contents: history.map(t => ({ role: t.role, parts: [{ text: t.text }] })),
@@ -1421,10 +1425,10 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
       ...history.map(t => ({ role: (t.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user', content: t.text })),
     ];
     if (config.provider === 'mistral') {
-      const response = await new Mistral({ apiKey }).chat.complete({ model: config.model, messages, ...(opts.temperature != null ? { temperature: opts.temperature } : {}) });
+      const response = await (await newMistral({ apiKey })).chat.complete({ model: config.model, messages, ...(opts.temperature != null ? { temperature: opts.temperature } : {}) });
       return (response.choices?.[0]?.message?.content as string) || '';
     }
-    const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+    const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
     const params: any = { model: config.model, messages };
     if (opts.json && config.provider === 'openai') params.response_format = { type: 'json_object' };
     if (opts.fast && config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
@@ -1444,6 +1448,11 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
  * turn, which is what makes switching provider mid-interview work.
  */
 export async function chatComplete(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions = {}): Promise<string> {
+  const key = requestKey('chat', prefs.aiConfig, prefs.language, system, history, opts.json, opts.fast, opts.effort, opts.temperature);
+  return shareInFlight(key, () => chatCompleteOnce(prefs, system, history, opts), opts.signal);
+}
+
+async function chatCompleteOnce(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions): Promise<string> {
   return withProviderFailover(prefs, p => {
     if (opts.signal?.aborted) throw new AIAbortedError();
     const call = chatOnce(p, system, history, opts);
@@ -1575,7 +1584,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
 
   if (config.provider === 'google') {
     return callAI('google', prefs, async (apiKey) => {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = await newGoogleGenAI({ apiKey });
       const { response, grounded } = await geminiGenerate(ai, apiKey, config.model, prompt, {
           tools: [{ googleSearch: {} }],
           responseMimeType: 'application/json',
@@ -1738,7 +1747,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
       const jsonMode = config.provider === 'openrouter' ? {} : { response_format: { type: 'json_object' as const } };
 
       if (config.provider === 'openai' || config.provider === 'openrouter') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
+        client = await newOpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'anthropic') {
         const text = await claudeText(apiKey, config.model, [{ role: 'user', content: finalPrompt }]);
         const data = extractJSON(text || '{}');
@@ -1749,9 +1758,9 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
         }
         return { ...data, sources: [] };
       } else if (config.provider === 'deepseek') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
+        client = await newOpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       } else if (config.provider === 'mistral') {
-        const mistral = new Mistral({ apiKey });
+        const mistral = await newMistral({ apiKey });
         const response = await mistral.chat.complete({
           model: config.model,
           messages: [{ role: 'user', content: finalPrompt }],
@@ -1769,7 +1778,7 @@ ${prefs.customContext ? `\n  The student attached their own syllabus / notes for
         }
         return { ...data, sources: [] };
       } else if (config.provider === 'meta') {
-        client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
+        client = await newOpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true, maxRetries: 1 });
       }
 
       if (client) {
@@ -1804,6 +1813,11 @@ export const SYLLABUS_TIMEOUT_MS = 90000;
  * to the next model or provider.
  */
 export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<SyllabusData> {
+  return shareInFlight(requestKey('syllabus', prefs.aiConfig, prefs.examType, prefs.className, prefs.language, prefs.state, prefs.subject, prefs.customContext),
+    () => fetchDynamicSyllabusFailover(prefs));
+}
+
+async function fetchDynamicSyllabusFailover(prefs: UserPreferences): Promise<SyllabusData> {
   return withProviderFailover(prefs, async (p) => {
     const raw = await withTimeout(fetchDynamicSyllabusOnce(p), SYLLABUS_TIMEOUT_MS);
     try {
@@ -1837,6 +1851,11 @@ ${prefs.customContext ? `The student attached their own syllabus / notes. Build 
  * background (see mergeSyllabusDetails).
  */
 export async function fetchQuickSyllabus(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
+  return shareInFlight(requestKey('quick-syllabus', prefs.aiConfig, prefs.examType, prefs.className, prefs.language, prefs.state, prefs.subject, prefs.customContext),
+    () => fetchQuickSyllabusFailover(prefs, signal), signal);
+}
+
+async function fetchQuickSyllabusFailover(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
   return withProviderFailover(prefs, async (p) => {
     if (signal?.aborted) throw new AIAbortedError();
     const reply = await withTimeout(
@@ -2109,7 +2128,7 @@ async function generateQuestionsOnce(
 
   return callAI(config.provider, prefs, async (apiKey) => {
     if (config.provider === 'google') {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = await newGoogleGenAI({ apiKey });
       const v = geminiVersion(config.model);
       const response = await ai.models.generateContent({
         model: config.model,
@@ -2129,11 +2148,11 @@ async function generateQuestionsOnce(
       return extractJSON(text || '[]', []);
     }
     if (config.provider === 'mistral') {
-      const mistral = new Mistral({ apiKey });
+      const mistral = await newMistral({ apiKey });
       const response = await mistral.chat.complete({ model: config.model, messages: [{ role: 'user', content: prompt }] });
       return extractJSON(response.choices?.[0]?.message?.content as string || '[]', []);
     }
-    const client = new OpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
+    const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
     const params: any = { model: config.model, messages: [{ role: 'user', content: prompt }] };
     if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
     const response = await client.chat.completions.create(params);
@@ -2165,7 +2184,7 @@ async function drawDiagram(diagramPrompt: string, prefs: UserPreferences): Promi
   const apiKey = getBestKey('google', prefs);
   if (!apiKey || imageGenUnavailable) return undefined;
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = await newGoogleGenAI({ apiKey });
     const response: any = await withTimeout(ai.models.generateContent({
       model: 'gemini-2.5-flash-image',
       contents: {

@@ -16,7 +16,7 @@
  * daily students fit. A per-device daily cap (below) keeps a runaway client
  * from spending the shared quota.
  */
-import { clearLocalPapers, listLocalPapers, saveLocalPaper, type LocalExamPaper } from '../localHistory';
+import { clearLocalPapers, getLocalPaper, listPaperSummaries, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 import { safeGetItem, safeSetItem } from '../storageService';
 import {
   MISTAKE_BUCKETS, bucketOf, clearDirty, getDirty, loadMistakes, loadSettings, loadSlots, loadTasks, replaceTasks, clearAccountData, loadNotes, replaceNotes, type MemoryNote, loadCourses, replaceCourses, type Course,
@@ -217,7 +217,7 @@ export class SyncEngine {
       this.onRestore?.();
     } else {
       markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
-      (await listLocalPapers()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
+      (await listPaperSummaries()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
     }
     meta.uid = uid;
     meta.boundUid = uid;
@@ -319,8 +319,9 @@ export class SyncEngine {
     const allMistakes = Object.values(loadMistakes());
     const bucketItems: Record<number, MistakeItem[]> = {};
     buckets.forEach(b => { bucketItems[b] = allMistakes.filter(m => bucketOf(m.id) === b); });
-    const local = await listLocalPapers();
-    const papers = local.filter(p => paperIds.includes(p.id));
+    // Only the papers being uploaded are read in full.
+    const local = await listPaperSummaries();
+    const papers = (await Promise.all(paperIds.map(id => getLocalPaper(id)))).filter((p): p is LocalExamPaper => !!p);
 
     const now = Date.now();
     buckets.forEach(b => { meta.bucketRevs[b] = now; });
@@ -371,7 +372,7 @@ export class SyncEngine {
   }
 
   /** The state document as this device sees it. */
-  private localState(meta: SyncMeta, papers: LocalExamPaper[], now: number): RemoteState {
+  private localState(meta: SyncMeta, papers: { id: string; timestamp: number }[], now: number): RemoteState {
     const name = this.status.user?.displayName || undefined;
     return {
       schema: 1,
@@ -413,7 +414,7 @@ export class SyncEngine {
       if (!remote) {
         // First sign-in with this account: upload everything on this device.
         markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
-        (await listLocalPapers()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
+        (await listPaperSummaries()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
         this.set({ phase: 'idle' });
         this.schedulePush(1000);
         return;
@@ -483,7 +484,7 @@ export class SyncEngine {
     }
 
     // Papers this device doesn't have (newest first, a bounded number per start).
-    const localIds = new Set((await listLocalPapers()).map(p => p.id));
+    const localIds = new Set((await listPaperSummaries()).map(p => p.id));
     const missing = (remote.paperIndex || []).filter(p => !localIds.has(p.id)).slice(0, BUDGET.papersPerRestore).map(p => p.id);
     if (missing.length && this.spend('reads', missing.length)) {
       const papers = await this.backend!.pullPapers(uid, missing);
@@ -493,10 +494,10 @@ export class SyncEngine {
     // Local papers the cloud doesn't list yet.
     const remoteIds = new Set((remote.paperIndex || []).map(p => p.id));
     const refused = new Set(loadMeta().rejected || []);
-    (await listLocalPapers()).slice(0, 200).filter(p => !remoteIds.has(p.id) && !refused.has(p.id)).forEach(p => markDirty(`p:${p.id}`));
+    (await listPaperSummaries()).slice(0, 200).filter(p => !remoteIds.has(p.id) && !refused.has(p.id)).forEach(p => markDirty(`p:${p.id}`));
 
     // If this device knows anything the cloud doesn't, the state doc goes back up.
-    const mine = this.localState(loadMeta(), await listLocalPapers(), Date.now());
+    const mine = this.localState(loadMeta(), await listPaperSummaries(), Date.now());
     if (stable({ ...mine, updatedAt: 0, deviceId: '', bucketRevs: {} }) !== stable({ ...remote, updatedAt: 0, deviceId: '', bucketRevs: {} })) markDirty('state');
     return restored;
   }

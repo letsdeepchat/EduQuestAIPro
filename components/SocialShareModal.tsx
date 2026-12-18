@@ -106,7 +106,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
   const linkedInUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 animate-in fade-in duration-200">
       <div className="bg-slate-900 border border-slate-700/80 rounded-lg max-w-2xl w-full p-6 md:p-8 text-white shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
         
         {/* Glow behind modal */}
@@ -149,7 +149,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
               </div>
             )}
             
-            <div className="absolute top-3 right-3 bg-slate-900/80 backdrop-blur-md px-3 py-1 rounded-full text-[13px] font-black uppercase tracking-wider text-indigo-300 border border-indigo-500/30">
+            <div className="absolute top-3 right-3 bg-slate-900/90 px-3 py-1 rounded-full text-[13px] font-black uppercase tracking-wider text-indigo-300 border border-indigo-500/30">
               1200 × 630 HD Card
             </div>
           </div>

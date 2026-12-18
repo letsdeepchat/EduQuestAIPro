@@ -22,7 +22,7 @@ const Layout: React.FC<LayoutProps> = ({ children, onGoHome, showNav = true, dis
 
   return (
     <div className="h-screen h-dvh w-full flex flex-col overflow-hidden bg-[#FAF9F6]">
-      <header className="bg-[#FAF9F6]/95 backdrop-blur border-b border-[#E5E2DC] shrink-0 z-50">
+      <header className="bg-[#FAF9F6] border-b border-[#E5E2DC] shrink-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-[60px] gap-3">
             <BrandLogo onClick={onGoHome} />

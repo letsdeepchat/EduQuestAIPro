@@ -11,7 +11,9 @@
  * effort (their text runs); students are told to save as .docx/.pdf if
  * nothing readable comes out.
  */
-import { unzipSync, strFromU8 } from 'fflate';
+// fflate (the unzipper) loads only when an Office file is attached.
+const utf8 = new TextDecoder();
+const strFromU8 = (bytes: Uint8Array) => utf8.decode(bytes);
 import type { ImagePart } from './aiService';
 
 export type AttachKind = 'image' | 'pdf' | 'docx' | 'doc' | 'rtf' | 'text' | 'pptx' | 'ppt' | 'csv' | 'xlsx' | 'xls';
@@ -282,7 +284,7 @@ const blobToBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reje
 });
 
 /** Draws a source onto a canvas no larger than maxSide and returns JPEG base64. */
-export function canvasToImagePart(canvas: HTMLCanvasElement, quality = 0.85): ImagePart {
+export function canvasToImagePart(canvas: HTMLCanvasElement, quality = 0.8): ImagePart {
   return { mime: 'image/jpeg', data: canvas.toDataURL('image/jpeg', quality).replace(/^data:[^,]*,/, '') };
 }
 
@@ -301,14 +303,18 @@ export function scaledCanvas(src: CanvasImageSource & { width: number; height: n
 }
 
 /**
- * A photo as a JPEG for the AI (at most 1800 px a side, which keeps small print
+ * A photo as a JPEG for the AI (at most 1800 px a side at 80% quality, which keeps small print
  * readable and the request small). HEIC photos that the phone's browser can't
  * decode are sent as they are (only Gemini reads them).
  */
 export async function imageToPart(blob: Blob, name = ''): Promise<ImagePart> {
   try {
     const img = await loadImage(blob);
-    return canvasToImagePart(scaledCanvas(img));
+    const canvas = scaledCanvas(img);
+    (img as any).close?.(); // an ImageBitmap holds the full-size decoded photo until closed
+    const part = canvasToImagePart(canvas);
+    canvas.width = canvas.height = 0; // free the pixels now, not at the next GC
+    return part;
   } catch (err) {
     if (/heic|heif/i.test(blob.type + name)) return { mime: 'image/heic', data: await blobToBase64(blob) };
     throw err;
@@ -421,6 +427,7 @@ export async function extractAttachment(att: Pick<Attachment, 'name' | 'kind' | 
     case 'xlsx': {
       let zip: Record<string, Uint8Array>;
       try {
+        const { unzipSync } = await import('fflate');
         zip = unzipSync(await readBytes(att.file), {
           filter: f => /^(word\/(document|footnotes|endnotes)|ppt\/(slides\/slide|notesSlides\/notesSlide)\d*|xl\/(sharedStrings|workbook|worksheets\/sheet\d+))\.xml$/.test(f.name),
         });

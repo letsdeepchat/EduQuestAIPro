@@ -7,7 +7,6 @@ import {
 import {
   ReviewFilter, ReviewViewMode, accuracyOf, attemptTrend, filterIndices, nextMistakeIndex, reviewStats, sectionsOf,
 } from './review/reviewModel';
-import { downloadReviewPdf } from './review/reviewPdf';
 
 interface ReviewScreenProps {
   questions: Question[];
@@ -101,6 +100,8 @@ const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const download = useCallback(async () => {
     setExporting(true);
     try {
+      // The PDF library (jsPDF) loads only when a PDF is asked for.
+      const { downloadReviewPdf } = await import('./review/reviewPdf');
       await downloadReviewPdf({ questions, answers: userAnswers, score, total, accuracy, examType, topicName });
     } finally {
       setExporting(false);

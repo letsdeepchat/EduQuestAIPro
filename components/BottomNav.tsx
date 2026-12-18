@@ -20,7 +20,7 @@ interface Props {
 
 /** Persistent bottom bar for the five main places in the app. Settings lives behind the gear in the header. */
 export const BottomNav = memo(({ active, onSelect, badges = {} }: Props) => (
-  <nav aria-label="Main" className="shrink-0 border-t border-[#E5E2DC] bg-[#FAF9F6]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+  <nav aria-label="Main" className="shrink-0 border-t border-[#E5E2DC] bg-[#FAF9F6] pb-[env(safe-area-inset-bottom)]">
     <ul className="mx-auto grid max-w-2xl grid-cols-5">
       {TABS.map(({ id, label, Icon }) => {
         const on = active === id;

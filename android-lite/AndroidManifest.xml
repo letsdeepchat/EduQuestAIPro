@@ -35,8 +35,13 @@
         </intent>
     </queries>
 
+    <!-- allowBackup stays false: WebView storage holds the user's own AI keys, which
+         must not leave the phone in a cloud backup. App updates never touch this
+         data (Android keeps an app's internal storage across updates), and the
+         cloud sync in the app is the opt-in backup. -->
     <application
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
@@ -48,6 +53,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

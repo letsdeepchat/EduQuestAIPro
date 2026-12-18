@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, CloudOff, History, KeyRound, Monitor, Moon, Music, Palette,
-  Pause, Play, Sun, Trophy, Upload, UserRound,
+  Pause, Play, Sun, Trophy, Upload, UserRound, HardDrive,
 } from 'lucide-react';
+import { clearTemporaryCache, temporaryCacheBytes } from '../../services/storage/tempCache';
 import { saveSettings } from '../../services/study/store';
 import {
   ALARM_TONES, RING_SECONDS, alarmStatus, clampRing, hasNativeAlarms, loadCustomTone, openExactAlarmSettings,
@@ -152,12 +153,40 @@ const Hub = ({ onPage, syncStatus, onOpenHistory, historyCount = 0, prefs }: Pro
           </button>
         ))}
       </nav>
+      <StorageCard />
       <p className="pb-2 text-center text-[12px] text-[#9C978E]">EduQuestAI · {APP_VERSION}</p>
     </div>
   );
 };
 
 // ------------------------------------------------------------------ pages
+
+const kb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** Clears caches only; saved tests, generated papers, notes, plans and keys stay. */
+const StorageCard = () => {
+  const [size, setSize] = useState(() => temporaryCacheBytes());
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const r = await clearTemporaryCache();
+      setDone(r.keys ? `Cleared ${kb(r.bytes)}. Saved tests and notes are untouched.` : 'Nothing to clear. Saved tests and notes are untouched.');
+      setSize(temporaryCacheBytes());
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="Storage on this device" Icon={HardDrive}>
+      <Row label="Clear temporary cache" hint={`Keeps saved tests & notes. Removes only data the app can fetch again (${size ? kb(size) : 'empty'}).`}>
+        <button type="button" onClick={clear} disabled={busy} className={btn} data-testid="clear-temp-cache">{busy ? 'Clearing…' : 'Clear'}</button>
+      </Row>
+      {done && <p role="status" className="mt-1 text-[13px] text-emerald-700">{done}</p>}
+    </Card>
+  );
+};
 
 const ProfilePage = ({ engine, syncStatus, prefs, onChangeExam }: Props) => {
   const { settings } = useStudy();

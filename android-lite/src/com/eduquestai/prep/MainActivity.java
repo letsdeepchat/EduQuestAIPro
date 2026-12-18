@@ -377,6 +377,7 @@ public class MainActivity extends Activity {
         addHeader(headers, "KeepAwake", "keepAwake", "allowSleep", "isSupported");
         addHeader(headers, "GoogleAuth", "signIn", "getPendingResult", "isAvailable");
         addHeader(headers, "Theme", "set", "getSystem");
+        addHeader(headers, "DurableStore", "putMany", "getMany", "keys", "removeMany", "info");
         addHeader(headers, "StudyAlarms", "sync", "status", "openExactAlarmSettings", "getLaunchAction", "test", "pickTone", "previewTone", "stopTone");
         boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return "window.Capacitor = { DEBUG: " + debug + ", isLoggingEnabled: false, Plugins: {} };\n" +
@@ -508,6 +509,7 @@ public class MainActivity extends Activity {
         try {
             if (method.equals("addListener")) { addListener(call, plugin, o.optString("eventName")); return; }
             if (method.equals("removeListener") || method.equals("removeAllListeners")) { removeListeners(call, plugin, o); return; }
+            if (plugin.equals("DurableStore")) { durableCall(call, method, o); return; }
             switch (plugin + "." + method) {
                 case "App.minimizeApp": moveTaskToBack(true); resolve(call, null, false); break;
                 case "App.exitApp": finish(); resolve(call, null, false); break;
@@ -774,6 +776,17 @@ public class MainActivity extends Activity {
     }
 
     private void resolve(JSONObject call, JSONObject data, boolean keep) { send(call, true, data, null, keep); }
+
+    // Durable copy of user data (files/userdata), on its own background thread.
+    private DurableStore durableStore;
+
+    private void durableCall(final JSONObject call, String method, JSONObject o) {
+        if (durableStore == null) durableStore = new DurableStore(getApplicationContext());
+        durableStore.call(method, o, new DurableStore.Result() {
+            @Override public void ok(JSONObject data) { resolve(call, data, false); }
+            @Override public void fail(String message) { reject(call, message); }
+        });
+    }
     private void reject(JSONObject call, String message) { send(call, false, null, message, false); }
 
     // ------------------------------------------------------------------ plugins

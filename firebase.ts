@@ -1,43 +1,36 @@
 import { initializeApp } from 'firebase/app';
-import { 
-  getFirestore, 
-  collection, 
-  addDoc, 
-  getDocs, 
-  query, 
-  where, 
-  orderBy, 
-  limit, 
-  Timestamp,
-  doc,
-  getDoc,
-  setDoc,
-  deleteDoc,
-  getCountFromServer
-} from 'firebase/firestore';
-import { 
-  getAuth, 
-  GoogleAuthProvider, 
-  signInWithPopup, 
-  signOut as firebaseSignOut, 
-  onAuthStateChanged,
-  User as FirebaseUser
-} from 'firebase/auth';
+import type { Firestore, Timestamp } from 'firebase/firestore';
+import type { Auth, GoogleAuthProvider, User as FirebaseUser } from 'firebase/auth';
 import firebaseConfig from './firebase-applet-config.json';
 import { Question } from './types';
 
 // Initialize Firebase App
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with custom database ID if available
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined);
+// Firestore (about a quarter of the app's code) loads on first use: it is only
+// needed for cloud history, ranks and sync, never to draw the first screen.
+let firestorePromise: Promise<{ fs: typeof import('firebase/firestore'); db: Firestore }> | null = null;
+export const firestore = () => {
+  if (!firestorePromise) {
+    firestorePromise = import('firebase/firestore').then(fs => ({ fs, db: fs.getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined) }));
+    firestorePromise.catch(() => { firestorePromise = null; });
+  }
+  return firestorePromise;
+};
 
-// Initialize Firebase Auth
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({
-  prompt: 'select_account'
-});
+// Firebase Auth loads on first use too (sign-in, sync), off the first paint.
+let authPromise: Promise<{ am: typeof import('firebase/auth'); auth: Auth; googleProvider: GoogleAuthProvider }> | null = null;
+export const firebaseAuth = () => {
+  if (!authPromise) {
+    authPromise = import('firebase/auth').then(am => {
+      const googleProvider = new am.GoogleAuthProvider();
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+      return { am, auth: am.getAuth(app), googleProvider };
+    });
+    authPromise.catch(() => { authPromise = null; });
+  }
+  return authPromise;
+};
 
 // User Profile Data Structure
 export interface UserProfile {
@@ -101,7 +94,8 @@ export function generateUserApiKey(email: string, uid: string): string {
  */
 export const signInWithGoogle = async (): Promise<UserProfile | null> => {
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    const { am, auth, googleProvider } = await firebaseAuth();
+    const result = await am.signInWithPopup(auth, googleProvider);
     const user = result.user;
     if (!user) return null;
 
@@ -116,8 +110,9 @@ export const signInWithGoogle = async (): Promise<UserProfile | null> => {
  * Syncs user profile in Firestore and ensures API key is generated and stored.
  */
 export const syncUserProfile = async (user: FirebaseUser): Promise<UserProfile> => {
-  const userRef = doc(db, 'users', user.uid);
-  const userSnap = await getDoc(userRef);
+  const { fs, db } = await firestore();
+  const userRef = fs.doc(db, 'users', user.uid);
+  const userSnap = await fs.getDoc(userRef);
 
   const nowIso = new Date().toISOString();
   let apiKey = generateUserApiKey(user.email || '', user.uid);
@@ -136,7 +131,7 @@ export const syncUserProfile = async (user: FirebaseUser): Promise<UserProfile> 
       apiKey,
       lastLoginAt: nowIso
     };
-    await setDoc(userRef, updatedProfile, { merge: true });
+    await fs.setDoc(userRef, updatedProfile, { merge: true });
     return updatedProfile;
   } else {
     const newProfile: UserProfile = {
@@ -148,7 +143,7 @@ export const syncUserProfile = async (user: FirebaseUser): Promise<UserProfile> 
       createdAt: nowIso,
       lastLoginAt: nowIso
     };
-    await setDoc(userRef, newProfile);
+    await fs.setDoc(userRef, newProfile);
     return newProfile;
   }
 };
@@ -157,7 +152,8 @@ export const syncUserProfile = async (user: FirebaseUser): Promise<UserProfile> 
  * Sign out of Firebase
  */
 export const signOutUser = async (): Promise<void> => {
-  await firebaseSignOut(auth);
+  const { am, auth } = await firebaseAuth();
+  await am.signOut(auth);
 };
 
 /**
@@ -177,9 +173,10 @@ export const saveExamPaperToHistory = async (paper: {
   questions: Question[];
   userAnswers: (number | null)[];
 }): Promise<string | null> => {
+  const { fs, db } = await firestore();
   try {
-    const now = Timestamp.now();
-    const docRef = await addDoc(collection(db, 'exam_history'), {
+    const now = fs.Timestamp.now();
+    const docRef = await fs.addDoc(fs.collection(db, 'exam_history'), {
       ...paper,
       createdAt: new Date().toISOString(),
       timestamp: now
@@ -199,14 +196,15 @@ export const saveExamPaperToHistory = async (paper: {
  * Loads all attempted exam papers for a specific user.
  */
 export const loadUserExamHistory = async (userId: string): Promise<StoredExamPaper[]> => {
+  const { fs, db } = await firestore();
   try {
-    const q = query(
-      collection(db, 'exam_history'),
-      where('userId', '==', userId),
-      orderBy('timestamp', 'desc'),
-      limit(100)
+    const q = fs.query(
+      fs.collection(db, 'exam_history'),
+      fs.where('userId', '==', userId),
+      fs.orderBy('timestamp', 'desc'),
+      fs.limit(100)
     );
-    const snapshot = await getDocs(q);
+    const snapshot = await fs.getDocs(q);
     return snapshot.docs.map(d => ({
       id: d.id,
       ...d.data()
@@ -221,8 +219,9 @@ export const loadUserExamHistory = async (userId: string): Promise<StoredExamPap
  * Deletes a stored exam paper from history.
  */
 export const deleteExamPaper = async (paperId: string): Promise<boolean> => {
+  const { fs, db } = await firestore();
   try {
-    await deleteDoc(doc(db, 'exam_history', paperId));
+    await fs.deleteDoc(fs.doc(db, 'exam_history', paperId));
     return true;
   } catch (error) {
     console.error("Error deleting exam paper:", error);
@@ -234,15 +233,16 @@ export const deleteExamPaper = async (paperId: string): Promise<boolean> => {
  * Save lightweight score for percentile leaderboard
  */
 export const saveScore = async (examType: string, score: number, total: number, userId?: string) => {
+  const { fs, db } = await firestore();
   try {
     const accuracy = total > 0 ? (score / total) * 100 : 0;
-    await addDoc(collection(db, 'scores'), {
+    await fs.addDoc(fs.collection(db, 'scores'), {
       examType,
       score,
       total,
       accuracy,
       userId: userId || 'anonymous',
-      timestamp: Timestamp.now()
+      timestamp: fs.Timestamp.now()
     });
   } catch (error) {
     console.error("Error saving score:", error);
@@ -281,18 +281,20 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     } catch { /* storage full */ }
     return v;
   };
+  let fs: typeof import('firebase/firestore'), db: Firestore;
+  try { ({ fs, db } = await firestore()); } catch { return 0; }
   try {
-    const scores = collection(db, 'scores');
+    const scores = fs.collection(db, 'scores');
     const [all, atOrBelow] = await Promise.all([
-      getCountFromServer(query(scores, where('examType', '==', examType))),
-      getCountFromServer(query(scores, where('examType', '==', examType), where('accuracy', '<=', accuracy))),
+      fs.getCountFromServer(fs.query(scores, fs.where('examType', '==', examType))),
+      fs.getCountFromServer(fs.query(scores, fs.where('examType', '==', examType), fs.where('accuracy', '<=', accuracy))),
     ]);
     return remember(blendPercentile(atOrBelow.data().count, all.data().count, accuracy));
   } catch (countError) {
     // Older SDK or missing index: the original sampled query, smaller.
     try {
-      const q = query(collection(db, 'scores'), where('examType', '==', examType), orderBy('accuracy', 'desc'), limit(200));
-      const snapshot = await getDocs(q);
+      const q = fs.query(fs.collection(db, 'scores'), fs.where('examType', '==', examType), fs.orderBy('accuracy', 'desc'), fs.limit(200));
+      const snapshot = await fs.getDocs(q);
       const list = snapshot.docs.map(d => d.data() as ScoreRecord);
       return remember(blendPercentile(list.filter(s => s.accuracy <= accuracy).length, list.length, accuracy));
     } catch (error) {

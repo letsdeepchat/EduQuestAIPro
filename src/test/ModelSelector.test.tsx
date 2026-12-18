@@ -162,7 +162,8 @@ describe('AI Core (ModelSelector)', () => {
     save();
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(2));
     expect(localStorage.getItem('edu_quest_ai_priority')).toBeNull();
-  });
+    // The AI SDK now loads on first use (1.0.20), inside this test rather than at import.
+  }, 15000);
 
   it('adds a model to the end of the order', () => {
     render(<ModelSelector onSelect={() => {}} />);

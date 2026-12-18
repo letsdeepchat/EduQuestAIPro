@@ -8,6 +8,8 @@
 # Env:    SKIP_WEB=1             reuse an existing dist/ (built with --mode android)
 #         APP_VERSION_CODE / APP_VERSION_NAME
 #         LITE_KEYSTORE, LITE_KEYSTORE_PASS, LITE_KEY_ALIAS   (default: a local debug key)
+#         BUNDLETOOL=/path/to/bundletool-all.jar   also build a signed Android App Bundle (.aab)
+#                                                  for Google Play, same package and key
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,6 +52,15 @@ cp "$ICONS/values/ic_launcher_background.xml" "$OUT/res/values/"
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   "$OUT/res.zip"
 
+if [ -n "${BUNDLETOOL:-}" ]; then
+  # The same resources in protobuf format, which an App Bundle needs.
+  "$BT/aapt2" link --proto-format -o "$OUT/base-proto.apk" -I "$RES_JAR" \
+    --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" \
+    --min-sdk-version 24 --target-sdk-version 35 \
+    --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+    "$OUT/res.zip"
+fi
+
 find "$LITE/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 if [ "${LITE_JAVAC_RELEASE:-}" = "1" ]; then
   # For an android.jar without java.* (e.g. Robolectric's android-all): JDK 8 API + Android classes.
@@ -79,3 +90,20 @@ APK="$OUT/EduQuestAI-${VERSION_NAME}.apk"
   --out "$APK" "$OUT/aligned.apk"
 "$BT/apksigner" verify "$APK"
 echo "APK: $APK ($(du -h "$APK" | cut -f1))"
+
+if [ -n "${BUNDLETOOL:-}" ]; then
+  # App Bundle module layout: manifest/, dex/, res/, assets/, resources.pb
+  MOD="$OUT/aab-base"
+  rm -rf "$MOD" && mkdir -p "$MOD/manifest" "$MOD/dex"
+  (cd "$MOD" && unzip -q "$OUT/base-proto.apk")
+  mv "$MOD/AndroidManifest.xml" "$MOD/manifest/AndroidManifest.xml"
+  cp "$OUT/dex/classes.dex" "$MOD/dex/"
+  (cd "$MOD" && zip -q -r "$OUT/base-module.zip" .)
+  AAB="$OUT/EduQuestAI-${VERSION_NAME}.aab"
+  rm -f "$AAB"
+  java -jar "$BUNDLETOOL" build-bundle --modules="$OUT/base-module.zip" --output="$AAB"
+  jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore "$KS" -storepass "$KS_PASS" "$AAB" "$KEY_ALIAS" >/dev/null
+  jarsigner -verify "$AAB" >/dev/null && echo "AAB signature verified"
+  java -jar "$BUNDLETOOL" validate --bundle="$AAB" >/dev/null && echo "AAB valid"
+  echo "AAB: $AAB ($(du -h "$AAB" | cut -f1))"
+fi

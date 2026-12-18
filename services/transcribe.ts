@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { ThinkingLevel, newGoogleGenAI } from './sdk';
 import type { UserPreferences } from '../types';
 import { chatComplete, extractJSON, geminiFallbackModels, getBestKey, providerErrorMessage, withTimeout } from './aiService';
 import { bytesToBase64 } from './voiceRecorder';
@@ -53,7 +53,7 @@ async function viaOpenRouter(key: string, b64: string, prompt: string, signal: A
 }
 
 async function viaGemini(key: string, b64: string, prompt: string): Promise<Transcription> {
-  const ai = new GoogleGenAI({ apiKey: key });
+  const ai = await newGoogleGenAI({ apiKey: key });
   let last: unknown;
   for (const model of geminiFallbackModels().slice(0, 2)) {
     try {

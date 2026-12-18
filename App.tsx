@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { lazyView, whenIdle } from './lib/lazyView';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen, { type SetupExtras } from './components/SetupScreen';
-import { LensView } from './components/lens/LensView';
 import { readAttachments } from './services/lens';
 import { requestExamExit } from './services/examExit';
 import { getPaper, latestPaper, paperKey, type CachedPaper } from './services/paperCache';
@@ -10,13 +10,8 @@ import { PaperChoiceSheet } from './components/exam/PaperChoiceSheet';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
 import { cacheSyllabus, getCachedSyllabus, mergeSyllabusDetails } from './services/syllabus';
-import Quiz from './components/Quiz';
-import ResultScreen from './components/ResultScreen';
-import ReviewScreen from './components/ReviewScreen';
-import InterviewSession from './components/InterviewSession';
-import ModelSelector, { CORE_UNVERIFIED_KEY } from './components/ModelSelector';
-import { ExamHistoryAnalytics } from './components/ExamHistoryAnalytics';
-import { listLocalPapers, saveLocalPaper, deleteLocalPaper, makeLocalPaper, type LocalExamPaper, type HistoryPaper } from './services/localHistory';
+import { CORE_UNVERIFIED_KEY } from './components/aicore/coreKeys';
+import { listPaperSummaries, getLocalPaper, saveLocalPaper, deleteLocalPaper, makeLocalPaper, summarize, type PaperSummary, type HistoryPaper } from './services/localHistory';
 import { findWeakConcepts } from './services/weakAreas';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
@@ -30,7 +25,6 @@ import {
   safeRemoveItem
 } from './services/storageService';
 import {
-  auth,
   signInWithGoogle,
   signOutUser,
   syncUserProfile,
@@ -40,19 +34,16 @@ import {
   UserProfile,
   StoredExamPaper
 } from './firebase';
-import { onAuthStateChanged } from 'firebase/auth';
 import { isNativeApp, setBackButtonHandler } from './lib/native';
 import { StudyHub, type StudyTab } from './components/study/StudyHub';
 import { activateCourse, deleteCourse, editCourse, listCourses, sameExam, type Course, type CourseInput } from './services/study/courses';
 import { loadCourses } from './services/study/store';
 import { handleOverlayBack } from './services/backStack';
-import { SettingsHub, Avatar, type SettingsPage } from './components/settings/SettingsHub';
+import type { SettingsPage } from './components/settings/SettingsHub';
 import { HomeModules } from './components/study/HomeModules';
-import { TimetablePanel } from './components/study/TimetablePanel';
 import { BottomNav, type NavTab } from './components/BottomNav';
 import { WelcomeScreen, isOnboarded, markOnboarded } from './components/WelcomeScreen';
 import { StreakChip } from './components/study/StreakCard';
-import { RevisionSession } from './components/study/RevisionSession';
 import { RewardBanner, type SessionSummary } from './components/study/RewardBanner';
 import { useStudy, useSyncStatus } from './components/study/useStudy';
 import { logPaperMistakes, gradeRevision } from './services/study/mistakes';
@@ -64,6 +55,26 @@ import { prefetchMockStarters } from './services/mockPrefetch';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
 import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
 import type { SyncedPrefs } from './services/sync/types';
+
+// Screens other than Home load on demand (each is preloaded once Home is drawn).
+const Quiz = lazyView(() => import('./components/Quiz'));
+const ResultScreen = lazyView(() => import('./components/ResultScreen'));
+const ReviewScreen = lazyView(() => import('./components/ReviewScreen'));
+const InterviewSession = lazyView(() => import('./components/InterviewSession'));
+const ModelSelector = lazyView(() => import('./components/ModelSelector'));
+const ExamHistoryAnalytics = lazyView(() => import('./components/ExamHistoryAnalytics').then(m => ({ default: m.ExamHistoryAnalytics })));
+const LensView = lazyView(() => import('./components/lens/LensView').then(m => ({ default: m.LensView })));
+const SettingsHub = lazyView(() => import('./components/settings/SettingsHub').then(m => ({ default: m.SettingsHub })));
+const TimetablePanel = lazyView(() => import('./components/study/TimetablePanel').then(m => ({ default: m.TimetablePanel })));
+const RevisionSession = lazyView(() => import('./components/study/RevisionSession').then(m => ({ default: m.RevisionSession })));
+const LAZY_VIEWS = [Quiz, LensView, ResultScreen, ReviewScreen, RevisionSession, TimetablePanel, ExamHistoryAnalytics, SettingsHub, ModelSelector, InterviewSession];
+
+/** Shown for the moment a screen's code is still loading (rare: they are preloaded). */
+const ViewLoading = () => (
+  <div className="flex min-h-[40vh] items-center justify-center" role="status" aria-label="Loading">
+    <span className="h-7 w-7 animate-spin rounded-full border-[3px] border-[#E5E2DC] border-t-[#C96442]" />
+  </div>
+);
 
 enum View {
   MODEL_SELECT,
@@ -195,8 +206,9 @@ const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [examHistory, setExamHistory] = useState<StoredExamPaper[]>([]);
   // Every attempted paper, saved on this device (local-first, no sign-in needed).
-  const [localPapers, setLocalPapers] = useState<LocalExamPaper[]>([]);
-  useEffect(() => { listLocalPapers().then(setLocalPapers).catch(() => {}); }, []);
+  // Light records only (no questions): Home and History never read whole papers.
+  const [localPapers, setLocalPapers] = useState<PaperSummary[]>([]);
+  useEffect(() => { listPaperSummaries().then(setLocalPapers).catch(() => {}); }, []);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
 
   // Study plan: timetable, mistakes/revision, streaks, cloud backup.
@@ -216,20 +228,30 @@ const App: React.FC = () => {
   // The active course is the exam set up last: the Study Plan, revision and the due badge follow it.
   const activeExam = prefs?.examType || lastPrefs?.examType || undefined;
   const study = useStudy(activeExam);
+  // Once the first screen is drawn and the phone is idle: fetch the other
+  // screens' code and the AI SDK in use, so opening them later is instant.
+  useEffect(() => whenIdle(() => {
+    LAZY_VIEWS.forEach(v => { v.preload().catch(() => {}); });
+    import('./services/sdk').then(m => m.preloadSdk(aiConfig?.provider || 'openrouter')).catch(() => {});
+  }, 2500), []);
+
   // Courses started before 1.0.19: the exam set up last becomes the first course.
   useEffect(() => {
     if (lastPrefs?.examType && Object.keys(loadCourses()).length === 0) activateCourse(lastPrefs);
   }, [lastPrefs]);
 
   // Cloud sync: after sign-in or a restore, reload what came back.
+  // Started once the first screen is drawn: it loads Firebase, which the Home screen never needs.
   useEffect(() => {
     let alive = true;
-    initSync(() => {
-      listLocalPapers().then(setLocalPapers).catch(() => {});
-      setTopicProgress(loadTopicProgressFromStorage().progress);
-      setLastPrefs(readLastPrefs());
-    }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
-    return () => { alive = false; };
+    const cancel = whenIdle(() => {
+      initSync(() => {
+        listPaperSummaries().then(setLocalPapers).catch(() => {});
+        setTopicProgress(loadTopicProgressFromStorage().progress);
+        setLastPrefs(readLastPrefs());
+      }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
+    }, 1500);
+    return () => { alive = false; cancel(); };
   }, []);
 
   // Any change to the study data: re-arm the alarms and schedule a batched push.
@@ -708,7 +730,7 @@ const App: React.FC = () => {
       marked,
       seen,
     });
-    setLocalPapers(prev => [localPaper, ...prev]);
+    setLocalPapers(prev => [summarize(localPaper), ...prev]);
     saveLocalPaper(localPaper).catch(() => {});
 
     // Mistake Repository + streak/badges, then one batched cloud push.
@@ -821,7 +843,7 @@ const App: React.FC = () => {
         userAnswers: submission.answers,
         marked: submission.marked,
       });
-      setLocalPapers(prev => [revisionPaper, ...prev]);
+      setLocalPapers(prev => [summarize(revisionPaper), ...prev]);
       saveLocalPaper(revisionPaper).then(() => { markDirty('state', `p:${revisionPaper.id}`); syncEngine?.schedulePush(); }).catch(() => {});
     }
     syncEngine?.schedulePush();
@@ -896,7 +918,10 @@ const App: React.FC = () => {
     return () => setBackButtonHandler(null);
   }, [currentView, syllabus, apiKeys, ignoreSystemKeys, settingsPage]);
 
-  const handleReviewStoredExam = (paper: HistoryPaper) => {
+  const handleReviewStoredExam = async (listed: HistoryPaper) => {
+    // Papers on this device are listed without questions: load this one now.
+    const paper = listed.questions && listed.userAnswers ? listed : (listed.id ? await getLocalPaper(listed.id) : null);
+    if (!paper?.questions || !paper.userAnswers) return;
     setReviewData({
       questions: paper.questions,
       userAnswers: paper.userAnswers,
@@ -984,6 +1009,7 @@ const App: React.FC = () => {
       bottomNav={<BottomNav active={navTab} onSelect={selectTab} badges={{ plan: study.due.length ? (study.due.length > 99 ? '99+' : study.due.length) : undefined }} />}
     >
       <ErrorBoundary>
+       <Suspense fallback={<ViewLoading />}>
         {storageNotice && (
           <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs px-4 py-2 rounded-xl mb-4 flex items-center justify-between">
             <span>{storageNotice}</span>
@@ -1187,6 +1213,7 @@ const App: React.FC = () => {
           onNew={() => { const c = paperChoice; setPaperChoice(null); c?.open(null); }}
           onClose={() => setPaperChoice(null)}
         />
+       </Suspense>
       </ErrorBoundary>
     </Layout>
   );

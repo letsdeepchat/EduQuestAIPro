@@ -142,6 +142,12 @@ export const ExamPaperView = memo(({
     });
   }, [question?.id, mode]);
 
+  // One element per question, so the memoised card is not redrawn when other state changes.
+  const questionTimer = useMemo(
+    () => (question ? <QuestionTimer id={question.id} limit={perQuestion} spent={spent} /> : null),
+    [question?.id, perQuestion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const finish = useCallback(() => {
     if (submitted.current) return;
     submitted.current = true;
@@ -284,7 +290,7 @@ export const ExamPaperView = memo(({
           )}
           {question ? (
             <QuestionCard key={question.id} question={view.question || question} number={number} mode={mode} selected={answers[question.id]} onSelect={select} prefs={prefs}
-              timer={<QuestionTimer id={question.id} limit={perQuestion} spent={spent} />} />
+              timer={questionTimer} />
           ) : (
             <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center" role="status">
               {sectionState && sectionState.pending === 0 && sectionState.failed > 0 ? (

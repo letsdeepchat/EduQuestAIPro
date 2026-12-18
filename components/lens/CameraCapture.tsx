@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { pushBackHandler } from '../../services/backStack';
 import { Camera, Check, Crop, ImagePlus, QrCode, RotateCcw, X, Zap, ZapOff } from 'lucide-react';
-import jsQR from 'jsqr';
 
 /**
  * Full-screen in-app camera (getUserMedia), used by Lens and by Custom Exam.
@@ -126,6 +125,8 @@ export const CameraCapture: React.FC<Props> = ({ mode, onClose, onCapture, onQr,
           canvas.height = Math.round(v.videoHeight * scale);
           ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          // The QR decoder loads only on phones without a built-in barcode reader.
+          const jsQR = (await import('jsqr')).default;
           const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
           if (code?.data) { stop = true; navigator.vibrate?.(60); onQr?.(code.data); return; }
         }

@@ -125,7 +125,7 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
   }
 
   return (
-    <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border-2 border-amber-400/40 rounded-3xl p-5 md:p-6 space-y-4 shadow-lg backdrop-blur-sm animate-in slide-in-from-top-4 duration-500">
+    <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border-2 border-amber-400/40 rounded-3xl p-5 md:p-6 space-y-4 shadow-lg animate-in slide-in-from-top-4 duration-500">
       
       {/* Top Banner Alert Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-amber-300/30">

@@ -17,7 +17,8 @@ interface ModelSelectorProps {
 }
 
 /** Set when the student continued past a key check that never reached the provider. */
-export const CORE_UNVERIFIED_KEY = 'edu_quest_core_unverified';
+import { CORE_UNVERIFIED_KEY } from './aicore/coreKeys';
+export { CORE_UNVERIFIED_KEY };
 
 /** Keys baked in at build time (web development only; the Android app ships with none). */
 const getEnvKey = (provider: AIProvider): string | undefined => {
