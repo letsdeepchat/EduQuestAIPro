@@ -12,7 +12,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 /**
  * OAuth clients of the Firebase project (gen-lang-client-0547070915).
  * WEB: Authentication > Sign-in method > Google > Web SDK configuration.
- * ANDROID: the Android client for com.eduquestai.prep + the signing SHA-1,
+ * ANDROID: the Android client for app.eduquestai.com + the signing SHA-1,
  * with "custom URI scheme" enabled (browser route on Android 9-13).
  */
 export const GOOGLE_WEB_CLIENT_ID: string = (firebaseConfig as any).oAuthClientId || '';

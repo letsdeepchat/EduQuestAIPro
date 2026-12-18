@@ -25,6 +25,8 @@ ANDROID_JAR="$PLATFORM/android.jar"
 RES_JAR="${LITE_RES_JAR:-$ANDROID_JAR}"
 VERSION_CODE="${APP_VERSION_CODE:-1}"
 VERSION_NAME="${APP_VERSION_NAME:-1.0-lite}"
+# Play Store package name. The Java classes stay in com.eduquestai.prep (like Gradle's namespace).
+APP_ID="${APP_ID:-app.eduquestai.com}"
 echo "build-tools: $BT"
 echo "platform:    $PLATFORM"
 
@@ -50,6 +52,7 @@ cp "$ICONS/values/ic_launcher_background.xml" "$OUT/res/values/"
   --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" --java "$OUT/gen" \
   --min-sdk-version 24 --target-sdk-version 35 \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  --rename-manifest-package "$APP_ID" \
   "$OUT/res.zip"
 
 if [ -n "${BUNDLETOOL:-}" ]; then
@@ -58,6 +61,7 @@ if [ -n "${BUNDLETOOL:-}" ]; then
     --manifest "$LITE/AndroidManifest.xml" -A "$OUT/assets" \
     --min-sdk-version 24 --target-sdk-version 35 \
     --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  --rename-manifest-package "$APP_ID" \
     "$OUT/res.zip"
 fi
 

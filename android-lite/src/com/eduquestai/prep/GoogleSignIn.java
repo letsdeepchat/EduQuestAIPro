@@ -37,14 +37,14 @@ import java.security.SecureRandom;
  *
  * Android 9-13, or when Credential Manager has no Google account to offer:
  * OAuth 2.0 authorization code with PKCE in the browser (RFC 8252), redirect
- * to the app's custom scheme com.eduquestai.prep:/oauth2redirect (enable
+ * to the app's custom scheme app.eduquestai.com:/oauth2redirect (enable
  * "custom URI scheme" on the Android client), code exchanged for the ID token.
  */
 final class GoogleSignIn {
     static final String TAG = "EduQuestGoogle";
     private static final String P = "com.google.android.libraries.identity.googleid.";
     static final String TYPE_GOOGLE_ID = P + "TYPE_GOOGLE_ID_TOKEN_CREDENTIAL";
-    static final String REDIRECT_SCHEME = "com.eduquestai.prep";
+    static final String REDIRECT_SCHEME = "app.eduquestai.com"; // the application id (Google's Android OAuth clients require it)
     static final String REDIRECT_URI = REDIRECT_SCHEME + ":/oauth2redirect";
     private static final String PREFS = "google_oauth";
 
@@ -158,7 +158,7 @@ final class GoogleSignIn {
         return u != null && REDIRECT_SCHEME.equals(u.getScheme());
     }
 
-    /** Handles com.eduquestai.prep:/oauth2redirect?code=...&state=... on a background thread. */
+    /** Handles app.eduquestai.com:/oauth2redirect?code=...&state=... on a background thread. */
     static void finishBrowser(final Context ctx, Uri redirect, final Callback cb) {
         final SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         final String verifier = prefs.getString("verifier", null);

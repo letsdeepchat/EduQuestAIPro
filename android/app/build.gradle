@@ -4,7 +4,7 @@ android {
     namespace = "com.eduquestai.prep"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.eduquestai.prep"
+        applicationId "app.eduquestai.com"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI passes these so every tagged build can be installed over the last one.

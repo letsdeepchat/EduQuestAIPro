@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
     private void installCrashRecorder() {
         try {
             final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-            if (previous != null && previous.getClass().getName().startsWith(getPackageName())) return;
+            if (previous != null && previous.getClass().getName().startsWith(MainActivity.class.getPackage().getName())) return;
             Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
               @Override
               public void uncaughtException(Thread thread, Throwable e) {
