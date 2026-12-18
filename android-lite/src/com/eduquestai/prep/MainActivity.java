@@ -613,14 +613,16 @@ public class MainActivity extends Activity {
             GoogleSignIn.credentialManager(this, web, new GoogleSignIn.Callback() {
                 @Override public void onToken(String idToken, String method) { deliverGoogle(idToken, method, null); }
                 @Override public void onError(String reason) {
-                    if ("no_credential".equals(reason) && !androidClient.isEmpty()) startGoogleBrowser(androidClient);
-                    else deliverGoogle(null, null, "no_credential".equals(reason) ? "Google sign-in is not set up for this app yet." : reason);
+                    boolean none = reason != null && reason.startsWith("no_credential");
+                    if (none && !androidClient.isEmpty()) startGoogleBrowser(androidClient);
+                    else deliverGoogle(null, null, none ? GoogleSignIn.setupHint(MainActivity.this, reason.substring(Math.min(reason.length(), 14))) : reason);
                 }
             });
         } else if (!androidClient.isEmpty()) {
             startGoogleBrowser(androidClient);
         } else {
-            deliverGoogle(null, null, "Google sign-in is not set up for this app yet.");
+            deliverGoogle(null, null, GoogleSignIn.setupHint(this, GoogleSignIn.hasCredentialManager()
+                ? "no web client id" : "Android " + Build.VERSION.RELEASE + " needs the Android OAuth client id (browser sign-in)"));
         }
     }
 

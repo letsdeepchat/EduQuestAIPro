@@ -511,7 +511,14 @@ export function friendlyError(e: any): string {
   if (code.includes('invalid-email')) return 'Enter a valid email address.';
   if (code.includes('weak-password')) return 'Use at least 6 characters for the password.';
   if (code === 'canceled' || code.includes('popup-closed') || code.includes('cancelled-popup')) return 'Sign-in canceled.';
-  if (code.includes('not set up for this app')) return 'Google sign-in is being set up for the app. Use email for now.';
+  if (code.includes('not set up for this app')) {
+    // The Android app says what Google needs registered (package and signing SHA-1).
+    const setup = code.match(/package (\S+) with SHA-1 ([0-9A-F:]+|unknown)/);
+    return setup
+      ? `Google sign-in isn't switched on for this app yet; use email for now. Setup: package ${setup[1]}, SHA-1 ${setup[2]}.`
+      : 'Google sign-in is being set up for the app. Use email for now.';
+  }
+  if (code.includes('google-token-rejected')) return 'Firebase did not accept the Google sign-in. Check that Google is enabled under Authentication and that this app is registered in the same Firebase project.';
   if (code.includes('account-exists-with-different-credential')) return 'This email already signs in another way. Use email and password.';
   if (code.includes('too-many-requests')) return 'Too many attempts. Wait a minute and try again.';
   if (code.includes('network') || code.includes('unavailable') || code.includes('offline')) return 'No connection. Changes are saved here and will sync later.';

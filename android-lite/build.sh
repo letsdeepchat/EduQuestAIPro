@@ -25,8 +25,8 @@ ANDROID_JAR="$PLATFORM/android.jar"
 RES_JAR="${LITE_RES_JAR:-$ANDROID_JAR}"
 VERSION_CODE="${APP_VERSION_CODE:-1}"
 VERSION_NAME="${APP_VERSION_NAME:-1.0-lite}"
-# Play Store package name. The Java classes stay in com.eduquestai.prep (like Gradle's namespace).
-APP_ID="${APP_ID:-app.eduquestai.com}"
+# Package name (application id). The Java classes stay in com.eduquestai.prep (like Gradle's namespace).
+APP_ID="${APP_ID:-com.eduquestai.prep}"
 echo "build-tools: $BT"
 echo "platform:    $PLATFORM"
 

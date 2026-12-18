@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -37,14 +40,14 @@ import java.security.SecureRandom;
  *
  * Android 9-13, or when Credential Manager has no Google account to offer:
  * OAuth 2.0 authorization code with PKCE in the browser (RFC 8252), redirect
- * to the app's custom scheme app.eduquestai.com:/oauth2redirect (enable
+ * to the app's custom scheme com.eduquestai.prep:/oauth2redirect (enable
  * "custom URI scheme" on the Android client), code exchanged for the ID token.
  */
 final class GoogleSignIn {
     static final String TAG = "EduQuestGoogle";
     private static final String P = "com.google.android.libraries.identity.googleid.";
     static final String TYPE_GOOGLE_ID = P + "TYPE_GOOGLE_ID_TOKEN_CREDENTIAL";
-    static final String REDIRECT_SCHEME = "app.eduquestai.com"; // the application id (Google's Android OAuth clients require it)
+    static final String REDIRECT_SCHEME = "com.eduquestai.prep"; // the application id (Google's Android OAuth clients require it)
     static final String REDIRECT_URI = REDIRECT_SCHEME + ":/oauth2redirect";
     private static final String PREFS = "google_oauth";
 
@@ -55,6 +58,42 @@ final class GoogleSignIn {
     }
 
     private GoogleSignIn() { }
+
+    /**
+     * SHA-1 of the certificate this install is signed with (AA:BB:...), which
+     * Google needs, with the package name, in the app's Android OAuth client.
+     * Read at run time, so a Play-signed install reports Play's key.
+     */
+    @SuppressWarnings("deprecation")
+    static String signingSha1(Context ctx) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Signature[] sigs;
+            if (Build.VERSION.SDK_INT >= 28) {
+                PackageInfo info = pm.getPackageInfo(ctx.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+                sigs = info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+            } else {
+                sigs = pm.getPackageInfo(ctx.getPackageName(), PackageManager.GET_SIGNATURES).signatures;
+            }
+            if (sigs == null || sigs.length == 0) return "unknown";
+            byte[] d = MessageDigest.getInstance("SHA-1").digest(sigs[0].toByteArray());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < d.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format(java.util.Locale.ROOT, "%02X", d[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
+    /** What to register for Google sign-in, shown when it is not set up yet. */
+    static String setupHint(Context ctx, String detail) {
+        return "Google sign-in is not set up for this app yet. Register package " + ctx.getPackageName()
+            + " with SHA-1 " + signingSha1(ctx) + " (Firebase > Project settings > Add app > Android)."
+            + (detail == null || detail.isEmpty() ? "" : " [" + detail + "]");
+    }
 
     static boolean hasCredentialManager() {
         return Build.VERSION.SDK_INT >= 34;
@@ -92,7 +131,7 @@ final class GoogleSignIn {
                             android.credentials.Credential c = response.getCredential();
                             String token = c == null ? null : c.getData().getString(P + "BUNDLE_KEY_ID_TOKEN");
                             if (token != null && !token.isEmpty()) cb.onToken(token, "credential-manager");
-                            else cb.onError("no_credential");
+                            else cb.onError("no_credential|no ID token in the reply");
                         }
 
                         @Override
@@ -105,7 +144,8 @@ final class GoogleSignIn {
                             } else {
                                 // No Google account offered, provider missing, or the app is not
                                 // registered yet: the browser route still works.
-                                cb.onError("no_credential");
+                                String t = type == null ? "" : type.substring(type.lastIndexOf('.') + 1);
+                                cb.onError("no_credential|" + t + (e.getMessage() == null ? "" : ": " + e.getMessage()));
                             }
                         }
                     });
@@ -158,7 +198,7 @@ final class GoogleSignIn {
         return u != null && REDIRECT_SCHEME.equals(u.getScheme());
     }
 
-    /** Handles app.eduquestai.com:/oauth2redirect?code=...&state=... on a background thread. */
+    /** Handles com.eduquestai.prep:/oauth2redirect?code=...&state=... on a background thread. */
     static void finishBrowser(final Context ctx, Uri redirect, final Callback cb) {
         final SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         final String verifier = prefs.getString("verifier", null);

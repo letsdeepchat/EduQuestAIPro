@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'app.eduquestai.com',
+  appId: 'com.eduquestai.prep',
   appName: 'EduQuestAI',
   webDir: 'dist',
   android: {

@@ -221,10 +221,11 @@ describe('Upgrade safety guards (1.0.20)', () => {
   it('the Android origin, package and scheme never change', () => {
     const java = read('android-lite/src/com/eduquestai/prep/MainActivity.java');
     expect(java).toContain('private static final String ORIGIN = "https://localhost";');
-    // Play Store package name (1.0.20 onward): every build gets it at link time.
-    expect(read('android-lite/build.sh')).toMatch(/APP_ID="\$\{APP_ID:-app\.eduquestai\.com\}"/);
+    // Package name kept from earlier versions, so updates keep the data.
+    expect(read('android-lite/AndroidManifest.xml')).toContain('package="com.eduquestai.prep"');
+    expect(read('android-lite/build.sh')).toMatch(/APP_ID="\$\{APP_ID:-com\.eduquestai\.prep\}"/);
     expect(read('android-lite/build.sh').match(/--rename-manifest-package "\$APP_ID"/g)).toHaveLength(2);
-    expect(read('android-lite/AndroidManifest.xml')).toContain('android:authorities="app.eduquestai.com.files"');
+    expect(read('android-lite/AndroidManifest.xml')).toContain('android:authorities="com.eduquestai.prep.files"');
     expect(java).not.toMatch(/clearCache\s*\(|deleteAllData\s*\(|WebStorage\.getInstance\(\)\.delete/);
   });
 

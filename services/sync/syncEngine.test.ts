@@ -148,6 +148,10 @@ describe('sync engine', () => {
     expect(friendlyError({ code: 'auth/operation-not-allowed' })).toMatch(/not switched on/);
     expect(friendlyError({ code: 'auth/invalid-credential' })).toMatch(/wrong/);
     expect(friendlyError({ code: 'resource-exhausted' })).toMatch(/tomorrow/);
+    // Android: the shell names what Google needs registered.
+    expect(friendlyError(new Error('Google sign-in is not set up for this app yet. Register package com.eduquestai.prep with SHA-1 8F:1B:04 (Firebase > Project settings > Add app > Android). [TYPE_NO_CREDENTIAL: 10]')))
+      .toBe("Google sign-in isn't switched on for this app yet; use email for now. Setup: package com.eduquestai.prep, SHA-1 8F:1B:04.");
+    expect(friendlyError({ code: 'google-token-rejected' })).toMatch(/Firebase did not accept/);
   });
 });
 

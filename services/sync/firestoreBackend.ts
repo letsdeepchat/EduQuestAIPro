@@ -80,7 +80,10 @@ export const firestoreBackend: SyncBackend = {
     const { auth, googleProvider } = await firebaseAuth();
     if (hasNativeGoogle()) {
       const idToken = await nativeGoogleIdToken();
-      const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(idToken)).catch((e: any) => {
+        if (/invalid-credential|invalid-idp-response/.test(String(e?.code))) throw Object.assign(new Error(e.message), { code: 'google-token-rejected' });
+        throw e;
+      });
       return toUser(cred.user);
     }
     const cred = await signInWithPopup(auth, googleProvider);
