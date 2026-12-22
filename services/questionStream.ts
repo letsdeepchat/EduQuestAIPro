@@ -13,6 +13,9 @@ import { foregroundBusy, whenForegroundIdle } from './foreground';
  *   student is in (prioritize).
  * - Questions carry their section; the screen places them by section, so a
  *   batch can arrive in any order without moving anything already shown.
+ * - One request can cover several sections (job.split); each question then
+ *   names its own. Where the model can stream, questions reach the screen one
+ *   by one while the batch is still being written.
  * - A batch that comes back short (invalid or repeated questions) is topped up
  *   once with a small extra request.
  * - Before anything is on screen a failed batch is not retried in place (the
@@ -31,6 +34,8 @@ export interface StreamContext {
   /** Questions already written, so the model doesn't repeat them. */
   avoid: string[];
   timeoutMs: number;
+  /** Hand over a question while the rest of the batch is still being written. */
+  onQuestion: (q: Question) => void;
 }
 
 export interface SectionProgress { pending: number; failed: number }
@@ -70,6 +75,11 @@ export interface QuestionStream {
   prioritize: (section: string) => void;
   cancel: () => void;
 }
+
+const sameName = (a?: string, b?: string) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+
+/** Longest first attempt that is repeated on its own when nothing is on screen yet. */
+const REQUEUE_WITHIN_MS = 20000;
 
 type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'moved';
 interface Job extends BatchJob { topUp?: boolean; requeued?: boolean }
@@ -113,45 +123,74 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
     if (front) queue.unshift(jobs.length - 1); else queue.push(jobs.length - 1);
   };
 
+  /** Questions of each running job already on screen, by section. */
+  const placed: Record<number, Record<string, number>> = {};
+  const partsOf = (j: BatchJob) => j.split || [{ section: j.section, count: j.count }];
+
   const progress = () => {
     const bySection: Record<string, SectionProgress> = {};
     let pending = 0;
     let failed = 0;
     jobs.forEach((j, i) => {
-      const s = (bySection[j.section] ??= { pending: 0, failed: 0 });
-      if (status[i] === 'queued' || status[i] === 'running') { pending += j.count; s.pending += j.count; }
-      else if (status[i] === 'failed') { failed += j.count; s.failed += j.count; }
+      const waiting = status[i] === 'queued' || status[i] === 'running';
+      for (const part of partsOf(j)) {
+        const s = (bySection[part.section] ??= { pending: 0, failed: 0 });
+        const left = part.count - (placed[i]?.[part.section] || 0);
+        if (left <= 0) continue;
+        if (waiting) { pending += left; s.pending += left; }
+        else if (status[i] === 'failed') { failed += left; s.failed += left; }
+      }
     });
     cb.onProgress?.({ pending, failed, bySection });
   };
 
-  const emit = (i: number, batch: Question[]) => {
+  /** Puts new questions on screen, each in its section, up to the number planned there. */
+  const place = (i: number, batch: Question[]) => {
     const job = jobs[i];
+    const parts = partsOf(job);
+    const counts = (placed[i] ??= {});
+    const roomIn = (p: { section: string; count: number }) => (counts[p.section] || 0) < p.count;
     const fresh: Question[] = [];
-    batch.slice(0, job.count).forEach((q, k) => {
+    batch.forEach(q => {
       const key = stemKey(q);
       if (seen.has(key)) return;
+      // The section the model named; if it named none of ours, the first with room.
+      const named = parts.length > 1 ? parts.find(p => sameName(p.section, q.section)) : parts[0];
+      const part = named ? (roomIn(named) ? named : undefined) : parts.find(roomIn);
+      if (!part) return;
       seen.add(key);
       written.push(q.text);
-      fresh.push({ ...q, id: `${prefix}-${i}-${k}`, section: job.section });
+      const k = Object.values(counts).reduce((a, n) => a + n, 0);
+      counts[part.section] = (counts[part.section] || 0) + 1;
+      fresh.push({ ...q, id: `${prefix}-${i}-${k}`, section: part.section });
     });
-    if (fresh.length) {
-      const first = !emittedAny;
-      emittedAny = true;
-      cb.onQuestions(fresh, first);
+    if (!fresh.length) return;
+    const first = !emittedAny;
+    emittedAny = true;
+    cb.onQuestions(fresh, first);
+    if (first) queueMicrotask(pump); // the rest of the paper can start now
+  };
+
+  const emit = (i: number, batch: Question[]) => {
+    const job = jobs[i];
+    place(i, batch);
+    // Short batch: ask once more for the missing questions of each section.
+    if (job.topUp) return;
+    for (const part of partsOf(job)) {
+      const left = part.count - (placed[i]?.[part.section] || 0);
+      if (left > 0) add({ section: part.section, count: left, topUp: true, starter: job.starter });
     }
-    // Short batch: ask once more for the missing questions of this section.
-    if (fresh.length < job.count && !job.topUp) add({ section: job.section, count: job.count - fresh.length, topUp: true, starter: job.starter });
   };
 
   const runJob = async (i: number) => {
     const job = jobs[i];
     const background = emittedAny;
+    const startedAt = Date.now();
     const attempts = background ? 1 + backoff.length : 1;
     const timeoutMs = job.starter || !background ? (opts.firstTimeoutMs ?? FIRST_BATCH_TIMEOUT_MS) : (opts.backgroundTimeoutMs ?? BACKGROUND_BATCH_TIMEOUT_MS);
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        const batch = await opts.generate(job, { signal, avoid: written.slice(-40), timeoutMs });
+        const batch = await opts.generate(job, { signal, avoid: written.slice(-40), timeoutMs, onQuestion: q => { if (!signal.aborted && status[i] === 'running') { place(i, [q]); progress(); } } });
         if (signal.aborted) return;
         status[i] = 'done';
         emit(i, batch);
@@ -164,7 +203,8 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
         }
       }
     }
-    if (!emittedAny && !job.requeued) {
+    // A quick failure is worth one more try; after a long wait the student gets Retry instead of a second one.
+    if (!emittedAny && !job.requeued && Date.now() - startedAt < REQUEUE_WITHIN_MS) {
       // Nothing on screen yet: try these questions once more, first in line.
       status[i] = 'moved';
       add({ ...job, requeued: true }, true);
@@ -178,7 +218,7 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
     // Starters always go first; after that, the section the student is in.
     // Starters always go first (the section the student is in leads them); after that,
     // the rest of the section the student is in, then the others top-down.
-    let pick = preferred !== null ? queue.findIndex(i => jobs[i].starter && jobs[i].section === preferred) : -1;
+    let pick = preferred !== null ? queue.findIndex(i => jobs[i].starter && partsOf(jobs[i]).some(p => p.section === preferred)) : -1;
     if (pick < 0) pick = queue.findIndex(i => jobs[i].starter);
     if (pick < 0 && preferred !== null) pick = queue.findIndex(i => jobs[i].section === preferred);
     if (pick < 0) pick = 0;
@@ -192,6 +232,8 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
     while (queue.length) {
       const peekStarter = queue.some(i => jobs[i].starter);
       if (running >= (peekStarter ? starterConcurrency : concurrency)) break;
+      // Nothing on screen yet: the first questions get the model and the allowance to themselves.
+      if (!emittedAny && !peekStarter && running > 0) break;
       // The student is waiting on a translation: hold background batches until it's done.
       if (emittedAny && !peekStarter && foregroundBusy()) {
         if (!resume) resume = whenForegroundIdle(() => { resume = null; pump(); });
@@ -225,7 +267,10 @@ export function startQuestionStream(opts: StreamOptions, cb: StreamCallbacks): Q
       jobs.forEach((j, i) => {
         if (status[i] !== 'failed') return;
         status[i] = 'moved';
-        add({ section: j.section, count: j.count, topUp: j.topUp });
+        for (const part of partsOf(j)) {
+          const left = part.count - (placed[i]?.[part.section] || 0);
+          if (left > 0) add({ section: part.section, count: left, topUp: j.topUp });
+        }
       });
       progress();
       pump();

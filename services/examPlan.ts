@@ -27,7 +27,33 @@ export interface BatchJob {
   count: number;
   /** One of the first, small batches that make every section usable at once. */
   starter?: boolean;
+  /** Several sections written in one request (count is their total; section is the first one's name). */
+  split?: { section: string; count: number }[];
 }
+
+/** Most sections sharing one starter request: more would keep the last section waiting. */
+export const COMBINED_STARTER_SECTIONS = 4;
+
+/**
+ * Joins the per-section starters into as few requests as possible. Every
+ * request counts against the free daily allowance (50 a day), and with
+ * streaming the first question arrives as fast as from a small request.
+ */
+export const combineStarters = (jobs: BatchJob[]): BatchJob[] => {
+  const starters = jobs.filter(j => j.starter && !j.split);
+  if (starters.length < 2) return jobs;
+  const joined: BatchJob[] = [];
+  for (let i = 0; i < starters.length; i += COMBINED_STARTER_SECTIONS) {
+    const group = starters.slice(i, i + COMBINED_STARTER_SECTIONS);
+    joined.push(group.length === 1 ? group[0] : {
+      section: group[0].section,
+      count: group.reduce((n, j) => n + j.count, 0),
+      starter: true,
+      split: group.map(j => ({ section: j.section, count: j.count })),
+    });
+  }
+  return [...joined, ...jobs.filter(j => !j.starter || j.split)];
+};
 
 export interface PlanSection {
   name: string;

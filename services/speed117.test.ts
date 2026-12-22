@@ -3,14 +3,15 @@ import type { Question, SyllabusData, UserPreferences } from '../types';
 
 vi.mock('./aiService', async (orig) => {
   const real: any = await orig();
-  return { ...real, generateQuestions: vi.fn(async (_t: any, _p: any, count: number, _s: any, section?: string) =>
-    Array.from({ length: count }, (_, i) => ({ id: `${section}-${i}`, text: `${section} q${i}`, options: ['a', 'b', 'c', 'd'], correctAnswer: 0, explanation: '', difficulty: 'Easy', section } as Question))) };
+  return { ...real, generateQuestions: vi.fn(async (_t: any, _p: any, count: number, _s: any, section?: string, opts: any = {}) =>
+    (opts.sections || [{ name: section, count }]).flatMap((s: any) => Array.from({ length: s.count }, (_, i) =>
+      ({ id: `${s.name}-${i}`, text: `${s.name} q${i}`, options: ['a', 'b', 'c', 'd'], correctAnswer: 0, explanation: '', difficulty: 'Easy', section: s.name } as Question)))) };
 });
 
 import { fastFirst, OPENROUTER_FAST_MODEL, generateQuestions } from './aiService';
 import { prefetchMockStarters, readyMockSections, takeMockStarter } from './mockPrefetch';
 
-const prefs = { examType: 'SSC CGL', className: 'Graduate', language: 'English' } as UserPreferences;
+const prefs = { examType: 'SSC CGL', className: 'Graduate', language: 'English', ignoreSystemKeys: true, apiKeys: [{ provider: 'openrouter', key: 'sk-or-test-000117' }] } as UserPreferences;
 const syllabus = {
   title: 'SSC CGL 2026', examInfo: '', examPattern: '', totalQuestions: '100', duration: '60 minutes',
   sections: [
@@ -42,6 +43,7 @@ describe('mock test starters written ahead (1.0.17)', () => {
     expect(readyMockSections(prefs, syllabus)).toBe(2);
     expect(vi.mocked(generateQuestions).mock.calls.every(c => c[5]?.fast === true)).toBe(true);
     const calls = vi.mocked(generateQuestions).mock.calls.length;
+    expect(calls).toBe(1); // both sections in one request (1.0.26)
     await prefetchMockStarters(prefs, syllabus); // nothing missing: no new requests
     expect(vi.mocked(generateQuestions).mock.calls.length).toBe(calls);
 

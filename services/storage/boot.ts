@@ -3,12 +3,13 @@
  *
  * Before the first screen: only when the durable copy's index is missing
  * (first start of 1.0.20, or WebView data was lost) is the copy listed and
- * anything missing put back. Otherwise nothing runs before drawing.
+ * anything missing put back. The AI keys are read from the encrypted store.
  *
  * After the first screen, when idle: ask the browser to keep storage
  * persistent, run data migrations, then keep the durable copy current.
  */
 import { restoreIfNeeded, startDurableMirror, type RestoreResult } from './durable';
+import { initKeyVault } from './keyVault';
 import { runMigrations } from './schema';
 import { whenIdle } from '../../lib/lazyView';
 
@@ -27,7 +28,7 @@ export async function requestPersistentStorage(): Promise<boolean | null> {
 export async function beforeFirstRender(ms = 4000): Promise<RestoreResult | null> {
   try {
     return await Promise.race([
-      restoreIfNeeded(),
+      Promise.all([restoreIfNeeded(), initKeyVault()]).then(([restored]) => restored),
       new Promise<null>(resolve => setTimeout(() => resolve(null), ms)),
     ]);
   } catch {

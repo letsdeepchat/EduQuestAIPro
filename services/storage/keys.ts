@@ -19,9 +19,14 @@ export const TEMP_KEYS = [
   'edu_quest_gemini_models',
   'edu_quest_provider_models',
   'eq_web_alarm_fired',
+  'edu_quest_ai_budget',
+  'edu_quest_model_health',
 ] as const;
 
 export const isTempKey = (k: string) => (TEMP_KEYS as readonly string[]).includes(k);
+
+/** The student's AI keys: secret, so never in the durable copy or a backup (see keyVault.ts). */
+export const AI_KEYS_KEY = 'edu_quest_all_keys';
 
 /** Bookkeeping of the durable copy itself (not copied). */
 export const DURABLE_INDEX_KEY = 'eq_durable_index';
@@ -31,4 +36,4 @@ export const SCHEMA_KEY = 'eq_schema_version';
 export const USER_DATABASES = ['eduquest-local', 'eduquest-papercache'] as const;
 
 /** Keys worth a durable copy on the device. */
-export const isDurableKey = (k: string) => isAppKey(k) && !isTempKey(k) && k !== DURABLE_INDEX_KEY;
+export const isDurableKey = (k: string) => isAppKey(k) && !isTempKey(k) && k !== DURABLE_INDEX_KEY && k !== AI_KEYS_KEY;

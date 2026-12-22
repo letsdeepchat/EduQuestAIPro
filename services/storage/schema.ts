@@ -10,10 +10,10 @@
  *   works while a migration is still running.
  * - Runs after the first screen is drawn, never in the way of start-up.
  */
-import { SCHEMA_KEY, isAppKey, isTempKey } from './keys';
-import { listPaperSummaries, saveBackup, saveLocalPaper, type LocalExamPaper } from '../localHistory';
+import { AI_KEYS_KEY, SCHEMA_KEY, isAppKey, isTempKey } from './keys';
+import { listPaperSummaries, rewriteBackups, saveBackup, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const LEGACY_PAPERS_KEY = 'edu_quest_papers';
 const LENS_KEY = 'eq_lens_last_v1';
@@ -59,14 +59,25 @@ export const MIGRATIONS: Migration[] = [
       } catch { /* left as it is */ }
     },
   },
+  {
+    to: 3,
+    what: 'AI keys are taken out of the backups made before earlier migrations',
+    // The keys themselves are untouched: they stay in localStorage or the encrypted store.
+    run: () => rewriteBackups(data => {
+      const ls = (data as { localStorage?: Record<string, string> } | null)?.localStorage;
+      if (!ls || !(AI_KEYS_KEY in ls)) return null;
+      const { [AI_KEYS_KEY]: _secret, ...rest } = ls;
+      return { ...(data as object), localStorage: rest };
+    }),
+  },
 ];
 
-/** The app's own localStorage keys and values, caches left out. */
+/** The app's own localStorage keys and values; caches and the AI keys left out. */
 export const snapshotLocalStorage = (): Record<string, string> => {
   const out: Record<string, string> = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (!k || !isAppKey(k) || isTempKey(k)) continue;
+    if (!k || !isAppKey(k) || isTempKey(k) || k === AI_KEYS_KEY) continue;
     const v = localStorage.getItem(k);
     if (v !== null) out[k] = v;
   }

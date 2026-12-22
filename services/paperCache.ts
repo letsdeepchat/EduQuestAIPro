@@ -34,6 +34,8 @@ export interface CachedPaper {
   progress?: ExamProgressState;
   /** How many times it was submitted. */
   attempts: number;
+  /** Written ahead of time and not opened yet (services/paperPrep). */
+  prepared?: boolean;
 }
 
 const DB = 'eduquest-papercache';
@@ -139,8 +141,8 @@ export async function getPaper(id: string): Promise<CachedPaper | null> {
 /** Every saved paper (for the on-device durable copy; background only). */
 export const allCachedPapers = () => all();
 
-/** The most recent saved paper for this exam setup (and topic, for practice). */
-export async function latestPaper(key: string): Promise<CachedPaper | null> {
+/** Papers with questions for this exam setup (and topic, for practice), newest first. */
+async function papersFor(key: string): Promise<CachedPaper[]> {
   const db = await openDb();
   const forKey = db
     ? await new Promise<CachedPaper[]>(resolve => {
@@ -152,8 +154,21 @@ export async function latestPaper(key: string): Promise<CachedPaper | null> {
     })
     : await all();
   const list = forKey.filter(p => p.key === key && Array.isArray(p.questions) && p.questions.length > 0);
-  return list.sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/** The most recent paper the student opened for this exam setup (and topic, for practice). */
+export const latestPaper = async (key: string): Promise<CachedPaper | null> => (await papersFor(key)).find(p => !p.prepared) || null;
+
+/** A paper written ahead and not opened yet. */
+export const preparedPaper = async (key: string): Promise<CachedPaper | null> => (await papersFor(key)).find(p => p.prepared) || null;
+
+/** The newest finished paper of this exam, whatever its topic: something to do when no AI model answers. */
+export const anySavedPaper = async (prefs: Parameters<typeof paperKey>[0]): Promise<CachedPaper | null> => {
+  const exam = paperKey(prefs, 'mock').replace(/mock\|$/, '');
+  return (await all()).filter(p => p.key.startsWith(exam) && p.complete && p.questions?.length > 0)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+};
 
 export async function deletePaper(id: string): Promise<void> {
   memory.delete(id);

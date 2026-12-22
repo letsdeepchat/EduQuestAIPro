@@ -37,6 +37,8 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
 }) => {
   const [percentile, setPercentile] = useState<number>(0);
   const [loadingPercentile, setLoadingPercentile] = useState(true);
+  /** True when the percentile comes from this score alone, not from other students' scores. */
+  const [estimated, setEstimated] = useState(!examType);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const percentage = total > 0 ? (score / total) * 100 : 0;
 
@@ -47,11 +49,13 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
         if (examType) {
           const p = await getPercentile(examType, percentage);
           setPercentile(p);
+          setEstimated(false);
         } else {
           setPercentile(calculatePercentile(percentage));
         }
       } catch (err) {
-        console.error("Failed to fetch percentile:", err);
+        console.warn("Ranking not available, showing an estimate:", err);
+        setEstimated(true);
         setPercentile(calculatePercentile(percentage));
       } finally {
         setLoadingPercentile(false);
@@ -71,7 +75,7 @@ const ResultScreen: React.FC<ResultScreenProps> = ({
           total={total}
           percentage={percentage}
           percentile={loadingPercentile ? null : percentile}
-          percentileLabel={examType ? 'Global percentile' : 'Est. percentile'}
+          percentileLabel={!estimated ? 'Global percentile' : 'Est. percentile'}
           marks={syllabus?.marking && wrong !== undefined ? {
             scored: score * syllabus.marking.correct - wrong * syllabus.marking.wrong,
             max: total * syllabus.marking.correct,

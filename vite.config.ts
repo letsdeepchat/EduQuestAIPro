@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => {
         hmr: false,
       },
       plugins: [react(), tailwindcss()],
+      // Workers load code on demand (the unzipper), which needs ES modules.
+      worker: { format: 'es' },
       define: {
         'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY || env.GOOGLE_MAPS_PLATFORM_KEY || ''),
         'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),

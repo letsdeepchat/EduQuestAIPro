@@ -367,6 +367,19 @@ export async function listBackups(): Promise<{ id: string; at: number; data: unk
   try { return await request(db.transaction(BACKUPS, 'readonly').objectStore(BACKUPS).getAll()); } catch { return []; }
 }
 
+/** Replaces the data of each backup for which `change` returns something (null leaves it). */
+export async function rewriteBackups(change: (data: unknown) => unknown | null): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  const tx = db.transaction(BACKUPS, 'readwrite');
+  const store = tx.objectStore(BACKUPS);
+  for (const row of await request(store.getAll()) as { id: string; at: number; data: unknown }[]) {
+    const data = change(row.data);
+    if (data !== null) store.put({ ...row, data });
+  }
+  await done(tx);
+}
+
 /** For tests: forget the open database and the in-memory papers. */
 export const resetLocalHistoryForTests = () => {
   dbPromise?.then(db => db?.close()).catch(() => {});

@@ -143,3 +143,18 @@ export class RpmPacer {
   used(scope: string): number { return (this.windows.get(scope) || []).filter(x => this.now() - x < 60000).length; }
   reset() { this.windows.clear(); this.tails.clear(); }
 }
+
+/**
+ * Waits for `work` at most `ms`: then rejects with `message`, or with an
+ * AbortError as soon as the signal aborts. The caller stops the work itself.
+ */
+export function withLimit<T>(work: Promise<T>, ms: number, message: string, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => { end(); reject(new DOMException('Cancelled', 'AbortError')); };
+    const timer = setTimeout(() => { end(); reject(new Error(message)); }, ms);
+    const end = () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); };
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    work.then(v => { end(); resolve(v); }, e => { end(); reject(e); });
+  });
+}

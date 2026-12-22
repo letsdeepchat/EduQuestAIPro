@@ -183,7 +183,7 @@ export const saveExamPaperToHistory = async (paper: {
     });
 
     // Also record score in global scores collection for percentile rank
-    await saveScore(paper.examType, paper.score, paper.total, paper.userId);
+    await saveScore(paper.examType, paper.score, paper.total);
 
     return docRef.id;
   } catch (error) {
@@ -230,9 +230,9 @@ export const deleteExamPaper = async (paperId: string): Promise<boolean> => {
 };
 
 /**
- * Save lightweight score for percentile leaderboard
+ * Save lightweight score for percentile leaderboard. No user id: other students can read these.
  */
-export const saveScore = async (examType: string, score: number, total: number, userId?: string) => {
+export const saveScore = async (examType: string, score: number, total: number) => {
   const { fs, db } = await firestore();
   try {
     const accuracy = total > 0 ? (score / total) * 100 : 0;
@@ -241,7 +241,6 @@ export const saveScore = async (examType: string, score: number, total: number, 
       score,
       total,
       accuracy,
-      userId: userId || 'anonymous',
       timestamp: fs.Timestamp.now()
     });
   } catch (error) {
@@ -282,7 +281,7 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
     return v;
   };
   let fs: typeof import('firebase/firestore'), db: Firestore;
-  try { ({ fs, db } = await firestore()); } catch { return 0; }
+  try { ({ fs, db } = await firestore()); } catch { throw new Error('Ranking is not available right now'); }
   try {
     const scores = fs.collection(db, 'scores');
     const [all, atOrBelow] = await Promise.all([
@@ -298,8 +297,8 @@ export const getPercentile = async (examType: string, accuracy: number): Promise
       const list = snapshot.docs.map(d => d.data() as ScoreRecord);
       return remember(blendPercentile(list.filter(s => s.accuracy <= accuracy).length, list.length, accuracy));
     } catch (error) {
-      console.error("Error fetching ranking:", error);
-      return 0;
+      // Guests can't read the ranking; the result screen shows an estimate instead.
+      throw error;
     }
   }
 };

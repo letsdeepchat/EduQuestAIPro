@@ -93,12 +93,22 @@ export const DEFAULT_SETTINGS: StudySettings = { snoozeMinutes: 10, revisionSetS
 
 const memory: Record<string, string> = {};
 
+/**
+ * The last parsed value of each key. A change makes several screens read the
+ * whole repository (up to 400 questions) again; the text is only parsed when
+ * it differs. Items are replaced, never edited in place.
+ */
+const parsed = new Map<string, { raw: string; value: any }>();
+
 function read<T>(key: string, fallback: T): T {
   try {
     const raw = (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null) ?? memory[key] ?? null;
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return parsed ?? fallback;
+    const hit = parsed.get(key);
+    const value = hit?.raw === raw ? hit.value : JSON.parse(raw);
+    if (hit?.raw !== raw) parsed.set(key, { raw, value });
+    // The caller gets its own top level, so adding or removing entries never touches the kept copy.
+    return (Array.isArray(value) ? [...value] : value && typeof value === 'object' ? { ...value } : value) ?? fallback;
   } catch {
     return fallback;
   }

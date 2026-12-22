@@ -14,6 +14,23 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function validScore(d) {
+      return d.keys().hasAll(['examType', 'score', 'total', 'accuracy', 'timestamp'])
+        && d.keys().hasOnly(['examType', 'score', 'total', 'accuracy', 'timestamp', 'userId'])
+        && (!('userId' in d) || d.userId == request.auth.uid)
+        && d.examType is string && d.examType.size() > 0 && d.examType.size() <= 120
+        && d.score is number && d.total is number && d.accuracy is number
+        && d.total > 0 && d.total <= 1000
+        && d.score >= 0 && d.score <= d.total
+        && d.accuracy >= 0 && d.accuracy <= 100
+        // The accuracy has to follow from the score, or one fake record could sit anywhere.
+        && d.accuracy >= d.score * 100 / d.total - 0.01
+        && d.accuracy <= d.score * 100 / d.total + 0.01
+        && d.timestamp is timestamp
+        && d.timestamp <= request.time + duration.value(10, 'm')
+        && d.timestamp >= request.time - duration.value(7, 'd');
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -30,7 +47,9 @@ service cloud.firestore {
 
       match /{path=**} {
         allow read, delete: if isOwner(userId);
+        // Bounded: a synced document has a handful of top-level fields.
         allow create, update: if isOwner(userId)
+          && request.resource.data.size() <= 40
           && (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == userId);
       }
     }
@@ -39,17 +58,21 @@ service cloud.firestore {
     match /exam_history/{attemptId} {
       // Users can only read and query their own exam papers
       allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid
+        && request.resource.data.size() <= 40;
+      // The owner stays the owner: a paper can't be handed to another account.
+      allow update: if isAuthenticated() && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.size() <= 40;
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
     }
 
-    // Global scores for percentile calculation
+    // Scores for percentile calculation: signed-in students only, one exact
+    // shape. Versions up to 1.0.25 also send userId, which must be the
+    // student's own; newer versions leave it out.
     match /scores/{scoreId} {
-      allow read: if true;
-      allow create: if request.resource.data.keys().hasAll(['examType', 'score', 'total', 'accuracy', 'timestamp']) &&
-                      request.resource.data.score is number &&
-                      request.resource.data.total is number &&
-                      request.resource.data.accuracy is number;
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && validScore(request.resource.data);
       allow update, delete: if false;
     }
   }

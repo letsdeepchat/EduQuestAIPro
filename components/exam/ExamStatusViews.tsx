@@ -1,6 +1,6 @@
 import React, { memo, useMemo, useState } from 'react';
 import { GenerationProgress, creep, useElapsed } from '../GenerationProgress';
-import { AlertTriangle, ChevronDown, RotateCcw, Settings2, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FileCheck2, RotateCcw, Settings2, X } from 'lucide-react';
 import { classifyError, formatError } from '../../services/aiService';
 
 interface ExamLoadingViewProps {
@@ -17,7 +17,7 @@ interface ExamLoadingViewProps {
 const LOADING_STEPS: [number, string][] = [
   [0, 'Writing your first questions…'],
   [12, 'Almost there. Checking answers and explanations…'],
-  [30, 'This model is slow today. Trying a faster one if needed…'],
+  [20, 'The free AI is slow today. Trying other models too…'],
 ];
 
 /** Shown only until the first few questions are ready: four stages and rotating tips. */
@@ -87,10 +87,13 @@ interface ExamErrorViewProps {
   onRetry: () => void;
   onBack: () => void;
   onOpenSettings?: () => void;
+  /** A finished paper on this device that can be taken meanwhile. */
+  savedTitle?: string;
+  onOpenSaved?: () => void;
 }
 
 /** Plain-language failure screen; the provider's own message is one tap away. */
-export const ExamErrorView = memo(({ error, onRetry, onBack, onOpenSettings }: ExamErrorViewProps) => {
+export const ExamErrorView = memo(({ error, onRetry, onBack, onOpenSettings, savedTitle, onOpenSaved }: ExamErrorViewProps) => {
   const [showDetails, setShowDetails] = useState(false);
   const kind = classifyError(error);
   const { title, text } = FRIENDLY[kind] || FRIENDLY.other;
@@ -109,6 +112,11 @@ export const ExamErrorView = memo(({ error, onRetry, onBack, onOpenSettings }: E
           <button type="button" onClick={onRetry} className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-[15px] font-semibold text-white active:bg-indigo-700">
             <RotateCcw className="h-4 w-4" /> Retry
           </button>
+          {onOpenSaved && (
+            <button type="button" onClick={onOpenSaved} data-testid="open-saved-instead" className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-[15px] font-semibold text-slate-700 active:bg-slate-50">
+              <FileCheck2 className="h-4 w-4 shrink-0" /> <span className="min-w-0 truncate">Practise a saved paper{savedTitle ? `: ${savedTitle}` : ''}</span>
+            </button>
+          )}
           {onOpenSettings && (kind === 'quota' || kind === 'auth' || kind === 'other') && (
             <button type="button" onClick={onOpenSettings} className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-[15px] font-semibold text-slate-700 active:bg-slate-50">
               <Settings2 className="h-4 w-4" /> AI settings

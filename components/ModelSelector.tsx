@@ -17,6 +17,7 @@ interface ModelSelectorProps {
 }
 
 /** Set when the student continued past a key check that never reached the provider. */
+import { readKeysRaw, saveKeysRaw } from '../services/storage/keyVault';
 import { CORE_UNVERIFIED_KEY } from './aicore/coreKeys';
 export { CORE_UNVERIFIED_KEY };
 
@@ -46,7 +47,9 @@ const readSaved = <T,>(key: string, fallback: T): T => {
  * collapsible so the screen stays short. Keys stay on this device.
  */
 const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
-  const savedKeys = useMemo(() => readSaved<Record<string, unknown>>('edu_quest_all_keys', {}), []);
+  const savedKeys = useMemo(() => {
+    try { return (JSON.parse(readKeysRaw() || 'null') ?? {}) as Record<string, unknown>; } catch { return {}; }
+  }, []);
   const savedConfig = useMemo(() => readSaved<AIConfig | null>('edu_quest_ai_config', null), []);
   const [keys, setKeys] = useState<Record<string, string>>(() =>
     Object.fromEntries(PROVIDERS.map(p => [p.id, typeof savedKeys[p.id] === 'string' ? String(savedKeys[p.id]).trim() : ''])));
@@ -171,7 +174,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onSelect }) => {
     saveAIPriority(priority.length ? priority : null);
     try {
       localStorage.setItem('edu_quest_ai_config', JSON.stringify(config));
-      localStorage.setItem('edu_quest_all_keys', JSON.stringify(Object.fromEntries(Object.entries(keys).filter(([, k]) => k))));
+      saveKeysRaw(JSON.stringify(Object.fromEntries(Object.entries(keys).filter(([, k]) => k))));
       localStorage.setItem('edu_quest_ignore_system_keys', String(ignoreSystemKeys));
       if (verified) localStorage.removeItem(CORE_UNVERIFIED_KEY); else localStorage.setItem(CORE_UNVERIFIED_KEY, 'true');
     } catch { /* storage full: keys still work for this session */ }

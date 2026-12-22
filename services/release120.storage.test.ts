@@ -154,7 +154,8 @@ describe('Durable on-device copy (1.0.20)', () => {
     await saveLocalPaper(paperOf(1));
 
     const first = await mirrorNow({ deep: true });
-    expect(first.written).toBe(3);
+    expect(first.written).toBe(2);
+    expect([...store.files.keys()].join()).not.toContain('edu_quest_all_keys'); // secret: never copied (1.0.26)
     expect(store.files.has('ls:eq_memory_notes_v1')).toBe(true);
     expect(store.files.has('ls:edu_quest_syllabus_cache')).toBe(false);
     expect(store.files.has('ls:unrelated')).toBe(false);
@@ -162,10 +163,13 @@ describe('Durable on-device copy (1.0.20)', () => {
 
     expect((await mirrorNow({ deep: true })).written).toBe(0);
     localStorage.setItem('eq_memory_notes_v1', '{"a":2}');
-    localStorage.removeItem('edu_quest_all_keys');
+    localStorage.setItem('eq_courses_v1', '{}');
+    await mirrorNow();
+    localStorage.setItem('eq_memory_notes_v1', '{"a":3}');
+    localStorage.removeItem('eq_courses_v1');
     const third = await mirrorNow();
     expect(third).toEqual({ written: 1, removed: 1 });
-    expect(store.files.get('ls:eq_memory_notes_v1')).toBe('{"a":2}');
+    expect(store.files.get('ls:eq_memory_notes_v1')).toBe('{"a":3}');
   });
 
   it('puts back lost WebView data on start, without overwriting what is there', async () => {
@@ -209,7 +213,7 @@ describe('Durable on-device copy (1.0.20)', () => {
 
   it('caches are temporary, user data is not', () => {
     expect(isTempKey('edu_quest_syllabus_cache')).toBe(true);
-    ['eq_memory_notes_v1', 'eq_courses_v1', 'eq_mistakes_v1', 'eq_slots_v1', 'eq_lens_last_v1', 'edu_quest_all_keys', 'eq_paper_cache_v1']
+    ['eq_memory_notes_v1', 'eq_courses_v1', 'eq_mistakes_v1', 'eq_slots_v1', 'eq_lens_last_v1', 'eq_paper_cache_v1']
       .forEach(k => { expect(isTempKey(k)).toBe(false); expect(isDurableKey(k)).toBe(true); });
   });
 });

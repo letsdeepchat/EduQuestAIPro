@@ -498,6 +498,22 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Durable copy off the UI thread.** Bridge messages for `DurableStore` are parsed on the bridge's own thread and handed to its file thread; they never touch the Android UI thread.
 
+## Shorter waits and safer keys (1.0.26)
+
+**Hung models** (`withProviderFailover` in `services/aiService.ts`, `services/modelHealth.ts`). For the first syllabus and the first questions, another model is asked after 8 s of silence (three at once at most); the first to start writing keeps the request and the others are cancelled. A model that hung goes to the end of the line for 10 minutes, across restarts. One limit covers the whole request: 45 s for the quick syllabus, 60 s for first questions. Waiting for the per-minute limit no longer uses up a request's time limit. A daily limit stays in force until it resets or the student taps Retry. When nothing answers, the error screen offers a saved paper of the same exam.
+
+**Questions as they are written.** First questions stream from OpenAI-compatible providers (OpenRouter included) with short thinking, and each one is shown when it is complete (`services/jsonStream.ts`). With OpenRouter first in line, up to four sections share one starter request (`combineStarters`). The rest of the paper starts once the first question is on screen. A paper keeps the syllabus it was started with; before, the detailed research finishing in the background planned it again and dropped its questions.
+
+**Papers ahead of time** (`services/paperPrep.ts`). While the app is open and no test is running, it writes, one request at a time: the practice papers behind alarms of the next 48 hours (up to 3), the mock test's first questions, and the next set of the chapter practised last. They are written for the student's own syllabus and kept on the phone. Nothing runs with the app closed. A syllabus older than 7 days opens at once and is researched again in the background.
+
+**Free daily allowance** (`services/aiBudget.ts`). Free OpenRouter requests are counted per key and day and corrected from OpenRouter's own figure (at most hourly). Background work stops when 40% of the day is left; no extra model is started when 5 requests or fewer are left.
+
+**AI keys** (`services/storage/keyVault.ts`, `SecureStore.java`) are encrypted with AES-GCM under an Android Keystore key. On the first start of 1.0.26 the old plain copy is removed only after the encrypted one has been read back; if the Keystore fails, the keys stay where they were. Keys are no longer in the durable copy, and schema version 3 takes them out of older backups. The web version still keeps them in localStorage.
+
+**Attached files.** Office and RTF files are read in a worker with a 30 s limit and at most 60 MB unpacked (`services/officeText.ts`, `office.worker.ts`); opening a PDF and each of its pages have a 30 s limit too. fflate 0.8.4 and jsPDF 4.2.1 fix published advisories.
+
+**Firestore rules** (publish with `firebase deploy --only firestore:rules`). Scores need a sign-in, have one exact shape with range checks, and new ones carry no user id; guests see an estimated percentile. An exam paper can't be reassigned to another account. Check them with `tests/rules/firestore.rules.mjs` in the emulator.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

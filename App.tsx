@@ -5,7 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen, { type SetupExtras } from './components/SetupScreen';
 import { readAttachments } from './services/lens';
 import { requestExamExit } from './services/examExit';
-import { getPaper, latestPaper, paperKey, type CachedPaper } from './services/paperCache';
+import { getPaper, latestPaper, paperKey, preparedPaper, type CachedPaper } from './services/paperCache';
 import { PaperChoiceSheet } from './components/exam/PaperChoiceSheet';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
@@ -15,7 +15,7 @@ import { listPaperSummaries, getLocalPaper, saveLocalPaper, deleteLocalPaper, ma
 import { findWeakConcepts } from './services/weakAreas';
 import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { Topic, Question, ReviewData, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, TopicProgress } from './types';
-import { clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, fetchQuickSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE, OPENROUTER_FREE_MODELS, OPENROUTER_FREE_ROUTER } from './services/aiService';
+import { AIFailoverError, clearCooldowns, sanitizeAIConfig, loadAIPriority, fetchDynamicSyllabus, fetchQuickSyllabus, formatError, hasAnyStoredKey, NO_KEYS_MESSAGE, OPENROUTER_FREE_MODELS, OPENROUTER_FREE_ROUTER } from './services/aiService';
 import {
   loadTopicProgressFromStorage,
   saveTopicProgressToStorage,
@@ -51,7 +51,8 @@ import { recordSession } from './services/study/gamification';
 import { loadSettings, loadSlots, markDirty, subscribeStudy } from './services/study/store';
 import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
 import { completeScheduledTask } from './services/study/tasks';
-import { prefetchMockStarters } from './services/mockPrefetch';
+import { readKeysRaw } from './services/storage/keyVault';
+import { preparePapers, slotTopic } from './services/paperPrep';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
 import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
 import type { SyncedPrefs } from './services/sync/types';
@@ -112,7 +113,7 @@ const saveCustomContext = (examType: string, text: string) => {
 /** The keys saved in AI Core, read straight from storage. */
 const readSavedKeys = (): AIKeyEntry[] => {
   try {
-    return Object.entries(JSON.parse(safeGetItem('edu_quest_all_keys') || '{}'))
+    return Object.entries(JSON.parse(readKeysRaw() || '{}'))
       .filter(([, key]) => typeof key === 'string' && key)
       .map(([provider, key]) => ({ provider: provider as any, key: key as string, status: 'active' as const, usageCount: 0 }));
   } catch { return []; }
@@ -434,15 +435,16 @@ const App: React.FC = () => {
         .finally(() => { if (requestId === researchRequest.current) setDetailsPending(false); });
     };
 
-    // Same exam researched in the last 7 days: show it at once (Refresh researches again).
-    const cached = options.refresh ? null : getCachedSyllabus(finalPrefs);
+    // Same exam researched before: show it at once (Refresh researches again).
+    // One older than 7 days still opens at once and is researched again in the background.
+    const cached = options.refresh ? null : getCachedSyllabus(finalPrefs, { allowStale: true });
     if (cached) {
       setSyllabus(cached.data);
       setResearchedAt(cached.at);
       setDetailsPending(false);
       // Switching course in the Study Plan stays there when its syllabus is saved.
       if (!options.stay) setCurrentView(View.DASHBOARD);
-      if (!cached.data.detailed) addDetails(cached.data);
+      if (!cached.data.detailed || cached.stale) addDetails(cached.data);
       return;
     }
 
@@ -457,8 +459,10 @@ const App: React.FC = () => {
         data = await fetchQuickSyllabus(finalPrefs);
       } catch (quickErr) {
         if (requestId !== researchRequest.current) return;
+        // Every model was too slow for the short request: the long one would only add to the wait.
+        if (quickErr instanceof AIFailoverError && quickErr.attempts.length > 0 && quickErr.attempts.every(a => a.status === 504)) throw quickErr;
         console.warn('Quick syllabus failed, running the full research:', formatError(quickErr));
-        data = await fetchDynamicSyllabus(finalPrefs);
+        data = await fetchDynamicSyllabus(finalPrefs, { waiting: true });
         quick = false;
       }
       if (requestId !== researchRequest.current) return;
@@ -505,9 +509,13 @@ const App: React.FC = () => {
 
   const offerSaved = async (mode: 'mock' | 'practice', topicId: string | undefined, open: (p: CachedPaper | null) => void) => {
     const base = prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : null);
-    const saved = base ? await latestPaper(paperKey(base, mode, topicId)).catch(() => null) : null;
-    if (saved) setPaperChoice({ paper: saved, open });
-    else open(null);
+    const key = base ? paperKey(base, mode, topicId) : '';
+    const [saved, ready] = base
+      ? await Promise.all([latestPaper(key).catch(() => null), preparedPaper(key).catch(() => null)])
+      : [null, null];
+    // A paper written ahead opens straight away; one the student left half-way is offered first.
+    if (saved && (!ready || saved.progress)) setPaperChoice({ paper: saved, open: p => open(p || ready) });
+    else open(ready);
   };
 
   const startPracticeWith = (topic: Topic, fromReminder: boolean, cached: CachedPaper | null) => {
@@ -535,6 +543,15 @@ const App: React.FC = () => {
 
   const handleStartMock = (fromReminder = false) =>
     offerSaved('mock', undefined, cached => startMockWith(fromReminder, cached));
+
+  /** A finished paper from this device, when no AI model answers. */
+  const openSavedPaper = useCallback((paper: CachedPaper) => {
+    if (paper.mode === 'mock') { startMockWith(false, paper); return; }
+    const id = paper.key.split('|').pop() || '';
+    const topics = (syllabus?.sections || []).flatMap(s => s.topics || []);
+    const section = paper.sections[0]?.name || '';
+    startPracticeWith(topics.find(t => t.id.toLowerCase() === id) || { id, name: paper.title, description: '', section }, false, paper);
+  }, [syllabus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Result screen "Try again": the same questions (no AI), or a new paper. */
   const handleRetake = async () => {
@@ -624,15 +641,7 @@ const App: React.FC = () => {
       return;
     }
     if (slot.mode === 'mock') { handleStartMock(fromReminder); return; }
-    const want = (slot.topicId || slot.topic || '').toLowerCase();
-    const sections = syllabus.sections || [];
-    const topic = sections.flatMap(s => s.topics || []).find(t => t.id === slot.topicId || t.name.toLowerCase() === want)
-      || (() => {
-        const sec = sections.find(s => s.name.toLowerCase() === (slot.section || slot.topic).toLowerCase())
-          || sections.find(s => s.name.toLowerCase().includes(want) || want.includes(s.name.toLowerCase()));
-        return sec ? { id: `section-${sec.name}`, name: sec.name, description: `Mixed practice across ${sec.name}`, section: sec.name } : undefined;
-      })();
-    handleStartPractice(topic || { id: `slot-${slot.id}`, name: slot.topic, description: `Scheduled practice: ${slot.topic}`, section: slot.section || slot.topic }, fromReminder);
+    handleStartPractice(slotTopic(slot, syllabus), fromReminder);
   };
 
   // A slot waiting for the syllabus (opened from a reminder on a cold start).
@@ -671,7 +680,7 @@ const App: React.FC = () => {
       }
 
       const savedConfig = safeGetItem('edu_quest_ai_config');
-      const savedKeys = safeGetItem('edu_quest_all_keys');
+      const savedKeys = readKeysRaw();
 
       // First launch (e.g. fresh Android install, which ships with no keys):
       // send the student to the AI Core screen with the free-key guide instead
@@ -959,20 +968,35 @@ const App: React.FC = () => {
     }
   };
 
-  // With the syllabus on screen (and its background research done), write the
-  // mock test's first questions ahead of time so "Start mock test" opens at once.
-  useEffect(() => {
-    if (currentView !== View.DASHBOARD || !syllabus || !prefs || detailsPending) return;
-    if (!hasAnyStoredKey(apiKeys, ignoreSystemKeys)) return;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => { prefetchMockStarters(prefs, syllabus, ctrl.signal).catch(() => {}); }, 1500);
-    return () => { clearTimeout(t); ctrl.abort(); };
-  }, [currentView, syllabus, prefs, detailsPending]);
-
   // Weak concepts from past papers of this exam, fed into the next paper.
   const weakConcepts = useMemo(
     () => (prefs ? findWeakConcepts(localPapers, { examType: prefs.examType }) : []),
     [localPapers, prefs?.examType]);
+
+  // Write the papers behind the next alarms, the mock test's first questions and
+  // the next practice set ahead of time, so they open at once. Never during a
+  // test or while something is loading; moving between other screens doesn't
+  // interrupt it (a cancelled request is a wasted one).
+  const canPrepare = !isStorageLoading && !detailsPending
+    && ![View.QUIZ, View.REVISION, View.LOADING, View.INTERVIEW, View.LENS, View.MODEL_SELECT].includes(currentView);
+  const slotsKey = useMemo(() => JSON.stringify(study.slots.map(s => [s.id, s.updatedAt])), [study.slots]);
+  const prepareInput = useRef({ slots: study.slots, progress: topicProgress, weak: weakConcepts });
+  prepareInput.current = { slots: study.slots, progress: topicProgress, weak: weakConcepts };
+  useEffect(() => {
+    if (!canPrepare || !hasAnyStoredKey(apiKeys, ignoreSystemKeys)) return;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => {
+      if (navigator.onLine === false) return;
+      const forPrefs: UserPreferences | null = prefs || (lastPrefs?.examType ? {
+        ...DEFAULT_PREFS, ...lastPrefs, customContext: loadCustomContext(lastPrefs.examType) || undefined,
+        aiConfig: aiConfig || undefined, apiKeys, ignoreSystemKeys, aiPriority: loadAIPriority(),
+      } : null);
+      const forSyllabus = syllabus || (forPrefs && getCachedSyllabus(forPrefs, { allowStale: true })?.data);
+      if (forPrefs && forSyllabus) preparePapers({ prefs: forPrefs, syllabus: forSyllabus, ...prepareInput.current, signal: ctrl.signal });
+    }, 3000);
+    return () => { clearTimeout(t); ctrl.abort(); };
+  }, [canPrepare, syllabus, prefs, lastPrefs, apiKeys, ignoreSystemKeys, slotsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const pastPaperCount = useMemo(
     () => (prefs ? localPapers.filter(p => p.examType.toLowerCase() === prefs.examType.toLowerCase()).length : 0),
     [localPapers, prefs?.examType]);
@@ -1108,6 +1132,7 @@ const App: React.FC = () => {
             onCancel={handleGoHome}
             onOpenSettings={() => setCurrentView(View.MODEL_SELECT)}
             weakConcepts={weakConcepts}
+            onOpenSaved={openSavedPaper}
           />
         )}
 

@@ -140,12 +140,18 @@ const readCache = (): Record<string, CacheEntry> => {
   }
 };
 
-/** A syllabus researched for the same exam in the last 7 days, if any. */
-export const getCachedSyllabus = (prefs: UserPreferences): { data: SyllabusData; at: number } | null => {
+/**
+ * A syllabus researched for the same exam in the last 7 days, if any. With
+ * allowStale an older one is returned too (stale: true): it opens at once
+ * while a new one is researched in the background.
+ */
+export const getCachedSyllabus = (prefs: UserPreferences, opts: { allowStale?: boolean } = {}): { data: SyllabusData; at: number; stale: boolean } | null => {
   const entry = readCache()[syllabusCacheKey(prefs)];
-  if (!entry || !entry.data || Date.now() - entry.at > CACHE_TTL_MS) return null;
+  if (!entry || !entry.data) return null;
+  const stale = Date.now() - entry.at > CACHE_TTL_MS;
+  if (stale && !opts.allowStale) return null;
   try {
-    return { data: normalizeSyllabus(entry.data), at: entry.at };
+    return { data: normalizeSyllabus(entry.data), at: entry.at, stale };
   } catch {
     return null;
   }

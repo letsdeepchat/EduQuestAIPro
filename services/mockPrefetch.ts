@@ -1,18 +1,18 @@
 /**
  * Ready-made first questions for the mock test. When the syllabus is on
  * screen (from the cache or the quick research), the starter questions of
- * every section are written in the background, one small request at a time,
+ * every section are written in the background, up to four sections a request,
  * with the fastest model tier. "Start mock test" then opens a paper at once;
  * the rest of the paper is written while the student answers.
  *
- * Kept in localStorage for 12 hours per exam; each set is used once.
+ * Kept in localStorage for 48 hours per exam; each set is used once.
  */
 import type { Question, SyllabusData, Topic, UserPreferences } from '../types';
-import { generateQuestions } from './aiService';
-import { planExam } from './examPlan';
+import { backgroundAllowed, generateQuestions } from './aiService';
+import { combineStarters, planExam, type BatchJob } from './examPlan';
 
 const KEY = 'eq_mock_starters_v1';
-const TTL_MS = 12 * 3600 * 1000;
+const TTL_MS = 48 * 3600 * 1000;
 
 interface Entry { key: string; at: number; sections: Record<string, Question[]> }
 
@@ -33,6 +33,29 @@ export const mockTopic = (prefs: UserPreferences, syllabus: SyllabusData): Topic
   id: 'full-mock', name: syllabus.title || `${prefs.examType} Mock Test`, description: 'Full exam simulation', section: 'Mock',
 });
 
+/** Starter jobs of this exam's mock whose questions aren't ready. */
+const missingStarters = (syllabus: SyllabusData, entry: Entry | null): BatchJob[] =>
+  planExam(true, syllabus, '').jobs.filter(j => j.starter && (entry?.sections[j.section]?.length || 0) < j.count);
+
+export const mockStartersMissing = (prefs: UserPreferences, syllabus: SyllabusData): boolean => {
+  const entry = read();
+  return missingStarters(syllabus, entry && entry.key === mockKey(prefs, syllabus) ? entry : null).length > 0;
+};
+
+const sectionKey = (s?: string) => (s || '').trim().toLowerCase();
+
+/**
+ * One request for a starter job. Returns the questions by section; for a job
+ * that covers several sections each question names its own.
+ */
+export async function writeStarters(topic: Topic, prefs: UserPreferences, syllabus: SyllabusData, job: BatchJob,
+  opts: Parameters<typeof generateQuestions>[5] = {}): Promise<Question[]> {
+  const parts = job.split;
+  const qs = await generateQuestions(topic, prefs, job.count, syllabus, parts ? undefined : job.section || undefined,
+    { ...opts, fast: true, ...(parts ? { sections: parts.map(p => ({ name: p.section, count: p.count })) } : {}) });
+  return parts ? qs : qs.map(q => ({ ...q, section: job.section }));
+}
+
 let running: Promise<void> | null = null;
 
 /** Writes any missing starter questions for this exam's mock test. Safe to call often. */
@@ -42,15 +65,19 @@ export function prefetchMockStarters(prefs: UserPreferences, syllabus: SyllabusD
     const key = mockKey(prefs, syllabus);
     let entry = read();
     if (!entry || entry.key !== key) entry = { key, at: Date.now(), sections: {} };
-    const starters = planExam(true, syllabus, '').jobs.filter(j => j.starter);
     const topic = mockTopic(prefs, syllabus);
-    for (const job of starters) {
-      if (signal?.aborted) return;
-      if ((entry.sections[job.section]?.length || 0) >= job.count) continue;
+    for (const job of combineStarters(missingStarters(syllabus, entry))) {
+      if (signal?.aborted || !backgroundAllowed(prefs)) return;
       try {
-        const qs = await generateQuestions(topic, prefs, job.count, syllabus, job.section || undefined, { fast: true, timeoutMs: 30000, signal });
-        entry.sections[job.section] = qs.slice(0, job.count);
-        write(entry);
+        const qs = await writeStarters(topic, prefs, syllabus, job, { timeoutMs: 45000, signal });
+        // Read again: "Start mock test" may have taken some of them meanwhile.
+        const now = read();
+        const latest: Entry = now && now.key === key ? now : { key, at: Date.now(), sections: {} };
+        for (const part of job.split || [{ section: job.section, count: job.count }]) {
+          const own = qs.filter(q => sectionKey(q.section) === sectionKey(part.section)).slice(0, part.count);
+          if (own.length) latest.sections[part.section] = own;
+        }
+        write(latest);
       } catch {
         return; // no quota or offline: the exam writes them when it starts
       }

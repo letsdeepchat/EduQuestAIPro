@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { missingBySection, paperKey, savePaper, type CachedPaper } from '../services/paperCache';
-import { STARTER_SIZE, BATCH_SIZE } from '../services/examPlan';
+import { anySavedPaper, missingBySection, paperKey, savePaper, type CachedPaper } from '../services/paperCache';
+import { STARTER_SIZE, BATCH_SIZE, combineStarters } from '../services/examPlan';
 import type { ExamProgressState } from './exam/ExamPaperView';
 import { Question, Topic, UserPreferences, SyllabusData } from '../types';
-import { clearCooldowns, generateQuestions } from '../services/aiService';
+import { clearCooldowns, generateQuestions, getProviderChain } from '../services/aiService';
 import { BatchJob, planExam } from '../services/examPlan';
 import { StreamContext } from '../services/questionStream';
 import { useQuestionStream } from './exam/useQuestionStream';
 import { ExamPaperView, ExamSubmission } from './exam/ExamPaperView';
 import { ExamErrorView, ExamLoadingView } from './exam/ExamStatusViews';
 import { focusFor, type WeakConcept } from '../services/weakAreas';
-import { takeMockStarter } from '../services/mockPrefetch';
+import { takeMockStarter, writeStarters } from '../services/mockPrefetch';
 
 interface QuizProps {
   topic?: Topic;
@@ -27,7 +27,12 @@ interface QuizProps {
   cached?: CachedPaper | null;
   /** The id the paper is saved under (for Retake on the result screen). */
   onPaperId?: (id: string) => void;
+  /** Opens another saved paper (offered when no AI model answers). */
+  onOpenSaved?: (paper: CachedPaper) => void;
 }
+
+/** Time for one model to write a starter request that covers several sections. */
+const COMBINED_TIMEOUT_MS = 45000;
 
 /** Jobs for the questions a saved paper still lacks: a starter for an empty section, then batches. */
 const jobsFor = (missing: { section: string; count: number }[], have: (section: string) => number): BatchJob[] => {
@@ -48,17 +53,24 @@ const jobsFor = (missing: { section: string; count: number }[], have: (section: 
  */
 const NO_WEAK: WeakConcept[] = [];
 
-const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onComplete, onCancel, onOpenSettings, weakConcepts = NO_WEAK, cached, onPaperId }) => {
+const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus: latestSyllabus, isMock = false, onComplete, onCancel, onOpenSettings, weakConcepts = NO_WEAK, cached, onPaperId, onOpenSaved }) => {
   const [runKey, setRunKey] = useState(0);
+  // The paper keeps the syllabus it was started with. The detailed research can
+  // finish while it is being written; taking its result here would plan the
+  // paper again and throw away the questions already on screen.
+  const [syllabus] = useState(latestSyllabus);
   const fresh = useMemo(() => planExam(isMock, syllabus, topic?.section || ''), [isMock, syllabus, topic?.section]);
   // A saved paper keeps its own sections and time; only what it lacks is written.
   const initial = useMemo(() => cached?.questions || [], [cached]);
   const plan = useMemo(() => {
-    if (!cached) return fresh;
+    if (!cached) {
+      // OpenRouter streams, so several sections can share a request; elsewhere small parallel ones are quicker.
+      return getProviderChain(prefs)[0]?.provider === 'openrouter' ? { ...fresh, jobs: combineStarters(fresh.jobs) } : fresh;
+    }
     const missing = missingBySection(cached.sections, cached.questions);
     const have = (sec: string) => cached.questions.filter(q => (q.section || '') === sec).length;
     return { total: cached.sections.reduce((a, s) => a + s.planned, 0), durationSeconds: cached.durationSeconds, sections: cached.sections, jobs: jobsFor(missing, have) };
-  }, [cached, fresh]);
+  }, [cached, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const paperId = useRef(cached?.id || `paper-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
   const createdAt = useRef(cached?.createdAt || Date.now());
   const progressState = useRef<ExamProgressState | undefined>(cached?.progress);
@@ -77,8 +89,21 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
     const focus = focusFor(weakConcepts, section || (isMock ? undefined : topic?.section));
     // Mock test: the first questions of each section were written in the background.
     if (isMock && job.starter && syllabus) {
-      const ready = takeMockStarter(prefs, syllabus, job.section, job.count);
-      if (ready) return Promise.resolve(ready);
+      const ready: Question[] = [];
+      const missing: { section: string; count: number }[] = [];
+      for (const part of job.split || [{ section: job.section, count: job.count }]) {
+        const qs = takeMockStarter(prefs, syllabus, part.section, part.count);
+        if (qs) ready.push(...qs.map(q => ({ ...q, section: part.section }))); else missing.push(part);
+      }
+      if (!missing.length) return Promise.resolve(ready);
+      if (job.split) {
+        ready.forEach(ctx.onQuestion);
+        const rest: BatchJob = missing.length === 1
+          ? { ...missing[0], starter: true }
+          : { section: missing[0].section, count: missing.reduce((n, p) => n + p.count, 0), starter: true, split: missing };
+        return writeStarters(targetTopic, prefs, syllabus, rest, { ...ctx, focus: focusFor(weakConcepts), timeoutMs: COMBINED_TIMEOUT_MS })
+          .then(qs => [...ready, ...qs]);
+      }
     }
     return generateQuestions(targetTopic, prefs, job.count, syllabus, section, { ...ctx, focus, fast: job.starter });
   }, [targetTopic, prefs, syllabus, isMock, weakConcepts, topic?.section]);
@@ -141,8 +166,20 @@ const Quiz: React.FC<QuizProps> = ({ topic, prefs, syllabus, isMock = false, onC
 
   const title = isMock ? (syllabus?.title || `${prefs.examType} Mock Test`) : (topic?.name || 'Practice');
 
+  // No model answered: offer a finished paper of this exam from the device.
+  const [fallback, setFallback] = useState<CachedPaper | null>(null);
+  useEffect(() => {
+    if (stream.phase !== 'error' || !onOpenSaved) return;
+    let alive = true;
+    anySavedPaper(prefs).then(p => { if (alive) setFallback(p); }).catch(() => {});
+    return () => { alive = false; };
+  }, [stream.phase, onOpenSaved, prefs]);
+
   if (stream.phase === 'error') {
-    return <ExamErrorView error={stream.error} onRetry={retry} onBack={onCancel} onOpenSettings={onOpenSettings} />;
+    return (
+      <ExamErrorView error={stream.error} onRetry={retry} onBack={onCancel} onOpenSettings={onOpenSettings}
+        savedTitle={fallback?.title} onOpenSaved={fallback && onOpenSaved ? () => onOpenSaved(fallback) : undefined} />
+    );
   }
   if (stream.phase === 'loading' || questions.length === 0) {
     return (

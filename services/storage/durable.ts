@@ -14,7 +14,7 @@
  */
 import { registerPlugin } from '@capacitor/core';
 import { isNativeApp } from '../../lib/native';
-import { DURABLE_INDEX_KEY, isDurableKey } from './keys';
+import { AI_KEYS_KEY, DURABLE_INDEX_KEY, isDurableKey } from './keys';
 import { getLocalPaper, listPaperSummaries, onPaperChange, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 import { allCachedPapers, getPaper, savePaper, type CachedPaper } from '../paperCache';
 
@@ -51,6 +51,8 @@ interface DurableIndex {
   papers: Record<string, number>;
   /** Generated paper id -> its updatedAt. */
   cache: Record<string, number>;
+  /** The copy no longer holds the AI keys. */
+  noKeys?: boolean;
 }
 
 const emptyIndex = (): DurableIndex => ({ v: 1, ls: {}, papers: {}, cache: {} });
@@ -111,6 +113,8 @@ async function doMirror(deep: boolean): Promise<MirrorResult> {
 
   // localStorage
   const present = new Set<string>();
+  // Versions up to 1.0.25 copied the AI keys too: that copy goes.
+  if (!ix.noKeys) { if (!(AI_KEYS_KEY in ix.ls)) removes.push(LS + AI_KEYS_KEY); ix.noKeys = true; }
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (!k || !isDurableKey(k)) continue;

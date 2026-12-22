@@ -3,11 +3,16 @@ import { TopicProgress, AttemptRecord, AIConfig, AIKeyEntry } from '../types';
 // In-memory fallback cache in case localStorage is disabled/restricted
 const memoryCache: Record<string, string> = {};
 
+// Checked by writing once: doing it on every read meant two extra writes each time.
+let available = false;
+
 export function isLocalStorageAvailable(): boolean {
+  if (available) return true;
   try {
     const testKey = '__edu_quest_storage_test__';
     window.localStorage.setItem(testKey, testKey);
     window.localStorage.removeItem(testKey);
+    available = true;
     return true;
   } catch (e) {
     return false;

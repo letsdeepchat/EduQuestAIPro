@@ -2,6 +2,10 @@
 import { RpmPacer, backoffDelay, sleep } from '../lib/async';
 import { Type, ThinkingLevel, newGoogleGenAI, newAnthropic, newOpenAI, newMistral, type GoogleGenAI } from "./sdk";
 import { requestKey, shareInFlight } from './inflight';
+import { allowsBackground, countFreeRequest, freeAllowance, markFreeAllowanceSpent, setFreeAllowance } from './aiBudget';
+import { healthyFirst, markHealthy, markSlow, SLOW_AFTER_MS } from './modelHealth';
+import { readKeysRaw } from './storage/keyVault';
+import { JsonObjectStream } from './jsonStream';
 import { normalizeSyllabus } from './syllabus';
 import { Question, QuestionKind, Topic, UserPreferences, SyllabusData, AIConfig, AIKeyEntry, AIProvider } from "../types";
 
@@ -35,6 +39,16 @@ export const resetKeyStates = () => {
 /** Lift every quota pause (used by Retry). Keys the provider rejected stay rejected. */
 export const clearCooldowns = () => {
   keyStates.forEach(state => { state.exhaustedUntil = {}; });
+};
+
+/** Pauses longer than this are daily limits or empty balances: only the student's Retry lifts them. */
+const SHORT_PAUSE_MS = 15 * 60 * 1000;
+/** Lift the per-minute pauses only, so a request doesn't walk through a chain that is out for the day. */
+const clearShortCooldowns = () => {
+  const limit = Date.now() + SHORT_PAUSE_MS;
+  keyStates.forEach(state => {
+    state.exhaustedUntil = Object.fromEntries(Object.entries(state.exhaustedUntil).filter(([, until]) => until > limit));
+  });
 };
 
 const getKeyState = (key: string): KeyState => {
@@ -597,6 +611,7 @@ const checkOpenRouterKey = async (key: string): Promise<KeyCheckResult> => {
     const free = d.free_model_daily_requests;
     const parts = ['Key works.'];
     if (free && Number.isFinite(Number(free.limit))) {
+      setFreeAllowance(key, Number(free.used), Number(free.limit));
       parts.push(`Free-model requests today: ${free.used ?? 0} of ${free.limit} used.`);
       if (Number(free.remaining) === 0) parts.push("Today's free requests are used up, so requests go to your next provider.");
     }
@@ -606,6 +621,25 @@ const checkOpenRouterKey = async (key: string): Promise<KeyCheckResult> => {
   } catch (err: any) {
     return { valid: false, error: describeKeyCheckFailure(undefined, undefined, err), kind: 'network' };
   }
+};
+
+const ALLOWANCE_CHECK_EVERY_MS = 60 * 60 * 1000;
+let allowanceCheckedAt = 0;
+
+/** Reads today's free allowance from OpenRouter (at most hourly; costs no model request). Never throws. */
+export const refreshFreeAllowance = async (prefs: UserPreferences): Promise<void> => {
+  const key = getBestKey('openrouter', prefs);
+  if (!key || Date.now() - allowanceCheckedAt < ALLOWANCE_CHECK_EVERY_MS) return;
+  allowanceCheckedAt = Date.now();
+  await checkOpenRouterKey(key);
+};
+
+/** May background work send another request now? Keeps part of the free daily allowance for the waiting student. */
+export const backgroundAllowed = (prefs: UserPreferences, requests = 1): boolean => {
+  const first = getProviderChain(prefs)[0];
+  if (!first) return false;
+  const key = getBestKey(first.provider, prefs, first.model);
+  return !!key && (first.provider !== 'openrouter' || allowsBackground(key, requests));
 };
 
 /**
@@ -778,8 +812,16 @@ async function callAI<T>(
 
     try {
       // Stay under the provider's requests-per-minute ceiling (waits only when it is reached).
-      await aiPacer.acquire(pacerScope(provider, model, apiKey), rpmLimit(provider, model, apiKey), signal);
+      // That wait is ours, not the model's, so the request's time limit is held meanwhile.
+      const resume = holdDeadline(signal);
+      try {
+        await aiPacer.acquire(pacerScope(provider, model, apiKey), rpmLimit(provider, model, apiKey), signal);
+      } finally {
+        resume();
+      }
       if (signal?.aborted) throw new AIAbortedError();
+      const free = provider === 'openrouter' && isOpenRouterFreeModel(model);
+      if (free) countFreeRequest(apiKey);
       const result = await operation(apiKey);
       incrementUsage(apiKey);
       
@@ -799,6 +841,7 @@ async function callAI<T>(
       if (kind === 'quota') {
         const { scope, ms } = quotaCooldown(provider, model, err);
         markKeyExhausted(apiKey, scope, ms);
+        if (provider === 'openrouter' && /free-models-per-day/i.test(String(err?.message || ''))) markFreeAllowanceSpent(apiKey);
         noteRateLimited(provider, model, apiKey);
         continue; // Try next key
       }
@@ -905,7 +948,7 @@ export const clearSearchGroundingOff = (apiKey: string) => {
 /** The saved Gemini key's grounding state, for status text on the dashboard. */
 export const savedKeySearchGroundingOffReason = (): string | null => {
   try {
-    const keys = JSON.parse(localStorage.getItem('edu_quest_all_keys') || '{}');
+    const keys = JSON.parse(readKeysRaw() || '{}');
     return typeof keys.google === 'string' ? searchGroundingOffReason(keys.google) : null;
   } catch {
     return null;
@@ -1164,33 +1207,68 @@ const buildFailoverError = (prefs: UserPreferences, attempts: FailoverAttempt[])
  * Runs a request on the first model in the chain and moves on at once (no
  * waiting) when a model is rate-limited, out of quota, missing or too slow.
  * Rate-limited models are skipped for a short while; if every model is
- * skipped, the pauses are lifted and the whole chain is tried again, so a
- * student is never locked out by an old limit.
+ * skipped, the per-minute pauses are lifted and the chain is tried again, so a
+ * student is never locked out by an old limit. Models that hung recently are
+ * tried last (services/modelHealth.ts). Requests a student is waiting on can
+ * start another model early (hedgeMs) and have one overall limit (totalMs).
  */
 /** Backoff between full passes over the chain when every model was rate-limited or down (tests may change it). */
 // Off in the unit-test runner (tests that cover it switch it on), on everywhere else.
 const IN_UNIT_TESTS = (import.meta as any).env?.MODE === 'test';
 export const FAILOVER_BACKOFF = { rounds: IN_UNIT_TESTS ? 0 : 2, baseMs: 1000, capMs: 8000 };
 
+/** What the failover hands each attempt. */
+export interface AttemptContext {
+  /** Aborts when the student leaves, another model wins, or the overall time is up. */
+  signal: AbortSignal;
+  /**
+   * Call when this attempt starts delivering its answer (streaming). The first
+   * attempt to claim keeps the request and the others are cancelled. Returns
+   * false when another attempt already has it.
+   */
+  claim: () => boolean;
+}
+
+/** Another model starts when the ones running have been silent this long. */
+export const HEDGE_AFTER_MS = 8000;
+/** Models asked at the same time for one request, at most. */
+const MAX_PARALLEL_MODELS = 3;
+/** Free requests left below which no other model is started early. */
+const HEDGE_MIN_REMAINING = 5;
+
+interface FailoverOptions {
+  fast?: boolean;
+  /** Reorders or filters the models tried (e.g. image-reading models only). */
+  chain?: (c: AIConfig[]) => AIConfig[];
+  /** Stops the request and any backoff wait when the student leaves. */
+  signal?: AbortSignal;
+  /** Start the next model alongside after this long without a word (at most MAX_PARALLEL_MODELS at once). For requests a student is waiting on. */
+  hedgeMs?: number;
+  /** Time limit for the whole request, over every model. */
+  totalMs?: number;
+}
+
+interface Attempt<T> {
+  config: AIConfig;
+  ctl: AbortController;
+  startedAt: number;
+  settled: Promise<{ attempt: Attempt<T>; ok: true; value: T } | { attempt: Attempt<T>; ok: false; err: any }>;
+}
+
 export async function withProviderFailover<T>(
   prefs: UserPreferences,
-  operation: (providerPrefs: UserPreferences) => Promise<T>,
-  opts: {
-    fast?: boolean;
-    /** Reorders or filters the models tried (e.g. image-reading models only). */
-    chain?: (c: AIConfig[]) => AIConfig[];
-    /** Stops the backoff wait when the student leaves. */
-    signal?: AbortSignal;
-  } = {}
+  operation: (providerPrefs: UserPreferences, ctx: AttemptContext) => Promise<T>,
+  opts: FailoverOptions = {}
 ): Promise<T> {
   const order = (c: AIConfig[]) => {
     const ordered = opts.fast ? fastFirst(c) : c;
-    return opts.chain ? opts.chain(ordered) : ordered;
+    // Models that hung in the last few minutes go last.
+    return healthyFirst(opts.chain ? opts.chain(ordered) : ordered);
   };
   const freshChain = () => {
     let c = order(getProviderChain(prefs));
     if (c.length === 0 && hasAnyStoredKey(prefs.apiKeys, prefs.ignoreSystemKeys)) {
-      clearCooldowns();
+      clearShortCooldowns();
       c = order(getProviderChain(prefs));
     }
     return c;
@@ -1201,20 +1279,115 @@ export async function withProviderFailover<T>(
     throw buildFailoverError(prefs, []);
   }
   const attempts: FailoverAttempt[] = [];
-  for (let round = 0; ; round++) {
-    const roundStart = attempts.length;
-    const skipProvider = new Set<AIProvider>();
-    for (const config of chain) {
-      if (skipProvider.has(config.provider)) continue;
-      // An earlier attempt may have used up this key (e.g. no credit left).
-      if (!getBestKey(config.provider, prefs, config.model)) continue;
-      try {
-        return await operation({ ...prefs, aiConfig: config });
-      } catch (err: any) {
+  const active = new Set<Attempt<T>>();
+  let owner: Attempt<T> | null = null;
+  const endsAt = opts.totalMs ? Date.now() + opts.totalMs : Infinity;
+
+  /** Cancels an attempt that is no longer needed; one that was silent for long is remembered as slow. */
+  const drop = (a: Attempt<T>, judge = true) => {
+    active.delete(a);
+    if (judge && Date.now() - a.startedAt >= SLOW_AFTER_MS) markSlow(a.config);
+    a.ctl.abort();
+  };
+
+  const start = (config: AIConfig) => {
+    const ctl = new AbortController();
+    const attempt = { config, ctl, startedAt: Date.now() } as Attempt<T>;
+    const claim = () => {
+      if (ctl.signal.aborted || (owner && owner !== attempt)) return false;
+      if (!owner) {
+        owner = attempt;
+        [...active].filter(a => a !== attempt).forEach(a => drop(a));
+      }
+      return true;
+    };
+    let run: Promise<T>;
+    try { run = operation({ ...prefs, aiConfig: config }, { signal: ctl.signal, claim }); } catch (e) { run = Promise.reject(e); }
+    attempt.settled = run.then(
+      value => ({ attempt, ok: true as const, value }),
+      err => ({ attempt, ok: false as const, err }));
+    active.add(attempt);
+  };
+
+  /** The next thing that happens: an attempt settles, it is time for another model, time is up, or the student left. */
+  const nextEvent = (hedgeAt: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const waits: Promise<Awaited<Attempt<T>['settled']> | 'tick' | 'left'>[] = [...active].map(a => a.settled);
+    const wakeAt = Math.min(hedgeAt, endsAt);
+    if (Number.isFinite(wakeAt)) waits.push(new Promise(r => { timer = setTimeout(() => r('tick'), Math.max(0, wakeAt - Date.now())); }));
+    if (opts.signal) waits.push(new Promise(r => { onAbort = () => r('left'); opts.signal!.addEventListener('abort', onAbort, { once: true }); }));
+    return Promise.race(waits).finally(() => {
+      if (timer) clearTimeout(timer);
+      if (onAbort) opts.signal!.removeEventListener('abort', onAbort);
+    });
+  };
+
+  try {
+    for (let round = 0; ; round++) {
+      const roundStart = attempts.length;
+      const skipProvider = new Set<AIProvider>();
+      const queue = [...chain];
+      let fatal: any = null;
+      const takeNext = (): AIConfig | undefined => {
+        while (!fatal && queue.length) {
+          const config = queue.shift()!;
+          // An earlier attempt may have used up this key (e.g. no credit left).
+          if (!skipProvider.has(config.provider) && getBestKey(config.provider, prefs, config.model)) return config;
+        }
+        return undefined;
+      };
+      const mayHedge = (config: AIConfig): boolean => {
+        const key = getBestKey(config.provider, prefs, config.model);
+        return !!key && (config.provider !== 'openrouter' || freeAllowance(key).remaining > HEDGE_MIN_REMAINING);
+      };
+
+      for (;;) {
+        if (opts.signal?.aborted) throw new AIAbortedError();
+        if (Date.now() >= endsAt) {
+          for (const a of [...active]) {
+            attempts.push({ provider: a.config.provider, model: a.config.model, kind: 'unavailable', status: 504, message: new AIRequestTimeoutError(Date.now() - a.startedAt).message });
+            drop(a);
+          }
+          throw buildFailoverError(prefs, attempts);
+        }
+        if (active.size === 0) {
+          const config = takeNext();
+          if (!config) break;
+          start(config);
+        }
+        const canHedge = !!opts.hedgeMs && !owner && active.size < MAX_PARALLEL_MODELS && queue.length > 0;
+        const hedgeAt = canHedge ? Math.max(...[...active].map(a => a.startedAt)) + opts.hedgeMs! : Infinity;
+        const event = await nextEvent(hedgeAt);
+        if (event === 'left') throw new AIAbortedError();
+        if (event === 'tick') {
+          if (Date.now() >= endsAt) continue;
+          if (!owner) {
+            const config = takeNext();
+            // No second request when the day's free allowance is nearly gone.
+            if (config && mayHedge(config)) start(config);
+            else {
+              if (config) queue.unshift(config);
+              opts = { ...opts, hedgeMs: undefined };
+            }
+          }
+          continue;
+        }
+        const { attempt } = event;
+        if (!active.delete(attempt)) continue; // already cancelled
+        const { config } = attempt;
+        if (event.ok) {
+          markHealthy(config);
+          [...active].forEach(a => drop(a)); // the slower model lost the race
+          return event.value;
+        }
+        const err = (event as { err: any }).err;
+        if (owner === attempt) owner = null;
         if (err instanceof AIAbortedError || opts.signal?.aborted) throw err instanceof AIAbortedError ? err : new AIAbortedError(); // the student left: stop, don't fail over
         const kind = classifyError(err);
         const status = getErrorStatus(err);
         const message = providerErrorMessage(err);
+        if (err instanceof AIRequestTimeoutError) markSlow(config);
         // 429 and 5xx are worth waiting for; out of credit (402), bad keys, timeouts and bad replies are not.
         const transient = !(err instanceof AIRequestTimeoutError) && !err?.tryNextModel
           && ((status === 429 && !OUT_OF_CREDIT_HARD_RE.test(message)) || (kind === 'unavailable' && status !== 504));
@@ -1229,23 +1402,31 @@ export async function withProviderFailover<T>(
           skipProvider.add(config.provider);
           continue;
         }
-        throw err; // a real problem with this request: report it, don't spend backup credit
+        // A real problem with this request: report it, don't spend backup credit
+        // (unless a second model is already answering).
+        fatal = err;
+        if (active.size === 0) throw err;
       }
+      if (fatal) throw fatal;
+      // Every option failed. If that was only rate limits (429) or server errors
+      // (5xx), wait with exponential backoff and jitter, then
+      // try the chain again; anything else (bad key, offline) is final.
+      const tried = attempts.slice(roundStart);
+      const retryable = tried.length > 0 && tried.every(a => a.transient);
+      if (!retryable || round >= FAILOVER_BACKOFF.rounds || opts.signal?.aborted) break;
+      const delay = backoffDelay(round, FAILOVER_BACKOFF.baseMs, FAILOVER_BACKOFF.capMs);
+      if (Date.now() + delay >= endsAt) break;
+      console.warn(`[AI failover] every model was busy; trying again in ${delay} ms`);
+      await sleep(delay, opts.signal);
+      if (opts.signal?.aborted) throw new AIAbortedError();
+      chain = freshChain();
+      if (chain.length === 0) break;
     }
-    // Every option failed. If that was only rate limits (429) or server errors
-    // (5xx), wait with exponential backoff and jitter, then
-    // try the chain again; anything else (bad key, offline) is final.
-    const tried = attempts.slice(roundStart);
-    const retryable = tried.length > 0 && tried.every(a => a.transient);
-    if (!retryable || round >= FAILOVER_BACKOFF.rounds || opts.signal?.aborted) break;
-    const delay = backoffDelay(round, FAILOVER_BACKOFF.baseMs, FAILOVER_BACKOFF.capMs);
-    console.warn(`[AI failover] every model was busy; trying again in ${delay} ms`);
-    await sleep(delay, opts.signal);
-    if (opts.signal?.aborted) throw new AIAbortedError();
-    chain = freshChain();
-    if (chain.length === 0) break;
+    throw buildFailoverError(prefs, attempts);
+  } finally {
+    // Nothing keeps running (or spending) after the request is settled.
+    [...active].forEach(a => drop(a, false));
   }
-  throw buildFailoverError(prefs, attempts);
 }
 
 // --- Claude (Anthropic) -------------------------------------------------------
@@ -1433,9 +1614,9 @@ async function visionCompleteOnce(prefs: UserPreferences, system: string, text: 
   if (!images.length) {
     return chatComplete(prefs, system, [{ role: 'user', text }], { json: opts.json, timeoutMs: opts.timeoutMs, signal: opts.signal, fast: opts.effort === 'low', temperature: opts.temperature, effort: opts.effort });
   }
-  return withProviderFailover(prefs, p => {
+  return withProviderFailover(prefs, (p, ctx) => {
     if (opts.signal?.aborted) throw new AIAbortedError();
-    return withDeadline(signal => visionOnce(p, system, text, images, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, opts.signal);
+    return withDeadline(signal => visionOnce(p, system, text, images, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, ctx.signal);
   }, { chain: visionChain, signal: opts.signal });
 }
 
@@ -1455,6 +1636,34 @@ export interface ChatOptions {
   effort?: 'low' | 'medium';
   /** Sampling temperature (0 = deterministic), sent only to models that accept it. */
   temperature?: number;
+  /** Stream the reply (OpenAI-compatible providers) and call this when the first words arrive. */
+  onAlive?: () => void;
+}
+
+const isStream = (r: any): r is AsyncIterable<any> => typeof r?.[Symbol.asyncIterator] === 'function';
+
+/** A reply that has begun and then says nothing for this long is given up. */
+export const STREAM_STALL_MS = 15000;
+
+/** Reads a streamed reply to its end. onAlive runs once, at the first words of the answer. */
+async function readStream(stream: AsyncIterable<any>, onAlive?: () => void, onPiece?: (piece: string) => void): Promise<string> {
+  const reader = stream[Symbol.asyncIterator]();
+  let text = '';
+  for (;;) {
+    // Before the first words the request's own time limit applies (the model may be thinking).
+    const next = reader.next();
+    const { done, value: chunk } = await (text ? withTimeout(next, STREAM_STALL_MS) : next);
+    if (done) return text;
+    // OpenRouter reports a failure after the reply has begun inside the stream.
+    const choice = chunk?.choices?.[0];
+    const failure = chunk?.error || (choice?.finish_reason === 'error' ? { message: 'The model stopped with an error' } : null);
+    if (failure) throw Object.assign(new Error(failure.message || 'The model stopped with an error'), { status: Number(failure.code) || 502, tryNextModel: true });
+    const piece = choice?.delta?.content;
+    if (typeof piece !== 'string' || !piece) continue;
+    if (!text) onAlive?.();
+    text += piece;
+    onPiece?.(piece);
+  }
 }
 
 /** One chat request on the model in prefs.aiConfig (no failover). */
@@ -1502,8 +1711,9 @@ async function chatOnce(prefs: UserPreferences, system: string, history: ChatTur
     // OpenRouter's unified reasoning setting: short thinking for quick replies (ignored by models without it).
     if (opts.fast && config.provider === 'openrouter') params.reasoning = { effort: 'low' };
     if (opts.temperature != null && acceptsTemperature(config)) params.temperature = opts.temperature;
-    const response = await client.chat.completions.create(params, { signal: opts.signal });
-    const text = response.choices[0]?.message?.content;
+    if (opts.onAlive) params.stream = true;
+    const response: any = await client.chat.completions.create(params, { signal: opts.signal });
+    const text = isStream(response) ? await readStream(response, opts.onAlive) : response.choices[0]?.message?.content;
     // An empty reply (e.g. a free model that spent its tokens thinking) moves on to the next model.
     if (!text) throw Object.assign(new Error(`${PROVIDER_LABELS[config.provider]} returned an empty reply`), { status: 502, tryNextModel: true });
     return text;
@@ -1520,9 +1730,9 @@ export async function chatComplete(prefs: UserPreferences, system: string, histo
 }
 
 async function chatCompleteOnce(prefs: UserPreferences, system: string, history: ChatTurn[], opts: ChatOptions): Promise<string> {
-  return withProviderFailover(prefs, p => {
+  return withProviderFailover(prefs, (p, ctx) => {
     if (opts.signal?.aborted) throw new AIAbortedError();
-    return withDeadline(signal => chatOnce(p, system, history, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, opts.signal);
+    return withDeadline(signal => chatOnce(p, system, history, { ...opts, signal }), opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS, ctx.signal);
   }, { signal: opts.signal });
 }
 
@@ -1880,24 +2090,30 @@ export const SYLLABUS_TIMEOUT_MS = 90000;
  * renders. Each model gets SYLLABUS_TIMEOUT_MS; a slow or empty reply moves on
  * to the next model or provider.
  */
-export async function fetchDynamicSyllabus(prefs: UserPreferences): Promise<SyllabusData> {
-  return shareInFlight(requestKey('syllabus', prefs.aiConfig, prefs.examType, prefs.className, prefs.language, prefs.state, prefs.subject, prefs.customContext),
-    () => fetchDynamicSyllabusFailover(prefs));
+export async function fetchDynamicSyllabus(prefs: UserPreferences, opts: { waiting?: boolean } = {}): Promise<SyllabusData> {
+  return shareInFlight(requestKey('syllabus', !!opts.waiting, prefs.aiConfig, prefs.examType, prefs.className, prefs.language, prefs.state, prefs.subject, prefs.customContext),
+    () => fetchDynamicSyllabusFailover(prefs, !!opts.waiting));
 }
 
-async function fetchDynamicSyllabusFailover(prefs: UserPreferences): Promise<SyllabusData> {
-  return withProviderFailover(prefs, async (p) => {
-    const raw = await withDeadline(signal => fetchDynamicSyllabusOnce(p, signal), SYLLABUS_TIMEOUT_MS);
+/** Whole-request limit for the full research: short when a student is looking at the loading screen. */
+const SYLLABUS_WAITING_TOTAL_MS = 60000;
+const SYLLABUS_BACKGROUND_TOTAL_MS = 180000;
+
+async function fetchDynamicSyllabusFailover(prefs: UserPreferences, waiting: boolean): Promise<SyllabusData> {
+  return withProviderFailover(prefs, async (p, ctx) => {
+    const raw = await withDeadline(signal => fetchDynamicSyllabusOnce(p, signal), SYLLABUS_TIMEOUT_MS, ctx.signal);
     try {
       return normalizeSyllabus(raw);
     } catch (err: any) {
       throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
     }
-  });
+  }, waiting ? { hedgeMs: HEDGE_AFTER_MS * 2, totalMs: SYLLABUS_WAITING_TOTAL_MS } : { totalMs: SYLLABUS_BACKGROUND_TOTAL_MS });
 }
 
 /** Time limit per model for the quick syllabus that opens the dashboard. */
 export const QUICK_SYLLABUS_TIMEOUT_MS = 25000;
+/** And over all models together. */
+export const QUICK_SYLLABUS_TOTAL_MS = 45000;
 
 export const buildQuickSyllabusPrompt = (prefs: UserPreferences) => {
   const year = new Date().getFullYear();
@@ -1924,17 +2140,17 @@ export async function fetchQuickSyllabus(prefs: UserPreferences, signal?: AbortS
 }
 
 async function fetchQuickSyllabusFailover(prefs: UserPreferences, signal?: AbortSignal): Promise<SyllabusData> {
-  return withProviderFailover(prefs, async (p) => {
+  return withProviderFailover(prefs, async (p, ctx) => {
     if (signal?.aborted) throw new AIAbortedError();
     const reply = await withDeadline(
-      s => chatOnce(p, 'You are an exam syllabus expert. Reply with JSON only.', [{ role: 'user', text: buildQuickSyllabusPrompt(p) }], { json: true, fast: true, signal: s }),
-      QUICK_SYLLABUS_TIMEOUT_MS, signal);
+      s => chatOnce(p, 'You are an exam syllabus expert. Reply with JSON only.', [{ role: 'user', text: buildQuickSyllabusPrompt(p) }], { json: true, fast: true, signal: s, onAlive: ctx.claim }),
+      QUICK_SYLLABUS_TIMEOUT_MS, ctx.signal);
     try {
       return normalizeSyllabus(extractJSON(reply, {}));
     } catch (err: any) {
       throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}): ${err.message}`), { status: 502, tryNextModel: true });
     }
-  }, { fast: true, signal });
+  }, { fast: true, signal, hedgeMs: HEDGE_AFTER_MS, totalMs: QUICK_SYLLABUS_TOTAL_MS });
 }
 
 // --- Question generation -------------------------------------------------------
@@ -1954,9 +2170,16 @@ export interface QuestionBatchOptions {
   timeoutMs?: number;
   /** Concepts the student got wrong before: about a third of the batch revises them. */
   focus?: string[];
-  /** Try each provider's fastest model first (the first questions of a paper). */
+  /** The student is waiting for these (the first questions of a paper): fastest models first, short thinking, a second model early, one overall time limit. */
   fast?: boolean;
+  /** Write for several sections in one request: each question names its section. */
+  sections?: { name: string; count: number }[];
+  /** Called with each question as soon as it is written, where the model can stream. All of them are in the result too. */
+  onQuestion?: (q: Question) => void;
 }
+
+/** Limit over all models for questions a student is waiting for. */
+export const STARTER_TOTAL_MS = 60000;
 
 export class AIRequestTimeoutError extends Error {
   status = 504;
@@ -1993,6 +2216,16 @@ export const DEFAULT_AI_TIMEOUT_MS = 120000;
  * and AIRequestTimeoutError is thrown; if the caller's signal aborts first,
  * AIAbortedError. Timer and listener are always cleaned up.
  */
+/** Pause and resume the clock of the request a signal belongs to (see holdDeadline). */
+const deadlineClocks = new WeakMap<AbortSignal, { hold: () => void; resume: () => void }>();
+/** Stops the time limit of this signal's request until the returned function is called. */
+const holdDeadline = (signal?: AbortSignal): (() => void) => {
+  const clock = signal && deadlineClocks.get(signal);
+  if (!clock) return () => {};
+  clock.hold();
+  return clock.resume;
+};
+
 export const withDeadline = <T>(run: (signal: AbortSignal) => Promise<T>, ms: number, parent?: AbortSignal): Promise<T> => {
   if (parent?.aborted) return Promise.reject(new AIAbortedError());
   const ctl = new AbortController();
@@ -2002,10 +2235,27 @@ export const withDeadline = <T>(run: (signal: AbortSignal) => Promise<T>, ms: nu
       if (done) return false;
       done = true;
       clearTimeout(timer);
+      deadlineClocks.delete(ctl.signal);
       parent?.removeEventListener('abort', onAbort);
       return true;
     };
-    const timer = setTimeout(() => { if (settle()) { ctl.abort(); reject(new AIRequestTimeoutError(ms)); } }, ms);
+    const expire = () => { if (settle()) { ctl.abort(); reject(new AIRequestTimeoutError(ms)); } };
+    let left = ms;
+    let runningSince: number | null = Date.now();
+    let timer = setTimeout(expire, ms);
+    deadlineClocks.set(ctl.signal, {
+      hold: () => {
+        if (done || runningSince === null) return;
+        clearTimeout(timer);
+        left -= Date.now() - runningSince;
+        runningSince = null;
+      },
+      resume: () => {
+        if (done || runningSince !== null) return;
+        runningSince = Date.now();
+        timer = setTimeout(expire, Math.max(0, left));
+      },
+    });
     const onAbort = () => { if (settle()) { ctl.abort(); reject(new AIAbortedError()); } };
     parent?.addEventListener('abort', onAbort, { once: true });
     let p: Promise<T>;
@@ -2146,6 +2396,7 @@ Distractors at every level: each wrong option is the exact result of a common st
 export const buildQuestionPrompt = (
   topic: Topic, prefs: UserPreferences, count: number,
   syllabus?: SyllabusData | null, sectionName?: string, avoid: string[] = [], focus: string[] = [],
+  sections: { name: string; count: number }[] = [],
 ) => {
   const year = new Date().getFullYear();
   const syllabusContext = (syllabus
@@ -2155,12 +2406,15 @@ export const buildQuestionPrompt = (
   const focusList = focus.length
     ? `\nRevision: this student got these concepts wrong or skipped them before: ${focus.slice(0, 5).map(f => `"${f.slice(0, 80)}"`).join(', ')}. Make about a third of the questions (at least one) new questions on these concepts and set "revision": true on them.`
     : '';
+  const sectionList = sections.length
+    ? `\nWrite exactly this many questions for each section, in this order, and set "section" to the section's name, word for word:\n${sections.map(s => `- "${s.name}": ${s.count}`).join('\n')}`
+    : '';
   return `You write exam questions for ${prefs.examType}${prefs.state ? ` (${prefs.state})` : ''}, ${prefs.className}.
 Topic: "${topic.name}"${prefs.subject ? `, subject ${prefs.subject}` : ''}${sectionName ? `, section "${sectionName}"` : ''}.
-Match the level and style of ${year - 1}-${year} papers. ${syllabusContext}
+Match the level and style of ${year - 1}-${year} papers. ${syllabusContext}${sectionList}
 
 Return ONLY a JSON array of ${count} questions. No prose, no markdown, no HTML. Each item:
-{"kind": "mcq" | "numerical" | "assertion_reason" | "passage" | "stepwise",
+{${sections.length ? '"section": the section\'s name from the list above,\n ' : ''}"kind": "mcq" | "numerical" | "assertion_reason" | "passage" | "stepwise",
  "category": short subject area, e.g. "Math", "Logical Reasoning", "Science", "GK", "English",
  "passage": comprehension text (only for kind "passage"),
  "assertion": "...", "reason": "..." (only for kind "assertion_reason"; options are the standard four A/R choices),
@@ -2201,14 +2455,41 @@ export async function generateQuestions(
   options: QuestionBatchOptions = {}
 ): Promise<Question[]> {
   const timeoutMs = options.timeoutMs ?? 60000;
-  const questions = await withProviderFailover(prefs, async (p) => {
+  return withProviderFailover(prefs, async (p, ctx) => {
     if (options.signal?.aborted) throw new AIAbortedError();
-    const raw = await withDeadline(signal => generateQuestionsOnce(topic, p, count, syllabus, sectionName, options.avoid, options.focus, signal), timeoutMs, options.signal);
+    // Questions already handed to the screen while the reply was streaming.
+    const shown: Question[] = [];
+    const onItem = options.onQuestion && ((item: any) => {
+      if (shown.length >= count) return;
+      const [q] = normalizeQuestionBatch([item], sectionName, [...(options.avoid || []), ...shown.map(s => s.text)]);
+      if (!q || !ctx.claim()) return;
+      shown.push(q);
+      options.onQuestion!(q);
+    });
+    let raw: any;
+    try {
+      raw = await withDeadline(signal => generateQuestionsOnce(topic, p, count, syllabus, sectionName, options, signal, options.fast || onItem ? ctx.claim : undefined, onItem || undefined), timeoutMs, ctx.signal);
+    } catch (err) {
+      // Cut off half-way: what is already on screen counts, the caller asks for the rest.
+      if (shown.length && !ctx.signal.aborted) return shown;
+      throw err;
+    }
     const batch = normalizeQuestionBatch(raw, sectionName, options.avoid);
-    if (batch.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
-    return batch;
-  }, { fast: options.fast, signal: options.signal });
-  return questions;
+    const have = new Set(shown.map(q => stemKey(`${q.text} ${q.assertion || ''} ${q.passage || ''}`)));
+    const all = [...shown, ...batch.filter(q => !have.has(stemKey(`${q.text} ${q.assertion || ''} ${q.passage || ''}`)))];
+    if (all.length === 0) throw Object.assign(new Error(`${PROVIDER_LABELS[p.aiConfig!.provider]} (${p.aiConfig!.model}) returned no usable questions`), { status: 502, tryNextModel: true });
+    return all;
+  }, { fast: options.fast, signal: options.signal, ...(options.fast ? { hedgeMs: HEDGE_AFTER_MS, totalMs: STARTER_TOTAL_MS } : { totalMs: timeoutMs * 3 }) });
+}
+
+/** Collects the question objects of a streamed reply, handing each one over as it completes. */
+async function readQuestionStream(stream: AsyncIterable<any>, onAlive?: () => void, onItem?: (item: any) => void): Promise<any> {
+  const objects = new JsonObjectStream();
+  const items: any[] = [];
+  const text = await readStream(stream, onAlive, piece => {
+    for (const item of objects.push(piece)) { items.push(item); onItem?.(item); }
+  });
+  return items.length ? items : extractJSON(text || '[]', []);
 }
 
 async function generateQuestionsOnce(
@@ -2217,13 +2498,14 @@ async function generateQuestionsOnce(
   count: number,
   syllabus?: SyllabusData | null,
   sectionName?: string,
-  avoid: string[] = [],
-  focus: string[] = [],
-  signal?: AbortSignal
+  options: QuestionBatchOptions = {},
+  signal?: AbortSignal,
+  onAlive?: () => void,
+  onItem?: (item: any) => void,
 ): Promise<any> {
   const config = prefs.aiConfig;
   if (!config) throw new Error("AI Configuration missing");
-  const prompt = buildQuestionPrompt(topic, prefs, count, syllabus, sectionName, avoid, focus);
+  const prompt = buildQuestionPrompt(topic, prefs, count, syllabus, sectionName, options.avoid, options.focus, options.sections);
 
   return callAI(config.provider, prefs, async (apiKey) => {
     if (config.provider === 'google') {
@@ -2255,7 +2537,11 @@ async function generateQuestionsOnce(
     const client = await newOpenAI({ apiKey, baseURL: config.baseURL || PROVIDER_BASE_URLS[config.provider], dangerouslyAllowBrowser: true, maxRetries: 0 });
     const params: any = { model: config.model, messages: [{ role: 'user', content: prompt }] };
     if (config.provider === 'openai' && /^(gpt-5|o\d)/.test(config.model)) params.reasoning_effort = 'low';
-    const response = await client.chat.completions.create(params, { signal });
+    // First questions: short thinking, or a free reasoning model can think for a minute before it writes.
+    if (options.fast && config.provider === 'openrouter') params.reasoning = { effort: 'low' };
+    if (onItem || onAlive) params.stream = true;
+    const response: any = await client.chat.completions.create(params, { signal });
+    if (isStream(response)) return readQuestionStream(response, onAlive, onItem);
     return extractJSON(response.choices?.[0]?.message?.content || '[]', []);
   }, signal);
 }
@@ -2264,6 +2550,8 @@ async function generateQuestionsOnce(
 
 let imageGenUnavailable = false;
 const diagramCache = new Map<string, Promise<string | undefined>>();
+/** Drawn figures are large (base64 images): keep the last few papers' worth. */
+const MAX_DIAGRAMS = 30;
 
 /**
  * Draws a figure for a question that needs one. Called by the exam screen
@@ -2273,7 +2561,10 @@ const diagramCache = new Map<string, Promise<string | undefined>>();
  */
 export function generateDiagram(diagramPrompt: string, prefs: UserPreferences): Promise<string | undefined> {
   const key = `${prefs.language}|${diagramPrompt}`;
-  if (!diagramCache.has(key)) diagramCache.set(key, drawDiagram(diagramPrompt, prefs));
+  if (!diagramCache.has(key)) {
+    if (diagramCache.size >= MAX_DIAGRAMS) diagramCache.delete(diagramCache.keys().next().value!);
+    diagramCache.set(key, drawDiagram(diagramPrompt, prefs));
+  }
   return diagramCache.get(key)!;
 }
 
