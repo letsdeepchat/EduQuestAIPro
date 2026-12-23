@@ -9,6 +9,7 @@ import { formatError } from './aiService';
 import type { Attachment } from './fileReader';
 import { holdScreenOn } from '../lib/wakeLock';
 import { imageToPart } from './fileReader';
+import { LENS_LAST_KEY } from './storage/keys';
 import { itemsFromText, readAttachments, solveImage, solveItems, type LensItem } from './lens';
 
 export type LensPhase = 'reading' | 'splitting' | 'solving' | 'done' | 'stopped' | 'error';
@@ -25,7 +26,6 @@ export interface LensSession {
   startedAt: number;
 }
 
-const LAST_KEY = 'eq_lens_last_v1';
 let session: LensSession | null = null;
 let controller: AbortController | null = null;
 const listeners = new Set<() => void>();
@@ -38,7 +38,7 @@ export const lensVersion = () => version;
 export function getLensSession(): LensSession | null {
   if (session) return session;
   try {
-    const saved = JSON.parse(localStorage.getItem(LAST_KEY) || 'null');
+    const saved = JSON.parse(localStorage.getItem(LENS_LAST_KEY) || 'null');
     if (saved && Array.isArray(saved.items)) session = { ...saved, phase: saved.phase === 'done' ? 'done' : 'stopped' };
   } catch { /* none */ }
   return session;
@@ -54,7 +54,7 @@ const persist = () => {
   if (!session) return;
   try {
     const done = { ...session, items: session.items.map(i => (i.status === 'solving' ? { ...i, status: 'pending' as const } : i)) };
-    localStorage.setItem(LAST_KEY, JSON.stringify(done));
+    localStorage.setItem(LENS_LAST_KEY, JSON.stringify(done));
   } catch { /* storage full: the session still shows until the app closes */ }
 };
 
@@ -64,7 +64,7 @@ export function closeLensSession() {
   controller?.abort();
   controller = null;
   session = null;
-  try { localStorage.removeItem(LAST_KEY); } catch { /* */ }
+  try { localStorage.removeItem(LENS_LAST_KEY); } catch { /* */ }
   emit();
 }
 

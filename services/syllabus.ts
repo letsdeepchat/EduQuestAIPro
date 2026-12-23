@@ -126,10 +126,13 @@ const shortHash = (text: string) => {
   return (h >>> 0).toString(36);
 };
 
+/** Marks a syllabus built from the student's own files. */
+const FROM_FILES = '|ctx:';
+
 /** Same exam, class, state, subject and language (and the same attached material, if any). */
 export const syllabusCacheKey = (p: Pick<UserPreferences, 'examType' | 'className' | 'state' | 'subject' | 'language' | 'customContext'>) =>
   [p.examType, p.className, p.state, p.subject, p.language].map(v => String(v || '').trim().toLowerCase()).join('|')
-  + (p.customContext ? `|ctx:${shortHash(p.customContext)}` : '');
+  + (p.customContext ? `${FROM_FILES}${shortHash(p.customContext)}` : '');
 
 const readCache = (): Record<string, CacheEntry> => {
   try {
@@ -155,6 +158,15 @@ export const getCachedSyllabus = (prefs: UserPreferences, opts: { allowStale?: b
   } catch {
     return null;
   }
+};
+
+/** Forgets the syllabuses built from attached files (a different account signed in). */
+export const dropSyllabusesFromFiles = () => {
+  try {
+    const all = readCache();
+    const keep = Object.entries(all).filter(([k]) => !k.includes(FROM_FILES));
+    if (keep.length < Object.keys(all).length) localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch { /* storage unavailable */ }
 };
 
 export const cacheSyllabus = (prefs: UserPreferences, data: SyllabusData) => {

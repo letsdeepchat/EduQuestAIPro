@@ -10,13 +10,12 @@
  *   works while a migration is still running.
  * - Runs after the first screen is drawn, never in the way of start-up.
  */
-import { AI_KEYS_KEY, SCHEMA_KEY, isAppKey, isTempKey } from './keys';
+import { AI_KEYS_KEY, LENS_LAST_KEY, SCHEMA_KEY, isAppKey, isTempKey } from './keys';
 import { listPaperSummaries, rewriteBackups, saveBackup, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 
 export const CURRENT_SCHEMA_VERSION = 3;
 
 const LEGACY_PAPERS_KEY = 'edu_quest_papers';
-const LENS_KEY = 'eq_lens_last_v1';
 
 export const readSchemaVersion = (): number => {
   const v = Number(localStorage.getItem(SCHEMA_KEY));
@@ -50,11 +49,11 @@ export const MIGRATIONS: Migration[] = [
       } catch { /* damaged list: left as it is */ }
       // Lens sessions from 1.0.18 could miss fields that 1.0.19 added.
       try {
-        const raw = localStorage.getItem(LENS_KEY);
+        const raw = localStorage.getItem(LENS_LAST_KEY);
         const s = raw ? JSON.parse(raw) : null;
         if (s && Array.isArray(s.items)) {
           const items = s.items.map((it: any, i: number) => ({ ...it, id: it?.id ?? `q${i + 1}`, status: it?.status || (it?.solution ? 'done' : 'pending') }));
-          localStorage.setItem(LENS_KEY, JSON.stringify({ ...s, items, warnings: Array.isArray(s.warnings) ? s.warnings : [] }));
+          localStorage.setItem(LENS_LAST_KEY, JSON.stringify({ ...s, items, warnings: Array.isArray(s.warnings) ? s.warnings : [] }));
         }
       } catch { /* left as it is */ }
     },

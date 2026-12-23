@@ -514,6 +514,12 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Firestore rules** (publish with `firebase deploy --only firestore:rules`). Scores need a sign-in, have one exact shape with range checks, and new ones carry no user id; guests see an estimated percentile. An exam paper can't be reassigned to another account. Check them with `tests/rules/firestore.rules.mjs` in the emulator.
 
+## A phone shared by two students (1.0.27)
+
+**Account switch** (`services/sync/lastStudent.ts`, called from `bindAccount` in `syncEngine.ts`). When a different account signs in, the last student's AI keys, the model saved with them, the text of their attached files, syllabuses built from those files and their Lens session are cleared from the phone, along with the study data that was already cleared before. The app then opens AI Core with a note, as on a first launch. The keys take effect as cleared at once: an empty list hides the encrypted copy until that is overwritten, so a crash or a failing Keystore can't bring them back. None of this is in the cloud, so a student who comes back adds their key and files again. Nothing is cleared for the same account, a first sign-in after guest use, a sign-out or an app update. Generated papers kept for reopening are not cleared.
+
+**Same exam after a restart.** A listed exam name typed into the prompt box (for example "SSC CGL") was reopened as the listed exam with a subject filled in, so its saved syllabus and half-done papers were not found and were generated again. It now reopens as it was saved (`wasPicked` in `components/SetupScreen.tsx`).
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

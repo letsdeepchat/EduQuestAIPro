@@ -52,6 +52,7 @@ import { loadSettings, loadSlots, markDirty, subscribeStudy } from './services/s
 import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
 import { completeScheduledTask } from './services/study/tasks';
 import { readKeysRaw } from './services/storage/keyVault';
+import { loadCustomContext, saveCustomContext } from './services/customContext';
 import { preparePapers, slotTopic } from './services/paperPrep';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
 import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
@@ -94,22 +95,6 @@ enum View {
   LENS
 }
 
-/** Text read from a custom exam's attached files, kept on this device by exam name. */
-const CUSTOM_CONTEXT_KEY = 'eq_custom_context_v1';
-const loadCustomContext = (examType: string): string => {
-  try { return JSON.parse(safeGetItem(CUSTOM_CONTEXT_KEY) || '{}')[examType.trim().toLowerCase()] || ''; } catch { return ''; }
-};
-const saveCustomContext = (examType: string, text: string) => {
-  try {
-    const all = JSON.parse(safeGetItem(CUSTOM_CONTEXT_KEY) || '{}');
-    const key = examType.trim().toLowerCase();
-    if (text) all[key] = text; else delete all[key];
-    // Keep the 5 most recent exams.
-    const keys = Object.keys(all);
-    if (keys.length > 5) keys.slice(0, keys.length - 5).forEach(k => delete all[k]);
-    safeSetItem(CUSTOM_CONTEXT_KEY, JSON.stringify(all));
-  } catch { /* storage full */ }
-};
 /** The keys saved in AI Core, read straight from storage. */
 const readSavedKeys = (): AIKeyEntry[] => {
   try {
@@ -126,6 +111,7 @@ const readLastPrefs = (): SyncedPrefs | null => {
   try { return JSON.parse(safeGetItem(LAST_PREFS_KEY) || 'null'); } catch { return null; }
 };
 
+const DEFAULT_AI_CONFIG: AIConfig = { provider: 'google', model: 'gemini-3-flash-preview' };
 const DEFAULT_PREFS: UserPreferences = { language: 'English', className: '', examType: 'General' };
 
 // Add global type for window.aistudio
@@ -173,10 +159,7 @@ migrateSavedAIConfig();
 
 const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<View>(View.SETUP);
-  const [aiConfig, setAiConfig] = useState<AIConfig | null>({
-    provider: 'google',
-    model: 'gemini-3-flash-preview'
-  });
+  const [aiConfig, setAiConfig] = useState<AIConfig | null>(DEFAULT_AI_CONFIG);
   const [apiKeys, setApiKeys] = useState<AIKeyEntry[]>([]);
   const [ignoreSystemKeys, setIgnoreSystemKeys] = useState(false);
   // False while the only keys are ones no provider could check (offline at setup).
@@ -252,11 +235,32 @@ const App: React.FC = () => {
     if (lastPrefs?.examType && Object.keys(loadCourses()).length === 0) activateCourse(lastPrefs);
   }, [lastPrefs]);
 
+  /** Counts account switches, so AI Core never keeps the last student's keys on screen. */
+  const [studentRev, setStudentRev] = useState(0);
+  /** A different account signed in and the last student's data was cleared: start as on a first launch. */
+  const startAsNewStudent = () => {
+    researchRequest.current++; // a syllabus still being researched is dropped
+    setApiKeys([]);
+    setAiConfig(DEFAULT_AI_CONFIG);
+    setCoreVerified(true);
+    setPrefs(null);
+    setSyllabus(null);
+    setResearchedAt(undefined);
+    setDetailsPending(false);
+    setFileProgress(null);
+    setSelectedTopic(undefined);
+    setError(null);
+    setStudentRev(n => n + 1);
+    setStorageNotice("You're signed in with a different account, so the last student's AI keys, attached notes and Lens session were cleared from this phone. Add your own AI key to continue.");
+    setCurrentView(View.MODEL_SELECT);
+  };
+
   // Cloud sync: after sign-in or a restore, reload what came back.
   useEffect(() => {
     let alive = true;
     // Sign-in is ready from the first screen, as in 1.0.19.
-    initSync(() => {
+    initSync(change => {
+      if (change?.switched) startAsNewStudent();
       listPaperSummaries().then(setLocalPapers).catch(() => {});
       setTopicProgress(loadTopicProgressFromStorage().progress);
       setLastPrefs(readLastPrefs());
@@ -1052,6 +1056,7 @@ const App: React.FC = () => {
 
         {currentView === View.MODEL_SELECT && (
           <ModelSelector
+            key={studentRev}
             onSelect={handleModelSelect}
           />
         )}

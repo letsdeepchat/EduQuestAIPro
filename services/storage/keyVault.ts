@@ -76,5 +76,25 @@ export function saveKeysRaw(raw: string): void {
   }).catch(() => { /* stays in localStorage; the next start tries again */ });
 }
 
+const NO_KEYS = '{}';
+/**
+ * Forgets the keys (a different account signed in). Works at once: an empty
+ * list hides the encrypted copy until that has been overwritten too, so
+ * neither a crash in between nor a failing Keystore brings the keys back.
+ */
+export async function clearKeys(): Promise<void> {
+  const v = vault();
+  safeRemoveItem(AI_KEYS_KEY);
+  if (!v) return;
+  loaded = NO_KEYS;
+  safeSetItem(AI_KEYS_KEY, NO_KEYS);
+  try {
+    if (!(await store(v, NO_KEYS))) return;
+    loaded = NO_KEYS;
+    // Unless the new student has saved their own keys meanwhile.
+    if (safeGetItem(AI_KEYS_KEY) === NO_KEYS) safeRemoveItem(AI_KEYS_KEY);
+  } catch { /* the empty list stays; the next start overwrites the old copy */ }
+}
+
 /** For tests: a fake store standing in for the native one (null: none). */
 export const setKeyVaultForTests = (v: SecureStorePlugin | null) => { override = v; loaded = undefined; };

@@ -112,7 +112,17 @@ const SUGGESTIONS = [
   { label: 'IB Chem HL', text: 'IB Diploma Chemistry Higher Level' }
 ];
 
-const isListedExam = (name?: string) => !!name && EXAMS.some(e => e.name === name);
+/**
+ * Was the saved exam picked from the list? A listed name typed into the prompt
+ * box has no subject from the list; reopening it as the listed exam would fill
+ * another one in, and its saved syllabus and half-done papers would not be found.
+ */
+const wasPicked = (v: UserPreferences) => {
+  const exam = EXAMS.find(e => e.name === v.examType);
+  if (!exam) return false;
+  if (!exam.subjects?.length || v.className === 'Interview Practice') return true;
+  return !!v.subject && (exam.subjects.includes(v.subject) || v.subject.startsWith('Combined ('));
+};
 
 /** Attachments survive the screen unmounting (research running, or a failed run sends the student back). */
 let keptAttachments: Attachment[] = [];
@@ -123,7 +133,7 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
     // Nothing is pre-selected: the student picks each value (or writes a prompt).
     const base: UserPreferences = { language: '', className: '', examType: '', subject: undefined };
     if (!initialValues) return base;
-    const listed = isListedExam(initialValues.examType);
+    const listed = wasPicked(initialValues);
     return {
       language: initialValues.language || base.language,
       className: initialValues.className || base.className,
@@ -134,10 +144,10 @@ const SetupScreen: React.FC<SetupScreenProps> = ({ onComplete, onChangeAI, error
   });
 
   const [customExam, setCustomExam] = useState<string>(() =>
-    initialValues && initialValues.examType && !isListedExam(initialValues.examType) && initialValues.examType !== 'Custom AI-Researched Examination' && initialValues.examType !== CUSTOM_FROM_FILES
+    initialValues && initialValues.examType && !wasPicked(initialValues) && initialValues.examType !== 'Custom AI-Researched Examination' && initialValues.examType !== CUSTOM_FROM_FILES
       ? initialValues.examType : '');
   const [customSubject, setCustomSubject] = useState<string>(() =>
-    initialValues && !isListedExam(initialValues.examType) ? (initialValues.subject || '') : '');
+    initialValues && !wasPicked(initialValues) ? (initialValues.subject || '') : '');
 
   const [formError, setFormError] = useState<string | null>(null);
   const [attachments, setAttachmentsState] = useState<Attachment[]>(keptAttachments);

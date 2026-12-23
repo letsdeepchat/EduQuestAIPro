@@ -123,7 +123,7 @@ export const AccountPanel = memo(({ engine, status, emailOnly }: AccountPanelPro
           </button>
         </div>
         <p className="text-[12px] leading-relaxed text-[#9C978E]">
-          Backed up: exam history, mistakes and revision schedule, timetable, streaks, badges, topic progress and exam setup. Your AI keys stay only on this device.
+          Backed up: exam history, mistakes and revision schedule, timetable, streaks, badges, topic progress and exam setup. Your AI keys stay only on this device, and are cleared if a different account signs in here.
         </p>
       </section>
     );

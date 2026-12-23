@@ -32,6 +32,24 @@ describe('SetupScreen', () => {
     expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ language: 'Hindi', className: 'Graduation', examType: 'SSC CGL' }));
   });
 
+  it.each([
+    ['picked from the list', () => { choose(/Study Language/i, 'Hindi'); choose(/Current Class/i, 'Graduation'); choose(/Target Examination/i, 'SSC CGL'); }],
+    ['a listed name typed in the box', () => fireEvent.change(screen.getByLabelText(/Exam not in the list/i), { target: { value: 'SSC CGL' } })],
+    ['a listed name without subjects typed in the box', () => fireEvent.change(screen.getByLabelText(/Exam not in the list/i), { target: { value: 'NID DAT' } })],
+    ['an unlisted name typed in the box', () => fireEvent.change(screen.getByLabelText(/Exam not in the list/i), { target: { value: 'Tokyo Physics' } })],
+  ])('reopens as the same exam after a restart, so its saved papers are found: %s', (_name, fill) => {
+    const onComplete = vi.fn();
+    const first = render(<SetupScreen onComplete={onComplete} />);
+    fill();
+    fireEvent.click(screen.getByRole('button', { name: /Create Exam Paper/i }));
+    const saved = onComplete.mock.calls[0][0];
+    first.unmount();
+    render(<SetupScreen onComplete={onComplete} initialValues={saved} />);
+    fireEvent.click(screen.getByRole('button', { name: /Create Exam Paper/i }));
+    const id = (p: any) => [p.language, p.className, p.examType, p.subject, p.state];
+    expect(id(onComplete.mock.calls[1][0])).toEqual(id(saved));
+  });
+
   it('accepts a written prompt on its own', () => {
     const onComplete = vi.fn();
     render(<SetupScreen onComplete={onComplete} />);

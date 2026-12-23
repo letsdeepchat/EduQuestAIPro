@@ -27,6 +27,7 @@ import type { StudySlot } from '../study/timetable';
 import type { PlanTask } from '../study/tasks';
 import { emptyGame, getGame, mergeGame } from '../study/gamification';
 import type { AttemptRecord, TopicProgress } from '../../types';
+import { clearLastStudent } from './lastStudent';
 import type { CloudUser, RemoteState, SyncBackend, SyncedPrefs } from './types';
 
 export const LAST_PREFS_KEY = 'edu_quest_last_prefs';
@@ -62,6 +63,9 @@ interface SyncMeta {
   bucketRevs: Record<string, number>;
   usage: { day: string; reads: number; writes: number; commits: number };
 }
+
+/** `switched`: a different account signed in, so the last student's data was cleared. */
+export type RestoreHandler = (change?: { switched: boolean }) => void;
 
 export type SyncPhase = 'disabled' | 'signed-out' | 'idle' | 'syncing' | 'error' | 'over-budget';
 
@@ -141,7 +145,7 @@ export class SyncEngine {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
   private unsubAuth: (() => void) | null = null;
-  private onRestore: (() => void) | null = null;
+  private onRestore: RestoreHandler | null = null;
 
   constructor(private backend: SyncBackend | null) {
     const meta = loadMeta();
@@ -170,8 +174,8 @@ export class SyncEngine {
     this.listeners.forEach(fn => fn(this.status));
   }
 
-  /** Starts listening for the signed-in user; `onRestore` runs after cloud data was merged in. */
-  start(onRestore: () => void) {
+  /** Starts listening for the signed-in user; `onRestore` runs after cloud data was merged in, and after an account switch. */
+  start(onRestore: RestoreHandler) {
     this.onRestore = onRestore;
     if (!this.backend || this.unsubAuth) return;
     this.backend.resumeGoogle().catch(() => {});
@@ -198,7 +202,8 @@ export class SyncEngine {
    *  - Guest data (never signed in) is adopted by the first account: all of it is uploaded.
    *  - The same account again: nothing changes.
    *  - A different account: this device's copy of the previous account is cleared,
-   *    then the new account's data is restored from the cloud.
+   *    then the new account's data is restored from the cloud. The previous
+   *    student's AI keys, attached files and Lens session go too (lastStudent.ts).
    */
   private async bindAccount(uid: string) {
     const meta = loadMeta();
@@ -208,13 +213,14 @@ export class SyncEngine {
       return;
     }
     if (meta.boundUid) {
+      await clearLastStudent();
       clearAccountData();
       await clearLocalPapers();
       [TOPIC_PROGRESS_KEY, ATTEMPTS_KEY, LAST_PREFS_KEY].forEach(k => { try { localStorage.removeItem(k); } catch { /* */ } });
       meta.bucketRevs = {};
       meta.lastPullAt = 0;
       meta.rejected = [];
-      this.onRestore?.();
+      this.onRestore?.({ switched: true });
     } else {
       markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
       (await listPaperSummaries()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
@@ -530,7 +536,7 @@ export function getSyncEngine(): SyncEngine {
   return engine;
 }
 
-export async function initSync(onRestore: () => void): Promise<SyncEngine> {
+export async function initSync(onRestore: RestoreHandler): Promise<SyncEngine> {
   if (engine && engine.backendName !== 'none') return engine;
   try {
     const { firestoreBackend } = await import('./firestoreBackend');

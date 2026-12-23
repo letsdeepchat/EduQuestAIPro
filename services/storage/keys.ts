@@ -27,6 +27,14 @@ export const isTempKey = (k: string) => (TEMP_KEYS as readonly string[]).include
 
 /** The student's AI keys: secret, so never in the durable copy or a backup (see keyVault.ts). */
 export const AI_KEYS_KEY = 'edu_quest_all_keys';
+/** The provider and model saved with the keys. */
+export const AI_CONFIG_KEY = 'edu_quest_ai_config';
+/** Set while the saved AI key has not been checked yet. */
+export const CORE_UNVERIFIED_KEY = 'edu_quest_core_unverified';
+/** Text of the files attached to custom exams (services/customContext.ts). */
+export const CUSTOM_CONTEXT_KEY = 'eq_custom_context_v1';
+/** The last Lens session (services/lensSession.ts). */
+export const LENS_LAST_KEY = 'eq_lens_last_v1';
 
 /** Bookkeeping of the durable copy itself (not copied). */
 export const DURABLE_INDEX_KEY = 'eq_durable_index';
