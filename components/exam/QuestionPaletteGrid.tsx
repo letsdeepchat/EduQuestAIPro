@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 import { X } from 'lucide-react';
 import { PaperSection } from './paperLayout';
 
@@ -44,6 +45,7 @@ interface QuestionPaletteGridProps {
 
 /** Centred panel with every question number, grouped by section. */
 export const QuestionPaletteGrid = memo(({ open, onClose, sections, answers, marked, visited, currentId, loadingBySection, total, onJump, onSubmit }: QuestionPaletteGridProps) => {
+  useOverlayBack(open, onClose, true);
   if (!open) return null;
   const answeredCount = sections.reduce((n, s) => n + s.questions.filter(q => answers[q.id] !== undefined).length, 0);
 

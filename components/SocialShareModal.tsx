@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useOverlayBack } from '../lib/useOverlayBack';
 import { getShareUrl, isNativeApp } from '../lib/native';
 import { 
   SocialCardData, 
@@ -44,6 +45,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     }
   }, [isOpen, data]);
 
+  useOverlayBack(isOpen, onClose, true);
   if (!isOpen) return null;
 
   const shareText = `🎯 Scored ${Math.round(data.percentage)}% (${data.score}/${data.total}) on "${data.topicName || data.examType || 'Assessment'}" on EduQuestAI! #EduQuestAI #ExamPrep #StudyGoals`;
@@ -106,7 +108,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
   const linkedInUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 animate-in fade-in duration-200">
+    <div className="always-dark fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label="Share your score">
       <div className="bg-slate-900 border border-slate-700/80 rounded-lg max-w-2xl w-full p-6 md:p-8 text-white shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
         
         {/* Glow behind modal */}
@@ -126,6 +128,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
           </div>
           <button 
             onClick={onClose}
+            aria-label="Close"
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors"
           >
             <X className="w-5 h-5" />

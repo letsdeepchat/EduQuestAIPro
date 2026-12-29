@@ -86,18 +86,18 @@ export const ExamHistoryAnalytics: React.FC<ExamHistoryAnalyticsProps> = ({
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Header & API Key Identity Badge */}
-      <div className="bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-lg p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="always-dark bg-gradient-to-br from-indigo-600 to-indigo-900 rounded-lg p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-black uppercase tracking-wider">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-white text-xs font-black uppercase tracking-wider">
               <History className="w-3.5 h-3.5" />
               <span>Exam Papers & Performance Hub</span>
             </div>
             <h2 className="text-3xl md:text-4xl font-black tracking-tight text-white">
               Exam history and analytics
             </h2>
-            <p className="text-indigo-200 text-sm font-medium">
+            <p className="text-white/90 text-sm font-medium">
               Every paper and revision set you finish is saved with your answers and full solutions. Sign in under Profile to back them up.
             </p>
           </div>

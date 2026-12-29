@@ -58,7 +58,7 @@ export const ReviewHeader = memo(({ examType, topicName, viewMode, onViewMode, o
   return (
     <header className="min-w-0 space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:flex sm:items-center sm:justify-between sm:gap-4 sm:space-y-0 sm:p-5">
       <div className="flex min-w-0 items-start gap-3">
-        <button type="button" onClick={onBack} aria-label="Back to dashboard" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 active:bg-slate-100">
+        <button type="button" onClick={onBack} aria-label="Back" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 active:bg-slate-100">
           <ArrowLeft className="h-5 w-5" />
         </button>
         <div className="min-w-0 flex-1">
@@ -104,13 +104,13 @@ interface ReviewSummaryProps {
 }
 
 const Metric = ({ label, icon, children, note }: { label: string; icon: React.ReactNode; children: React.ReactNode; note?: React.ReactNode }) => (
-  <div className="min-w-0 space-y-2 rounded-2xl border border-white/15 bg-white/10 p-3 sm:p-4">
-    <div className="flex min-w-0 items-center justify-between gap-2 text-white/75">
+  <div className="min-w-0 space-y-2 rounded-2xl border border-white/15 bg-black/15 p-3 sm:p-4">
+    <div className="flex min-w-0 items-center justify-between gap-2 text-white/90">
       <span className="min-w-0 text-[13px] font-black uppercase leading-tight tracking-wider sm:tracking-widest">{label}</span>
       <span className="shrink-0" aria-hidden="true">{icon}</span>
     </div>
     {children}
-    {note && <p className="break-words text-[13px] font-medium leading-snug text-white/75">{note}</p>}
+    {note && <p className="break-words text-[13px] font-medium leading-snug text-white/90">{note}</p>}
   </div>
 );
 
@@ -118,7 +118,7 @@ export const ReviewSummary = memo(({ accuracy, score, total, stats, timeSpentSec
   const avg = timeSpentSeconds > 0 && total > 0 ? Math.round(timeSpentSeconds / total) : null;
   const TrendIcon = trend.type === 'improved' ? TrendingUp : trend.type === 'declined' ? TrendingDown : Minus;
   return (
-    <section aria-label="Session summary" className="relative min-w-0 overflow-hidden rounded-lg bg-gradient-to-br from-indigo-600 to-indigo-900 p-4 text-white shadow-lg sm:p-6 md:p-8">
+    <section aria-label="Session summary" className="relative min-w-0 overflow-hidden rounded-lg always-dark bg-gradient-to-br from-indigo-600 to-indigo-900 p-4 text-white shadow-lg sm:p-6 md:p-8">
       <div className="relative min-w-0 space-y-5">
         <div className="min-w-0 space-y-3 border-b border-white/15 pb-4 md:flex md:items-center md:justify-between md:gap-4 md:space-y-0">
           <div className="min-w-0">

@@ -40,7 +40,7 @@ export const ProgressCards = memo(({ game, onOpenLevel, onOpenStreak, onOpenBadg
         </div>
       </Tile>
       <Tile label={`${streak}-day streak${studiedToday ? ', studied today' : ''}`} onClick={onOpenStreak}
-        className="bg-gradient-to-br from-[#F59E0B] to-[#C2410C]">
+        className="bg-gradient-to-br from-[#C2690A] to-[#A8380B]">
         <span className="flex items-center justify-between">
           <Flame className={`h-6 w-6 ${studiedToday ? 'fill-white text-white' : 'text-white'}`} aria-hidden="true" />
           {game.freezes > 0 && (

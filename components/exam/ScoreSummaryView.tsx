@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 
 export interface ExamTally {
   total: number;
@@ -22,6 +23,7 @@ interface ScoreSummaryViewProps {
 
 /** Submit check: what's answered, skipped and marked before the paper is handed in. */
 export const ScoreSummaryView = memo(({ open, tally, showScore, loadingMore, onCancel, onConfirm }: ScoreSummaryViewProps) => {
+  useOverlayBack(open, onCancel, true);
   if (!open) return null;
   const unanswered = tally.loaded - tally.answered;
   const notLoaded = Math.max(0, tally.total - tally.loaded);

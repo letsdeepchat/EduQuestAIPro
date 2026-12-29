@@ -1,4 +1,5 @@
 import React from 'react';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 import { FileCheck2, Sparkles, X } from 'lucide-react';
 import type { CachedPaper } from '../../services/paperCache';
 
@@ -23,6 +24,7 @@ export const PaperChoiceSheet: React.FC<{
   onNew: () => void;
   onClose: () => void;
 }> = ({ choice, onSaved, onNew, onClose }) => {
+  useOverlayBack(!!choice, onClose, true);
   if (!choice) return null;
   const { paper, retake } = choice;
   const total = paper.sections.reduce((a, s) => a + s.planned, 0);

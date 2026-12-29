@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 
 export interface MenuOption { value: string; label: string; group?: string; disabled?: boolean }
@@ -41,6 +42,7 @@ export const SelectMenu = memo(({ id, label, value, options, onChange, placehold
   }, [options, query]);
 
   const close = (focus = true) => { setOpen(false); setQuery(''); if (focus) trigger.current?.focus(); };
+  useOverlayBack(open, () => close(false), true);
   const choose = (o?: MenuOption) => { if (!o || o.disabled) return; onChange(o.value); close(); };
 
   useEffect(() => {

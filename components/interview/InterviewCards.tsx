@@ -255,6 +255,17 @@ export const InterviewError = memo(({ text, onRetry }: { text: string; onRetry?:
   </div>
 ));
 
+/** Shown instead of the answer box once the board has closed the interview. */
+export const InterviewOver = memo(({ average, answered, onAgain, onLeave }: { average: number | null; answered: number; onAgain: () => void; onLeave: () => void }) => (
+  <div role="status" className="min-w-0 shrink-0 space-y-3 border-t border-slate-200 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5">
+    <p className="text-center text-[14px] font-semibold text-slate-700">Interview finished{average !== null ? ` · average ${average}/100 over ${answered} answer${answered === 1 ? '' : 's'}` : ''}</p>
+    <div className="grid grid-cols-2 gap-2">
+      <button type="button" onClick={onAgain} className="h-12 rounded-2xl border border-slate-200 text-[15px] font-semibold text-slate-700 active:bg-slate-50">New interview</button>
+      <button type="button" onClick={onLeave} className="h-12 rounded-2xl bg-indigo-600 text-[15px] font-semibold text-white active:bg-indigo-700">Done</button>
+    </div>
+  </div>
+));
+
 interface InterviewComposerProps {
   value: string;
   onChange: (v: string) => void;

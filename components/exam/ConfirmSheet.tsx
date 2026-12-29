@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useOverlayBack } from '../../lib/useOverlayBack';
 
 interface ConfirmSheetProps {
   open: boolean;
@@ -13,6 +14,7 @@ interface ConfirmSheetProps {
 
 /** Small yes/no dialog, centred on every screen size. */
 export const ConfirmSheet = memo(({ open, title, message, confirmLabel, cancelLabel = 'Cancel', danger, onConfirm, onCancel }: ConfirmSheetProps) => {
+  useOverlayBack(open, onCancel, true);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]" role="alertdialog" aria-modal="true" aria-label={title}>

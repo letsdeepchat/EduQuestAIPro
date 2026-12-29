@@ -141,12 +141,13 @@ export const TimetablePanel = memo(({ slots, settings, syllabus, examType, onSta
 
         <ul className="space-y-2">
           {slots.map(slot => (
-            <li key={slot.id} className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${slot.enabled ? 'border-[#E5E2DC]' : 'border-dashed border-[#E5E2DC] opacity-60'}`}>
+            <li key={slot.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border px-3 py-2.5 ${slot.enabled ? 'border-[#E5E2DC]' : 'border-dashed border-[#E5E2DC] opacity-60'}`}>
               <AlarmClock className="h-5 w-5 shrink-0 text-[#C96442]" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[15px] font-semibold text-[#1F1E1D]">{formatTime(slot.time)} · {slot.topic}</div>
-                <div className="truncate text-[13px] text-[#75716A]">{describeRepeat(slot.repeat)} · {slot.durationMinutes} min · {MODES.find(m => m.value === slot.mode)?.label}</div>
+              <div className="min-w-[11rem] flex-1">
+                <div className="break-words text-[15px] font-semibold text-[#1F1E1D]">{formatTime(slot.time)} · {slot.topic}</div>
+                <div className="text-[13px] text-[#75716A]">{describeRepeat(slot.repeat)} · {slot.durationMinutes} min · {MODES.find(m => m.value === slot.mode)?.label}</div>
               </div>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
               <label className="flex shrink-0 cursor-pointer items-center">
                 <span className="sr-only">Reminder on</span>
                 <input type="checkbox" checked={slot.enabled} onChange={() => toggle(slot)} className="h-5 w-5 accent-[#C96442]" />
@@ -154,6 +155,7 @@ export const TimetablePanel = memo(({ slots, settings, syllabus, examType, onSta
               <button type="button" aria-label="Test reminder" title="Ring in 5 seconds" onClick={() => { testAlarm(slot).then(() => setNotice('Test reminder in 5 seconds. You can lock the phone.')).catch(() => setNotice('Could not show a test reminder.')); }} className="shrink-0 rounded-lg p-1.5 text-[#75716A] hover:bg-[#F4F3EE]"><BellRing className="h-4 w-4" /></button>
               <button type="button" aria-label="Edit" onClick={() => setDraft({ ...slot })} className="shrink-0 rounded-lg p-1.5 text-[#75716A] hover:bg-[#F4F3EE]"><Pencil className="h-4 w-4" /></button>
               <button type="button" aria-label="Delete" onClick={() => remove(slot)} className="shrink-0 rounded-lg p-1.5 text-[#75716A] hover:bg-[#F4F3EE]"><Trash2 className="h-4 w-4" /></button>
+              </div>
             </li>
           ))}
         </ul>

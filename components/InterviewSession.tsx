@@ -10,7 +10,7 @@ import { transcribeAnswer } from '../services/transcribe';
 import { useWakeLock } from '../lib/wakeLock';
 import type { RecorderState } from './interview/RecorderPanel';
 import {
-  BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewStatus, ThinkingBubble,
+  BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewOver, InterviewStatus, ThinkingBubble,
 } from './interview/InterviewCards';
 
 interface InterviewSessionProps {
@@ -101,7 +101,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     for (let i = entries.length - 1; i >= 0; i--) if (entries[i].role === 'board') return i;
     return -1;
   }, [entries]);
-  const answered = entries.filter(e => e.role === 'candidate' && !e.help).length;
+  const answered = entries.filter(e => e.role === 'candidate' && !e.help && e.text !== FINISH_REQUEST).length;
   const average = useMemo(() => averageScore(entries), [entries]);
 
   // ---- Recording (in-app recorder, then transcription and clean-up) ------------------
@@ -265,7 +265,24 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
     ask({ text: typed || HINT_REQUEST, help: true });
   }, [ask]);
 
-  const finish = useCallback(() => ask({ text: FINISH_REQUEST }), [ask]);
+  const finish = useCallback(() => {
+    stopListening();
+    setHandsFree(false);
+    setInput(''); // an answer that was not sent is not part of the interview
+    setCleaned(null);
+    ask({ text: FINISH_REQUEST });
+  }, [ask, stopListening]);
+
+  // The board has closed the interview: nothing more to answer, only to leave or start over.
+  const over = !!lastTurn?.closing && !thinking && !error;
+  const again = useCallback(() => {
+    voice.stop();
+    setInput('');
+    setCleaned(null);
+    setEntries([]);
+    entriesRef.current = [];
+    begin();
+  }, [voice, begin]);
 
   const chooseVoice = useCallback((p: VoicePreference) => {
     setVoicePref(p);
@@ -336,7 +353,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         )}
       </div>
 
-      <InterviewComposer
+      {over ? <InterviewOver average={average} answered={answered} onAgain={again} onLeave={leave} /> : <InterviewComposer
         ref={inputRef}
         value={input}
         onChange={onType}
@@ -358,7 +375,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         micAvailable={micAvailable}
         answered={answered}
         average={average}
-      />
+      />}
     </div>
   );
 };

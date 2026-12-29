@@ -37,8 +37,8 @@ export const ExamOverviewCard = memo(({ syllabus, examLabel, status, onStartMock
   const info = syllabus?.examInfo || '';
   const long = info.length > 220;
   return (
-    <section className="rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-white sm:p-7">
-      <p className="text-[13px] font-semibold text-indigo-200">{examLabel}</p>
+    <section className="rounded-3xl always-dark bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-white sm:p-7">
+      <p className="text-[13px] font-semibold text-white/90">{examLabel}</p>
       {syllabus ? (
         <h1 className="mt-1 text-[22px] font-bold leading-tight sm:text-3xl">{syllabus.title}</h1>
       ) : (
@@ -85,7 +85,7 @@ export const ExamOverviewCard = memo(({ syllabus, examLabel, status, onStartMock
         </div>
       </div>
       {syllabus && researchedAt && (
-        <p className="mt-3 text-[13px] text-indigo-200/80">Researched {new Date(researchedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}. Tap Refresh to research again.</p>
+        <p className="mt-3 text-[13px] text-white/80">Researched {new Date(researchedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}. Tap Refresh to research again.</p>
       )}
     </section>
   );

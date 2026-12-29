@@ -7,6 +7,8 @@ import { formatTime } from '../../services/study/timetable';
 import { ProgressCards } from './ProgressCards';
 
 interface Props {
+  /** The active course: Home counts the same mistakes the revision set opens. */
+  examType?: string;
   onStartRevision: () => void;
   onOpenMistakes: () => void;
   onOpenPlan: () => void;
@@ -27,9 +29,9 @@ const Module = ({ title, Icon, onClick, children, accent }: {
 );
 
 /** Home control centre: progress, today's revision, weak spots and today's plan as cards. */
-export const HomeModules = memo(({ onStartRevision, onOpenMistakes, onOpenPlan, onOpenProgress }: Props) => {
-  const study = useStudy();
-  const daily = useMemo(() => buildRevisionSet('daily', { items: study.mistakes, size: study.settings.revisionSetSize }), [study.version]);
+export const HomeModules = memo(({ examType, onStartRevision, onOpenMistakes, onOpenPlan, onOpenProgress }: Props) => {
+  const study = useStudy(examType);
+  const daily = useMemo(() => buildRevisionSet('daily', { items: study.mistakes, size: study.settings.revisionSetSize }), [study.mistakes, study.settings.revisionSetSize]);
   const plan = useMemo(() => planForDay(dayKey(Date.now())), [study.version]);
   const done = plan.filter(p => p.status === 'done').length;
   const next = plan.find(p => p.status === 'open');

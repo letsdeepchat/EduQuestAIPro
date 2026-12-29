@@ -105,6 +105,8 @@ const readSavedKeys = (): AIKeyEntry[] => {
 };
 
 /** Attached material used for a custom exam (about 3,000 words). */
+/** Starts the notice of a failed refresh, which the next successful one takes away. */
+const REFRESH_FAILED = "Refresh didn't work";
 const MAX_CUSTOM_CONTEXT = 12000;
 
 const readLastPrefs = (): SyncedPrefs | null => {
@@ -185,6 +187,10 @@ const App: React.FC = () => {
   const [fileProgress, setFileProgress] = useState<string | null>(null);
   /** Lens handles the back button itself first (close the camera, leave a result). */
   const lensBack = useRef<(() => boolean) | null>(null);
+  /** The screen a review was opened from: back returns there. */
+  const [reviewFrom, setReviewFrom] = useState<View>(View.RESULT);
+  /** Bumped to show the top of the screen (a notice there) without changing screens. */
+  const [topRev, setTopRev] = useState(0);
 
   // Firebase Auth & Cloud Exam History State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -362,6 +368,8 @@ const App: React.FC = () => {
     setError(null);
     if (userPrefs.examType?.trim()) activateCourse(userPrefs);
     const requestId = ++researchRequest.current;
+    // Refresh: what is on screen now comes back if the new research fails.
+    const before = options.refresh && syllabus ? { syllabus, researchedAt } : null;
     // Custom exam material: read newly attached files, or reuse what was read before for this exam.
     let customContext = userPrefs.customContext;
     if (customContext === undefined && userPrefs.examType && !options.attachments?.length) {
@@ -473,6 +481,7 @@ const App: React.FC = () => {
       cacheSyllabus(finalPrefs, quick ? data : { ...data, detailed: true });
       setSyllabus(data);
       setResearchedAt(Date.now());
+      setStorageNotice(n => (n?.startsWith(REFRESH_FAILED) ? null : n));
       markCoreVerified(); // a provider answered, so the key works
       setCurrentView(View.DASHBOARD);
       if (quick) addDetails(data);
@@ -480,6 +489,15 @@ const App: React.FC = () => {
       if (requestId !== researchRequest.current) return;
       console.error("Research failed:", err);
       const errorMessage = formatError(err);
+
+      if (before) {
+        setSyllabus(before.syllabus);
+        setResearchedAt(before.researchedAt);
+        setStorageNotice(`${REFRESH_FAILED}, so your saved syllabus is still shown. ${errorMessage.replace('Tap Retry', 'Tap Refresh')}`);
+        setTopRev(n => n + 1);
+        setCurrentView(View.DASHBOARD);
+        return;
+      }
 
       if (err.message?.includes("entity was not found") || err.message?.includes("API key")) {
         if (window.aistudio?.openSelectKey) {
@@ -895,6 +913,12 @@ const App: React.FC = () => {
     setIsMockTest(false);
   };
 
+  /** Back from Review & Solutions: to History when it was opened there. */
+  const leaveReview = () => {
+    if (reviewFrom === View.HISTORY) setCurrentView(View.HISTORY);
+    else setCurrentView(isRevision ? View.RESULT : syllabus ? View.DASHBOARD : View.RESULT);
+  };
+
   // Android hardware back button: step back through the main views instead of
   // closing the app mid-quiz. Returning false lets the bridge minimise the app.
   useEffect(() => {
@@ -916,10 +940,12 @@ const App: React.FC = () => {
           if (lensBack.current?.()) return true;
           handleGoHome();
           return true;
+        case View.REVIEW:
+          leaveReview();
+          return true;
         case View.STUDY:
         case View.TIMETABLE:
         case View.RESULT:
-        case View.REVIEW:
         case View.INTERVIEW:
         case View.HISTORY:
           handleGoHome();
@@ -938,7 +964,7 @@ const App: React.FC = () => {
       }
     });
     return () => setBackButtonHandler(null);
-  }, [currentView, syllabus, apiKeys, ignoreSystemKeys, settingsPage]);
+  }, [currentView, syllabus, apiKeys, ignoreSystemKeys, settingsPage, reviewFrom, isRevision]);
 
   const handleReviewStoredExam = async (listed: HistoryPaper) => {
     // Papers on this device are listed without questions: load this one now.
@@ -957,6 +983,7 @@ const App: React.FC = () => {
       examType: paper.examType,
       attemptNumber: 1
     });
+    setReviewFrom(View.HISTORY);
     setCurrentView(View.REVIEW);
   };
 
@@ -1027,10 +1054,15 @@ const App: React.FC = () => {
     return <WelcomeScreen engine={syncEngine} status={syncStatus} onGuest={() => { markOnboarded('guest'); setOnboarded(true); }} />;
   }
 
+  // Home, research and the syllabus share one page: the exam card stays where the student tapped it.
+  const homeScreens = [View.SETUP, View.LOADING, View.DASHBOARD].includes(currentView);
+  const screenKey = `${homeScreens ? 'home' : currentView}|${currentView === View.SETTINGS ? settingsPage : ''}|${topRev}`;
+
   return (
     <Layout
       onGoHome={handleGoHome}
       showNav={!setupLocked}
+      screenKey={screenKey}
       disableScroll={currentView === View.QUIZ || currentView === View.REVISION}
       focusMode={currentView === View.QUIZ || currentView === View.REVISION}
       headerExtra={
@@ -1063,6 +1095,7 @@ const App: React.FC = () => {
 
         {(currentView === View.SETUP || currentView === View.DASHBOARD) && !setupLocked && (
           <HomeModules
+            examType={activeExam}
             onStartRevision={() => handleStartRevision('daily')}
             onOpenMistakes={() => openStudy('mistakes')}
             onOpenPlan={() => openStudy('today')}
@@ -1218,7 +1251,7 @@ const App: React.FC = () => {
             extra={sessionSummary ? <RewardBanner summary={sessionSummary} onOpenStudy={() => openStudy('mistakes')} /> : null}
             onRestart={() => (isRevision ? handleStartRevision(revisionKind) : handleRetake())}
             onGoHome={handleGoHome}
-            onReview={() => setCurrentView(View.REVIEW)}
+            onReview={() => { setReviewFrom(View.RESULT); setCurrentView(View.REVIEW); }}
           />
         )}
 
@@ -1234,7 +1267,7 @@ const App: React.FC = () => {
             attemptNumber={reviewData.attemptNumber}
             previousBestPercentage={reviewData.previousBestPercentage}
             previousAttemptPercentage={reviewData.previousAttemptPercentage}
-            onBack={() => setCurrentView(isRevision ? View.RESULT : syllabus ? View.DASHBOARD : View.RESULT)}
+            onBack={leaveReview}
           />
         )}
 

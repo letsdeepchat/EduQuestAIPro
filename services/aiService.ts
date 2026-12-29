@@ -1809,6 +1809,10 @@ export const formatError = (error: any): string => {
       return `The AI service is temporarily unavailable${http}. Provider says: "${said}". Please try again shortly.`;
   }
 
+  if (/no json found|unexpected (token|end of json)|is not valid json|in json at position/i.test(said)) {
+    return "The AI model sent a reply the app couldn't read. Tap Retry, or pick another model in AI Core settings.";
+  }
+
   if (status === 404 || /entity was not found|not found/i.test(said)) {
     return `Resource Not Found: the selected AI model is not available for this key. Pick another model in AI Core settings. (Details: ${said})`;
   }

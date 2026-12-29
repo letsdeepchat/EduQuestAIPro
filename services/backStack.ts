@@ -24,12 +24,16 @@ export function handleOverlayBack(): boolean {
 
 export const overlayCount = () => stack.length;
 
-/** Registers an overlay's close handler. Returns the release function (call it when the overlay closes). */
-export function pushBackHandler(fn: Handler): () => void {
+/**
+ * Registers an overlay's close handler. With nativeOnly the browser history is
+ * left alone (menus and dialogs opened many times on one screen). Returns the
+ * release function (call it when the overlay closes).
+ */
+export function pushBackHandler(fn: Handler, nativeOnly = false): () => void {
   const id = nextId++;
   stack.push({ fn, id });
   let onPop: ((e: PopStateEvent) => void) | null = null;
-  const web = typeof window !== 'undefined' && !isNativeApp() && typeof history !== 'undefined';
+  const web = !nativeOnly && typeof window !== 'undefined' && !isNativeApp() && typeof history !== 'undefined';
   if (web) {
     try {
       history.pushState({ ...(history.state || {}), eqOverlay: id }, '');

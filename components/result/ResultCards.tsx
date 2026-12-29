@@ -83,7 +83,7 @@ export const ExamInsights = memo(({ syllabus }: { syllabus: SyllabusData }) => {
     ['Expected cutoff', syllabus.cutoff],
   ];
   return (
-    <section aria-label="Exam insights" className="min-w-0 space-y-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-left text-white shadow-lg sm:p-8">
+    <section aria-label="Exam insights" className="min-w-0 space-y-4 overflow-hidden rounded-3xl always-dark bg-gradient-to-br from-indigo-600 to-indigo-900 p-5 text-left text-white shadow-lg sm:p-8">
       <h3 className="border-b border-white/15 pb-3 text-[13px] font-black uppercase tracking-widest text-white/80">Exam insights</h3>
       <dl className="grid min-w-0 gap-4 sm:grid-cols-[repeat(3,minmax(0,1fr))] lg:grid-cols-1">
         {rows.map(([label, value]) => (
