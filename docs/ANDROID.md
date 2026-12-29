@@ -520,6 +520,18 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Same exam after a restart.** A listed exam name typed into the prompt box (for example "SSC CGL") was reopened as the listed exam with a subject filled in, so its saved syllabus and half-done papers were not found and were generated again. It now reopens as it was saved (`wasPicked` in `components/SetupScreen.tsx`).
 
+## Fixes from a full walk through the app (1.0.28)
+
+**Back closes the popup, not the screen.** Lists, yes/no dialogs, the submit sheet, the question palette, the saved-paper sheet and the share dialog now register with the back stack (`useOverlayBack(open, close, true)`). Before, back left the app while a list was open on Home. The third argument means "Android back only": nothing is added to the browser history.
+
+**Screens open at their top.** `Layout` scrolls its page to the top when `screenKey` changes. Home, research and the syllabus share one key, so creating a paper keeps the student's place.
+
+**A failed Refresh keeps the syllabus** that was on screen and says why it failed; the next successful one removes the notice.
+
+**Smaller fixes.** Home counts revision questions and weak spots of the current exam only. Back from a review opened in History returns to History. A finished interview offers New interview or Done, and "Finish" is no longer counted as an answer. An unreadable AI reply is explained in plain words. Timetable rows show the whole topic on a phone.
+
+**Dark theme.** Cards that are dark or terracotta in both themes carry `always-dark`, which keeps the light theme's palette inside them; the share dialog, the syllabus card and the review summary had pale text on pale. Use that class for any new card of this kind.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`
