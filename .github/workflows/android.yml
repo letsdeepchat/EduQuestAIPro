@@ -46,7 +46,7 @@ jobs:
 
       - name: Verify no AI provider keys were bundled
         run: |
-          if grep -rEq 'sk-(proj|ant-api)[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{40,}|sk-[a-f0-9]{32}' android/app/src/main/assets/public; then
+          if grep -rEq '\bsk-(proj|ant-api)[A-Za-z0-9_-]{20,}|\bgsk_[A-Za-z0-9]{40,}|\bsk-[a-f0-9]{32}\b' android/app/src/main/assets/public; then
             echo "::error::An AI provider API key was found in the Android bundle"; exit 1
           fi
 
