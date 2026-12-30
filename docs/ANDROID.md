@@ -520,7 +520,7 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Same exam after a restart.** A listed exam name typed into the prompt box (for example "SSC CGL") was reopened as the listed exam with a subject filled in, so its saved syllabus and half-done papers were not found and were generated again. It now reopens as it was saved (`wasPicked` in `components/SetupScreen.tsx`).
 
-## Fixes from a full walk through the app (1.0.28)
+## Fixes from a full walk through the app (1.2.0)
 
 **Back closes the popup, not the screen.** Lists, yes/no dialogs, the submit sheet, the question palette, the saved-paper sheet and the share dialog now register with the back stack (`useOverlayBack(open, close, true)`). Before, back left the app while a list was open on Home. The third argument means "Android back only": nothing is added to the browser history.
 

@@ -1,4 +1,4 @@
-/** 1.0.28: fixes from the full app walk (back button on popups, interview end, page top, readable errors). */
+/** 1.2.0 (built first as 1.0.28): fixes from the full app walk (back button on popups, interview end, page top, readable errors). */
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
