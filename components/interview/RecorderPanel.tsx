@@ -39,7 +39,7 @@ export const LiveWaveform = memo(({ getLevel, active }: { getLevel: () => number
 LiveWaveform.displayName = 'LiveWaveform';
 
 const clock = (ms: number) => {
-  const s = Math.floor(ms / 1000);
+  const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
@@ -50,6 +50,7 @@ export const RecorderPanel = memo(({ state, getLevel, startedAt, onDiscard }: {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (state !== 'recording') return;
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
   }, [state]);

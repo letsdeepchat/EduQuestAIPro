@@ -266,12 +266,12 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   }, [ask]);
 
   const finish = useCallback(() => {
-    stopListening();
+    if (recorder.recording) discardRecording(); // no transcription call for an answer that won't be sent
     setHandsFree(false);
     setInput(''); // an answer that was not sent is not part of the interview
     setCleaned(null);
     ask({ text: FINISH_REQUEST });
-  }, [ask, stopListening]);
+  }, [ask, recorder, discardRecording]);
 
   // The board has closed the interview: nothing more to answer, only to leave or start over.
   const over = !!lastTurn?.closing && !thinking && !error;

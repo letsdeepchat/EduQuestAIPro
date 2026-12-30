@@ -132,7 +132,7 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
                   <span className="block truncate text-[14px] font-semibold text-slate-900">{t.name}</span>
                   <span className="text-[13px] text-amber-700">{Math.round(mastery.get(t.id) || 0)}% mastery</span>
                 </span>
-                <button type="button" onClick={() => onStartPractice?.(t)} className="h-10 shrink-0 rounded-xl bg-amber-500 px-3.5 text-[13px] font-semibold text-white active:bg-amber-600">
+                <button type="button" onClick={() => onStartPractice?.(t)} className="h-10 shrink-0 rounded-xl bg-[#B45309] px-3.5 text-[13px] font-semibold text-white active:bg-[#92400E]">
                   Review
                 </button>
               </li>

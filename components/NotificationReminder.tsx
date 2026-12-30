@@ -222,7 +222,7 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
 
               <button
                 onClick={() => onStartPractice(topic)}
-                className="w-full py-2 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm shadow-amber-500/20"
+                className="w-full py-2 bg-[#B45309] hover:bg-[#92400E] active:scale-95 text-white rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm shadow-amber-500/20"
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>Review Now</span>

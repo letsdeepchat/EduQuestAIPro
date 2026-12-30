@@ -10,6 +10,7 @@ import { formatError } from '../services/aiService';
 import { handleOverlayBack, overlayCount } from '../services/backStack';
 import { ConfirmSheet } from './exam/ConfirmSheet';
 import InterviewSession from './InterviewSession';
+import { RecorderPanel } from './interview/RecorderPanel';
 import Layout from './Layout';
 import { SocialShareModal } from './SocialShareModal';
 import { SelectMenu } from './ui/SelectMenu';
@@ -96,4 +97,11 @@ it('ends the interview: no more answering, "Finish" is not an answer, and a new 
   expect(await screen.findByText('Welcome again.')).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue('');
   expect(chat.mock.calls[3][2]).toHaveLength(1); // a fresh talk: none of the old turns are sent
+});
+
+it('starts the recording clock at 0:00 however long the panel was waiting', () => {
+  const props = { getLevel: () => 0, onDiscard: vi.fn() };
+  const { rerender } = render(<RecorderPanel {...props} state="idle" startedAt={0} />);
+  rerender(<RecorderPanel {...props} state="recording" startedAt={Date.now() + 177_000} />);
+  expect(screen.getByText('0:00')).toBeInTheDocument();
 });

@@ -528,9 +528,11 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **A failed Refresh keeps the syllabus** that was on screen and says why it failed; the next successful one removes the notice.
 
-**Smaller fixes.** Home counts revision questions and weak spots of the current exam only. Back from a review opened in History returns to History. A finished interview offers New interview or Done, and "Finish" is no longer counted as an answer. An unreadable AI reply is explained in plain words. Timetable rows show the whole topic on a phone.
+**Smaller fixes.** Home counts revision questions and weak spots of the current exam only. Back from a review opened in History returns to History. A finished interview offers New interview or Done, and "Finish" is no longer counted as an answer. The recording clock starts at 0:00 (it could flash a negative time), and finishing while recording drops the recording. An unreadable AI reply is explained in plain words. Timetable rows show the whole topic on a phone.
 
 **Dark theme.** Cards that are dark or terracotta in both themes carry `always-dark`, which keeps the light theme's palette inside them; the share dialog, the syllabus card and the review summary had pale text on pale. Use that class for any new card of this kind.
+
+**Testing on an emulator without KVM.** Android 14 runs in software emulation (`ANDROID_I_WANT_MY_TCG=yes`, `-accel off`) at about one CPU core, so allow a minute per step. Its emulated SSSE3 breaks zlib's adler32 in WebView 113, which stops the web renderer at start; that is the emulator, not the app. Raise `ro.hw_timeout_multiplier` so Android's watchdog does not restart the system.
 
 ## Lite shell safety
 
