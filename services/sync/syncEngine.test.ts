@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Question } from '../../types';
 import type { MistakeItem } from '../study/mistakes';
 import { logPaperMistakes } from '../study/mistakes';
@@ -54,6 +54,8 @@ const settle = async (engine: SyncEngine) => {
   }
 };
 
+// Loaded on demand during an account switch: slower than settle() waits when this file runs on its own.
+beforeAll(async () => { await import('../lensSession'); });
 beforeEach(() => { wipeDevice(); vi.useRealTimers(); });
 
 describe('sync engine', () => {

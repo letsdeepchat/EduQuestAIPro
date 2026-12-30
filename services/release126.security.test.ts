@@ -68,7 +68,7 @@ describe('AI keys', () => {
     localStorage.setItem('eq_courses_v1', '{"c":1}');
     localStorage.setItem(SCHEMA_KEY, '2');
     await saveBackup('before-v2-1', { from: 1, localStorage: { [AI_KEYS_KEY]: KEYS, eq_courses_v1: '{"c":0}' } });
-    expect((await runMigrations()).to).toBe(3);
+    expect((await runMigrations()).to).toBe(4);
     const backups = JSON.stringify(await listBackups());
     expect(backups).not.toContain('sk-or-secret');
     expect(backups).toContain('{\\"c\\":0}');

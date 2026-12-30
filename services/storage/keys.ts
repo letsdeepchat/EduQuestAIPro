@@ -5,15 +5,15 @@
  */
 
 /** localStorage keys that belong to the app (user data unless listed below). */
-export const isAppKey = (k: string) => /^(eq_|edu_quest_|eduquest_)/.test(k);
+export const isAppKey = (k: string) => /^(eq_|edu_quest_|eduquest_)/.test(k) || k === 'topic_progress';
 
 /**
  * Caches: safe to clear ("Clear temporary cache") and not worth a durable
- * copy. Everything else under the app's prefixes is user data and is never
+ * copy. Researched syllabuses are not one: the student's completed topics
+ * belong to them (since 1.3.0). Everything else under the app's prefixes is user data and is never
  * removed by the app on its own.
  */
 export const TEMP_KEYS = [
-  'edu_quest_syllabus_cache',
   'edu_quest_translations',
   'edu_quest_openrouter_models',
   'edu_quest_gemini_models',

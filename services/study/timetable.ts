@@ -22,6 +22,8 @@ export interface StudySlot {
   topicId?: string;
   section?: string;
   examType?: string;
+  /** Practice the next topic in syllabus order that isn't completed. */
+  auto?: boolean;
   mode: SlotMode;
   /** 24-hour "HH:MM", local time. */
   time: string;

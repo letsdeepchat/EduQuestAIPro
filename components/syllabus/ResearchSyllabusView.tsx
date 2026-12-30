@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, memo, useMemo } from 'react';
-import { RotateCcw, Target } from 'lucide-react';
+import { CheckCircle2, Play, RotateCcw, Target } from 'lucide-react';
 import { GenerationProgress, creep, stageAt, useElapsed } from '../GenerationProgress';
 import type { WeakConcept } from '../../services/weakAreas';
 import { SyllabusData, Topic, TopicProgress, UserPreferences } from '../../types';
@@ -25,9 +25,29 @@ interface ResearchSyllabusViewProps {
   weakConcepts?: WeakConcept[];
   /** Number of papers saved on this device. */
   pastPapers?: number;
+  /** The topic that comes next in syllabus order, and how many sets are ready to open offline. */
+  nextUp?: NextUp;
   /** The detailed research is still running in the background. */
   detailsPending?: boolean;
 }
+
+export interface NextUp { topic: Topic; allDone: boolean; ready: number; target: number; onStart: () => void }
+
+/** One tap to the first topic that isn't completed, usually from a set already on the phone. */
+const NextUpCard = ({ topic, allDone, ready, target, onStart }: NextUp) => (
+  <Card>
+    <CardTitle icon={Play}>{allDone ? 'All topics completed' : 'Next topic'}</CardTitle>
+    <p className="break-words text-[16px] font-semibold leading-snug text-slate-900">{allDone ? `Revise ${topic.name}` : topic.name}</p>
+    {topic.section && <p className="mt-0.5 break-words text-[13px] text-slate-500">{topic.section}</p>}
+    <p className="mt-2 flex items-center gap-1.5 text-[13px] text-slate-600" role="status">
+      {ready >= target && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />}
+      {ready} of {target} practice sets ready offline
+    </p>
+    <button type="button" onClick={onStart} className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-6 text-[15px] font-semibold text-white active:bg-indigo-700">
+      Start practice
+    </button>
+  </Card>
+);
 
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
 
@@ -71,7 +91,7 @@ const ResearchProgress = ({ exam, pastPapers = 0, weak = [] }: { exam: string; p
  * (normalised by services/syllabus.ts), so the page appears at once: while
  * research runs, the same cards show placeholders, then fill in place.
  */
-export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh, weakConcepts = [], pastPapers = 0, detailsPending = false }: ResearchSyllabusViewProps) => {
+export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [], researchedAt, onStartPractice, onStartMock, onStartInterview, onOpenHistory, onRefresh, weakConcepts = [], pastPapers = 0, detailsPending = false, nextUp }: ResearchSyllabusViewProps) => {
   const mastery = useMemo(() => new Map(topicProgress.map(p => [p.topicId, p.masteryLevel])), [topicProgress]);
 
   const reviewTopics = useMemo(() => {
@@ -100,6 +120,8 @@ export const ResearchSyllabusView = memo(({ syllabus, prefs, topicProgress = [],
         researchedAt={researchedAt}
         status={syllabus && detailsPending ? 'Ready to practise. Adding official cutoffs, trends and sources…' : undefined}
       />
+
+      {syllabus && nextUp && <NextUpCard {...nextUp} />}
 
       {syllabus && weakConcepts.length > 0 && (
         <Card className="border-[#F0C7B3] bg-[#FCF3EE]">

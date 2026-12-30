@@ -149,7 +149,7 @@ describe('Durable on-device copy (1.0.20)', () => {
     setDurableStoreForTests(store as any);
     localStorage.setItem('eq_memory_notes_v1', '{"a":1}');
     localStorage.setItem('edu_quest_all_keys', '{"google":"k"}');
-    localStorage.setItem('edu_quest_syllabus_cache', '{"big":true}');
+    localStorage.setItem('edu_quest_translations', '{"big":true}');
     localStorage.setItem('unrelated', 'x');
     await saveLocalPaper(paperOf(1));
 
@@ -157,7 +157,7 @@ describe('Durable on-device copy (1.0.20)', () => {
     expect(first.written).toBe(2);
     expect([...store.files.keys()].join()).not.toContain('edu_quest_all_keys'); // secret: never copied (1.0.26)
     expect(store.files.has('ls:eq_memory_notes_v1')).toBe(true);
-    expect(store.files.has('ls:edu_quest_syllabus_cache')).toBe(false);
+    expect(store.files.has('ls:edu_quest_translations')).toBe(false);
     expect(store.files.has('ls:unrelated')).toBe(false);
     expect([...store.files.keys()].some(k => k.startsWith('paper:'))).toBe(true);
 
@@ -212,8 +212,9 @@ describe('Durable on-device copy (1.0.20)', () => {
   });
 
   it('caches are temporary, user data is not', () => {
-    expect(isTempKey('edu_quest_syllabus_cache')).toBe(true);
-    ['eq_memory_notes_v1', 'eq_courses_v1', 'eq_mistakes_v1', 'eq_slots_v1', 'eq_lens_last_v1', 'eq_paper_cache_v1']
+    expect(isTempKey('edu_quest_translations')).toBe(true);
+    // 1.3.0: the syllabus holds the completed topics' names, and topic progress was never copied.
+    ['edu_quest_syllabus_cache', 'topic_progress', 'eq_memory_notes_v1', 'eq_courses_v1', 'eq_mistakes_v1', 'eq_slots_v1', 'eq_lens_last_v1', 'eq_paper_cache_v1']
       .forEach(k => { expect(isTempKey(k)).toBe(false); expect(isDurableKey(k)).toBe(true); });
   });
 });

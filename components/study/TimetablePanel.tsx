@@ -26,10 +26,13 @@ const MODES: MenuOption[] = [
 const DURATIONS = [10, 15, 20, 30, 45, 60, 90].map(n => ({ value: String(n), label: `${n} min` }));
 const SNOOZES = [5, 10, 15, 30, 60].map(n => ({ value: String(n), label: `${n} min` }));
 
+/** The alarm follows the syllabus: the first topic that isn't completed. */
+export const NEXT_TOPIC = 'Next topic in syllabus';
+
 type Draft = Omit<StudySlot, 'createdAt' | 'updatedAt'>;
 
 const blankDraft = (examType?: string): Draft => ({
-  id: newSlotId(), topic: '', mode: 'practice', time: '18:00', repeat: { kind: 'daily' },
+  id: newSlotId(), topic: '', auto: true, mode: 'practice', time: '18:00', repeat: { kind: 'daily' },
   durationMinutes: 20, enabled: true, examType,
 });
 
@@ -55,10 +58,10 @@ export const TimetablePanel = memo(({ slots, settings, syllabus, examType, onSta
 
   const topicOptions: MenuOption[] = useMemo(() => {
     const sections = syllabus?.sections || [];
-    return sections.flatMap(s => [
+    return !sections.length ? [] : [{ value: 'auto', label: `${NEXT_TOPIC} (skips completed)` } as MenuOption, ...sections.flatMap(s => [
       { value: `section::${s.name}`, label: `All of ${s.name}`, group: s.name },
       ...(s.topics || []).map(t => ({ value: `topic::${t.id}`, label: t.name, group: s.name })),
-    ]);
+    ])];
   }, [syllabus]);
 
   const next = useMemo(() => upcoming(slots, Date.now(), 4), [slots]);
@@ -66,12 +69,15 @@ export const TimetablePanel = memo(({ slots, settings, syllabus, examType, onSta
   const save = () => {
     if (!draft) return;
     const topic = draft.mode === 'revision' && !draft.topic.trim() ? 'Revision of past mistakes'
-      : draft.mode === 'mock' && !draft.topic.trim() ? 'Full mock test' : draft.topic.trim();
+      : draft.mode === 'mock' && !draft.topic.trim() ? 'Full mock test'
+      : draft.mode === 'practice' && draft.auto ? NEXT_TOPIC : draft.topic.trim();
     if (!topic) { setNotice('Choose what to practise.'); return; }
     if (draft.repeat.kind === 'weekdays' && draft.repeat.days.length === 0) { setNotice('Pick at least one day.'); return; }
     const existing = slots.find(s => s.id === draft.id);
     const now = Date.now();
-    saveSlot({ ...draft, topic, createdAt: existing?.createdAt || now, updatedAt: now });
+    // A session that was a "next topic" one before and is now something else drops the flag.
+    const auto = draft.mode === 'practice' && draft.auto ? true : undefined;
+    saveSlot({ ...draft, auto, topic, createdAt: existing?.createdAt || now, updatedAt: now });
     setDraft(null);
     setNotice(null);
     if (status && status.notifications !== 'granted') {
@@ -178,25 +184,26 @@ export const TimetablePanel = memo(({ slots, settings, syllabus, examType, onSta
                   {topicOptions.length > 0 ? (
                     <SelectMenu
                       label="Topic"
-                      value={draft.topicId ? `topic::${draft.topicId}` : draft.section ? `section::${draft.section}` : ''}
+                      value={draft.auto ? 'auto' : draft.topicId ? `topic::${draft.topicId}` : draft.section ? `section::${draft.section}` : ''}
                       placeholder="Choose a topic"
                       options={topicOptions}
                       onChange={v => {
                         const [kind, key] = v.split('::');
-                        if (kind === 'section') setDraft({ ...draft, section: key, topicId: undefined, topic: key });
+                        if (kind === 'auto') setDraft({ ...draft, auto: true, topicId: undefined, section: undefined, topic: NEXT_TOPIC });
+                        else if (kind === 'section') setDraft({ ...draft, auto: undefined, section: key, topicId: undefined, topic: key });
                         else {
                           const sec = syllabus?.sections.find(s => s.topics?.some(t => t.id === key));
                           const t = sec?.topics.find(x => x.id === key);
-                          setDraft({ ...draft, topicId: key, section: sec?.name, topic: t?.name || key });
+                          setDraft({ ...draft, auto: undefined, topicId: key, section: sec?.name, topic: t?.name || key });
                         }
                       }}
                       className="w-full rounded-lg border border-[#E5E2DC] bg-white px-3 py-2 text-[14px]"
                     />
                   ) : (
                     <input
-                      value={draft.topic}
-                      onChange={e => setDraft({ ...draft, topic: e.target.value, topicId: undefined, section: e.target.value })}
-                      placeholder="e.g. Logical Reasoning"
+                      value={draft.auto ? '' : draft.topic}
+                      onChange={e => setDraft({ ...draft, auto: e.target.value.trim() ? undefined : true, topic: e.target.value, topicId: undefined, section: e.target.value })}
+                      placeholder={`${NEXT_TOPIC}, or type one`}
                       className="w-full rounded-lg border border-[#E5E2DC] bg-white px-3 py-2 text-[14px]"
                     />
                   )}

@@ -1,6 +1,7 @@
 import React, { memo, useState } from 'react';
 import { BookOpen, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import { SyllabusData, Topic } from '../../types';
+import { COMPLETED_AT } from '../../services/study/progression';
 import { Bar, Card, CardTitle } from './SyllabusCards';
 
 interface SectionModuleListProps {
@@ -10,7 +11,7 @@ interface SectionModuleListProps {
 }
 
 const ChapterRow = memo(({ topic, mastery, onStart }: { topic: Topic; mastery: number; onStart?: (t: Topic) => void }) => {
-  const done = mastery >= 80;
+  const done = mastery >= COMPLETED_AT;
   return (
     <li className="flex items-center gap-3 py-3">
       <div className="min-w-0 flex-1">

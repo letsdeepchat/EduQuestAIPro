@@ -1,4 +1,7 @@
 import { SyllabusData, Topic, UserPreferences } from '../types';
+import { loadCustomContext, saveCustomContext } from './customContext';
+import { hashId, markDirty } from './study/store';
+import type { SyllabusBackup } from './sync/types';
 
 /**
  * Syllabus data helpers: the AI's JSON is cleaned into a fixed shape before it
@@ -116,7 +119,8 @@ export const mergeSyllabusDetails = (quick: SyllabusData, full: SyllabusData): S
 
 const CACHE_KEY = 'edu_quest_syllabus_cache';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const CACHE_MAX = 8;
+/** One per course (services/study/store MAX_COURSES). */
+const CACHE_MAX = 30;
 
 interface CacheEntry { at: number; data: SyllabusData }
 
@@ -172,8 +176,42 @@ export const dropSyllabusesFromFiles = () => {
 export const cacheSyllabus = (prefs: UserPreferences, data: SyllabusData) => {
   try {
     const all = readCache();
-    all[syllabusCacheKey(prefs)] = { at: Date.now(), data };
+    const cacheKey = syllabusCacheKey(prefs);
+    all[cacheKey] = { at: Date.now(), data };
     const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX);
     localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(keep)));
+    markDirty(`y:${hashId(cacheKey)}`); // backed up with the next sync
   } catch { /* storage full or unavailable: research again next time */ }
+};
+
+// --- Backup ---------------------------------------------------------------------
+
+/** Every syllabus on this device, as the backup keeps it. */
+export const syllabusBackups = (): SyllabusBackup[] => Object.entries(readCache())
+  .filter(([, e]) => e && e.data)
+  .map(([key, e]) => {
+    const [, hash] = key.split(FROM_FILES);
+    const text = hash ? loadCustomContext(key.split('|')[0]) : '';
+    return { id: hashId(key), key, at: e.at || 0, data: e.data, ...(text && shortHash(text) === hash ? { context: text } : {}) };
+  });
+
+/** Puts a syllabus from the backup on this device, unless a newer one is here. False when it can't be used. */
+export const restoreSyllabus = (raw: unknown): boolean => {
+  const s = raw as Partial<SyllabusBackup> | null;
+  if (!s || typeof s.key !== 'string' || !s.data) return false;
+  try {
+    const data = normalizeSyllabus(s.data); // throws on a shape it can't read
+    const at = Number(s.at) || 0;
+    const all = readCache();
+    if (all[s.key] && all[s.key].at >= at) return false;
+    all[s.key] = { at, data };
+    const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, CACHE_MAX);
+    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(keep)));
+    // Built from the student's files: it is found again only with their text.
+    const exam = s.key.split('|')[0];
+    if (typeof s.context === 'string' && s.context && !loadCustomContext(exam)) saveCustomContext(exam, s.context);
+    return true;
+  } catch {
+    return false;
+  }
 };

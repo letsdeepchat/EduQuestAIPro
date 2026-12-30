@@ -1,6 +1,6 @@
 import React, { forwardRef, memo } from 'react';
 import {
-  AlertTriangle, ArrowUp, AudioLines, ChevronLeft, Flag, Headphones, Landmark, Lightbulb, Mic, RotateCcw, Square,
+  AlertTriangle, ArrowUp, AudioLines, ChevronDown, ChevronLeft, Flag, Headphones, Landmark, Lightbulb, Mic, RotateCcw, Square,
   Volume2, VolumeX,
 } from 'lucide-react';
 import { CleanedNote, RecorderPanel, type RecorderState } from './RecorderPanel';
@@ -129,46 +129,79 @@ interface InterviewIntroProps {
   onBegin: () => void;
 }
 
+/** Slim title bar of the start screen: the exam's name takes one line, however long it is. */
+export const InterviewLobbyHeader = memo(({ examType, language, onBack }: { examType?: string; language?: string; onBack: () => void }) => (
+  <header className="flex min-w-0 shrink-0 items-center gap-1 bg-indigo-600 py-1 pl-1 pr-4 text-white">
+    <button type="button" onClick={onBack} aria-label="Leave the interview" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:bg-white/15">
+      <ChevronLeft className="h-6 w-6" />
+    </button>
+    <div className="min-w-0 flex-1">
+      <h2 className="truncate font-display text-[17px] font-extrabold leading-tight tracking-tight">AI Interview Practice</h2>
+      <p className="truncate text-[13px] font-medium text-white/80">{[examType, language].filter(Boolean).join(' · ')}</p>
+    </div>
+  </header>
+));
+
+/**
+ * Start screen. The details scroll in the space that is left; the voice
+ * choice and Begin keep their full size at the bottom, always in view.
+ */
 export const InterviewIntro = memo(({ examType, starting, voicePref, onVoicePref, naturalPossible, onBegin }: InterviewIntroProps) => (
-  <div className="flex min-h-full flex-col items-center justify-center gap-6 px-5 py-8 text-center">
-    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
-      <Landmark className="h-10 w-10" />
-    </div>
-    <div className="max-w-md space-y-2">
-      <h3 className="font-display text-[24px] font-extrabold leading-tight text-slate-900">Ready for your interview?</h3>
-      <p className="text-[14px] leading-[1.55] text-slate-600">
-        The {examType || 'interview'} board asks one question at a time and scores each answer for accuracy, structure and relevance. Answer by typing or speaking. Turn your volume up.
-      </p>
-    </div>
-    <div className="w-full max-w-sm space-y-2 text-left">
-      <p className="text-[13px] font-bold text-slate-700">Interviewer voice</p>
-      <div role="radiogroup" aria-label="Interviewer voice" className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2">
-        {([
-          ['natural', 'Natural', naturalPossible ? 'Gemini neural voice' : 'Needs a Gemini key'],
-          ['device', 'Device', 'Best voice on this phone'],
-        ] as [VoicePreference, string, string][]).map(([value, label, note]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={voicePref === value}
-            onClick={() => onVoicePref(value)}
-            className={`min-w-0 rounded-2xl border px-3 py-2.5 text-left ${voicePref === value ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}
-          >
-            <span className="block text-[14px] font-bold text-slate-900">{label}</span>
-            <span className="block text-[13px] leading-snug text-slate-500">{note}</span>
-          </button>
-        ))}
+  <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9F6]">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+      <div className="mx-auto w-full max-w-md space-y-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600"><Landmark className="h-6 w-6" /></span>
+          <div className="min-w-0">
+            <h3 className="font-display text-[18px] font-extrabold leading-tight text-slate-900">Ready for your interview?</h3>
+            <p className="text-[14px] leading-snug text-slate-600">One question at a time. Type or speak your answer.</p>
+          </div>
+        </div>
+        <details className="rounded-2xl border border-slate-200 bg-white">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-[14px] font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+            Interview details <ChevronDown className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+          </summary>
+          <div className="max-h-40 space-y-2 overflow-y-auto border-t border-slate-100 px-4 py-3 text-[14px] leading-[1.5] text-slate-600">
+            {examType && <p className="break-words"><span className="font-semibold text-slate-900">Board: </span>{examType}</p>}
+            <p>Each answer is scored for accuracy, structure and relevance. Turn your volume up to hear the questions.</p>
+          </div>
+        </details>
       </div>
     </div>
-    <button
-      type="button"
-      onClick={onBegin}
-      disabled={starting}
-      className="flex w-full max-w-sm items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-6 py-4 text-[16px] font-bold text-white shadow-lg active:bg-indigo-700 disabled:opacity-70"
-    >
-      {starting ? 'Starting…' : 'Begin interview'}
-    </button>
+    <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-3" data-testid="interview-actions">
+      {/* On a phone held sideways the button sits beside the choices, so both stay in view. */}
+      <div className="mx-auto grid w-full max-w-md gap-3 [@media(max-height:500px)]:max-w-none [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:items-end">
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[13px] font-bold text-slate-700">Interviewer voice</p>
+          <div role="radiogroup" aria-label="Interviewer voice" className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
+            {([
+              ['natural', 'Natural', naturalPossible ? 'Gemini voice' : 'Needs Gemini key'],
+              ['device', 'Device', "Phone's voice"],
+            ] as [VoicePreference, string, string][]).map(([value, label, note]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={voicePref === value}
+                onClick={() => onVoicePref(value)}
+                className={`flex min-h-14 min-w-0 flex-col justify-center rounded-2xl border-2 px-3 py-1.5 text-left ${voicePref === value ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}
+              >
+                <span className="block text-[15px] font-bold leading-tight text-slate-900">{label}</span>
+                <span className="block text-[13px] leading-tight text-slate-500">{note}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onBegin}
+          disabled={starting}
+          className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-6 text-[17px] font-bold text-white shadow-lg active:bg-indigo-700 disabled:opacity-70"
+        >
+          <Mic className="h-5 w-5 shrink-0" aria-hidden="true" />{starting ? 'Starting…' : 'Begin interview'}
+        </button>
+      </div>
+    </div>
   </div>
 ));
 

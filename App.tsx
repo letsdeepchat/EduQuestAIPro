@@ -5,7 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import SetupScreen, { type SetupExtras } from './components/SetupScreen';
 import { readAttachments } from './services/lens';
 import { requestExamExit } from './services/examExit';
-import { getPaper, latestPaper, paperKey, preparedPaper, type CachedPaper } from './services/paperCache';
+import { getPaper, latestPaper, onCachedPaperChange, paperKey, papersOfTopic, practicePapers, type CachedPaper } from './services/paperCache';
 import { PaperChoiceSheet } from './components/exam/PaperChoiceSheet';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { ResearchSyllabusView } from './components/syllabus/ResearchSyllabusView';
@@ -22,7 +22,8 @@ import {
   recordQuizAttempt,
   safeGetItem,
   safeSetItem,
-  safeRemoveItem
+  safeRemoveItem,
+  loadAttemptHistoryFromStorage
 } from './services/storageService';
 import {
   signInWithGoogle,
@@ -53,9 +54,10 @@ import { matchScheduledSlot, type StudySlot } from './services/study/timetable';
 import { completeScheduledTask } from './services/study/tasks';
 import { readKeysRaw } from './services/storage/keyVault';
 import { loadCustomContext, saveCustomContext } from './services/customContext';
-import { preparePapers, slotTopic } from './services/paperPrep';
+import { BUFFER_SETS, keepPapersReady, pickSession, readySets } from './services/paperPrep';
+import { practiceOrder, recordTopicResult, slotQueue, syllabusProgress, upgradeProgress, openTopics } from './services/study/progression';
 import { onAlarmAction, syncAlarms, type AlarmAction } from './services/study/alarms';
-import { initSync, LAST_PREFS_KEY, type SyncEngine } from './services/sync/syncEngine';
+import { initSync, LAST_PREFS_KEY, noteCachedPaper, type SyncEngine } from './services/sync/syncEngine';
 import type { SyncedPrefs } from './services/sync/types';
 
 // Screens other than Home load on demand (each is preloaded once Home is drawn).
@@ -112,6 +114,16 @@ const MAX_CUSTOM_CONTEXT = 12000;
 const readLastPrefs = (): SyncedPrefs | null => {
   try { return JSON.parse(safeGetItem(LAST_PREFS_KEY) || 'null'); } catch { return null; }
 };
+
+/** Saved topic progress; older records get their topic name and exam from the attempt history. */
+const readTopicProgress = () => {
+  const { progress, error } = loadTopicProgressFromStorage();
+  return { progress: upgradeProgress(progress, loadAttemptHistoryFromStorage()), error };
+};
+
+/** The syllabus kept on this device for an exam setup, if any. */
+const savedSyllabus = (p: SyncedPrefs | null): SyllabusData | null =>
+  (p?.examType && getCachedSyllabus({ ...DEFAULT_PREFS, ...p, customContext: loadCustomContext(p.examType) || undefined }, { allowStale: true })?.data) || null;
 
 const DEFAULT_AI_CONFIG: AIConfig = { provider: 'google', model: 'gemini-3-flash-preview' };
 const DEFAULT_PREFS: UserPreferences = { language: 'English', className: '', examType: 'General' };
@@ -268,11 +280,23 @@ const App: React.FC = () => {
     initSync(change => {
       if (change?.switched) startAsNewStudent();
       listPaperSummaries().then(setLocalPapers).catch(() => {});
-      setTopicProgress(loadTopicProgressFromStorage().progress);
+      setTopicProgress(readTopicProgress().progress);
       setLastPrefs(readLastPrefs());
+      if (change?.syllabuses) onCourseRestored.current();
     }).then(e => { if (alive) setSyncEngine(e); }).catch(() => {});
     return () => { alive = false; };
   }, []);
+
+  /** A sign-in brought the student's course back: on a phone with nothing set up yet it opens at once, with no AI request. */
+  const onCourseRestored = useRef<() => void>(() => {});
+  onCourseRestored.current = () => {
+    const restored = readLastPrefs();
+    const keyless = !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
+    const nothingOpen = !syllabus && ((currentView === View.MODEL_SELECT && keyless) || (currentView === View.SETUP && !lastPrefs));
+    if (!restored || !nothingOpen || !savedSyllabus(restored)) return;
+    handleSetupComplete({ ...DEFAULT_PREFS, ...restored }, { restored: true });
+    if (keyless) setStorageNotice('Your syllabus, progress and saved papers are back. Add your AI key in Settings to write new papers.');
+  };
 
   // Any change to the study data: re-arm the alarms and schedule a batched push.
   useEffect(() => {
@@ -289,6 +313,12 @@ const App: React.FC = () => {
   }, []);
   const syncEngineRef = useRef<SyncEngine | null>(null);
   useEffect(() => { syncEngineRef.current = syncEngine; }, [syncEngine]);
+  // Practice and mock papers go into the backup when they are written or
+  // submitted; answers given during a test go with the next copy.
+  useEffect(() => onCachedPaperChange(c => {
+    noteCachedPaper(c);
+    if (!c.paper?.progress) syncEngineRef.current?.schedulePush();
+  }), []);
 
   // Signed-in state comes from the sync engine (services/sync). The old web-only
   // profile listener (a Firestore read and write on every start, plus a query of
@@ -364,7 +394,7 @@ const App: React.FC = () => {
     setCurrentView(View.SETUP);
   };
 
-  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean; stay?: boolean } & SetupExtras = {}) => {
+  const handleSetupComplete = async (userPrefs: UserPreferences, options: { refresh?: boolean; stay?: boolean; restored?: boolean } & SetupExtras = {}) => {
     setError(null);
     if (userPrefs.examType?.trim()) activateCourse(userPrefs);
     const requestId = ++researchRequest.current;
@@ -456,7 +486,8 @@ const App: React.FC = () => {
       setDetailsPending(false);
       // Switching course in the Study Plan stays there when its syllabus is saved.
       if (!options.stay) setCurrentView(View.DASHBOARD);
-      if (!cached.data.detailed || cached.stale) addDetails(cached.data);
+      // One that just came back from the backup spends no AI requests.
+      if (!options.restored && (!cached.data.detailed || cached.stale)) addDetails(cached.data);
       return;
     }
 
@@ -529,12 +560,17 @@ const App: React.FC = () => {
   const onPaperId = useCallback((id: string) => { lastPaperId.current = id; }, []);
   const [quizRun, setQuizRun] = useState(0);
 
-  const offerSaved = async (mode: 'mock' | 'practice', topicId: string | undefined, open: (p: CachedPaper | null) => void) => {
+  const offerSaved = async (topic: Topic | undefined, open: (p: CachedPaper | null) => void) => {
     const base = prefs || (lastPrefs ? { ...DEFAULT_PREFS, ...lastPrefs } : null);
-    const key = base ? paperKey(base, mode, topicId) : '';
-    const [saved, ready] = base
-      ? await Promise.all([latestPaper(key).catch(() => null), preparedPaper(key).catch(() => null)])
-      : [null, null];
+    let saved: CachedPaper | null = null;
+    let ready: CachedPaper | null = null;
+    if (base && topic) {
+      const own = papersOfTopic(await practicePapers(base).catch(() => []), topic);
+      saved = own.saved;
+      ready = own.ready[0] || null;
+    } else if (base) {
+      saved = await latestPaper(paperKey(base, 'mock')).catch(() => null);
+    }
     // A paper written ahead opens straight away; one the student left half-way is offered first.
     if (saved && (!ready || saved.progress)) setPaperChoice({ paper: saved, open: p => open(p || ready) });
     else open(ready);
@@ -561,10 +597,23 @@ const App: React.FC = () => {
   };
 
   const handleStartPractice = (topic: Topic, fromReminder = false) =>
-    offerSaved('practice', topic.id, cached => startPracticeWith(topic, fromReminder, cached));
+    offerSaved(topic, cached => startPracticeWith(topic, fromReminder, cached));
 
   const handleStartMock = (fromReminder = false) =>
-    offerSaved('mock', undefined, cached => startMockWith(fromReminder, cached));
+    offerSaved(undefined, cached => startMockWith(fromReminder, cached));
+
+  /** Opens the first of these topics with its half-done or ready paper: no choice to make, no wait. */
+  const picking = useRef(false);
+  const startNextOf = async (queue: Topic[], fromReminder: boolean) => {
+    if (picking.current || !prefs || !queue.length) return; // a double tap opens one paper
+    picking.current = true;
+    try {
+      const { topic, paper } = await pickSession(prefs, queue, topicProgress).catch(() => ({ topic: queue[0], paper: null }));
+      startPracticeWith(topic, fromReminder, paper);
+    } finally {
+      picking.current = false;
+    }
+  };
 
   /** A finished paper from this device, when no AI model answers. */
   const openSavedPaper = useCallback((paper: CachedPaper) => {
@@ -663,7 +712,7 @@ const App: React.FC = () => {
       return;
     }
     if (slot.mode === 'mock') { handleStartMock(fromReminder); return; }
-    handleStartPractice(slotTopic(slot, syllabus), fromReminder);
+    startNextOf(slotQueue(slot, syllabus, topicProgress, prefs.examType), fromReminder);
   };
 
   // A slot waiting for the syllabus (opened from a reminder on a cold start).
@@ -690,7 +739,7 @@ const App: React.FC = () => {
   useEffect(() => {
     setIsStorageLoading(true);
     try {
-      const { progress, error: storageErr } = loadTopicProgressFromStorage();
+      const { progress, error: storageErr } = readTopicProgress();
       setTopicProgress(progress);
       if (storageErr) {
         setStorageNotice(storageErr);
@@ -713,7 +762,8 @@ const App: React.FC = () => {
           .filter(([, key]) => typeof key === 'string' && key)
           .map(([provider, key]) => ({ provider: provider as any, key: key as string, status: 'active' as const, usageCount: 0 }));
       } catch { /* ignore malformed storage */ }
-      if (!hasAnyStoredKey(savedKeyEntries, savedIgnore === 'true')) {
+      // A course that is already on the phone (restored from the backup) can be used without one.
+      if (!hasAnyStoredKey(savedKeyEntries, savedIgnore === 'true') && !savedSyllabus(readLastPrefs())) {
         setCurrentView(View.MODEL_SELECT);
       }
 
@@ -789,14 +839,7 @@ const App: React.FC = () => {
 
     // Update and persist topic mastery (synced with the state document)
     if (selectedTopic) {
-      const existing = topicProgress.find(p => p.topicId === selectedTopic.id);
-      const newProgress: TopicProgress = {
-        topicId: selectedTopic.id,
-        lastPracticed: Date.now(),
-        masteryLevel: existing ? Math.max(existing.masteryLevel, percentage) : percentage,
-        attempts: (existing?.attempts || 0) + 1
-      };
-      const updated = [...topicProgress.filter(p => p.topicId !== selectedTopic.id), newProgress];
+      const updated = recordTopicResult(topicProgress, selectedTopic, prefs?.examType, percentage);
       setTopicProgress(updated);
       saveTopicProgressToStorage(updated);
     }
@@ -903,7 +946,9 @@ const App: React.FC = () => {
   };
 
   // Until a key is added, AI Core setup is the only screen: no header navigation, logo stays put.
-  const setupLocked = currentView === View.MODEL_SELECT && !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
+  // Not when a course is already on the phone: its saved papers need no key.
+  const courseOnPhone = useMemo(() => !!syllabus || !!savedSyllabus(lastPrefs), [syllabus, lastPrefs]);
+  const setupLocked = currentView === View.MODEL_SELECT && !courseOnPhone && !hasAnyStoredKey(apiKeys, ignoreSystemKeys);
 
   const handleGoHome = () => {
     if (setupLocked) return;
@@ -954,7 +999,7 @@ const App: React.FC = () => {
           setCurrentView(View.SETUP);
           return true;
         case View.MODEL_SELECT:
-          if (hasAnyStoredKey(apiKeys, ignoreSystemKeys)) {
+          if (!setupLocked) {
             setCurrentView(syllabus ? View.DASHBOARD : View.SETUP);
             return true;
           }
@@ -964,7 +1009,7 @@ const App: React.FC = () => {
       }
     });
     return () => setBackButtonHandler(null);
-  }, [currentView, syllabus, apiKeys, ignoreSystemKeys, settingsPage, reviewFrom, isRevision]);
+  }, [currentView, syllabus, setupLocked, settingsPage, reviewFrom, isRevision]);
 
   const handleReviewStoredExam = async (listed: HistoryPaper) => {
     // Papers on this device are listed without questions: load this one now.
@@ -1004,29 +1049,52 @@ const App: React.FC = () => {
     () => (prefs ? findWeakConcepts(localPapers, { examType: prefs.examType }) : []),
     [localPapers, prefs?.examType]);
 
-  // Write the papers behind the next alarms, the mock test's first questions and
-  // the next practice set ahead of time, so they open at once. Never during a
-  // test or while something is loading; moving between other screens doesn't
-  // interrupt it (a cancelled request is a wasted one).
+  // Progress of this syllabus only, under its own topic ids.
+  const courseProgress = useMemo(() => syllabusProgress(syllabus, topicProgress, prefs?.examType), [syllabus, topicProgress, prefs?.examType]);
+  const nextTopic = useMemo(() => {
+    if (!syllabus) return null;
+    const topic = practiceOrder(syllabus, topicProgress, prefs?.examType)[0];
+    return topic ? { topic, allDone: openTopics(syllabus, topicProgress, prefs?.examType).length === 0 } : null;
+  }, [syllabus, topicProgress, prefs?.examType]);
+
+  // Keep five practice sets for the next topics, the papers behind the next
+  // alarms and the mock test's first questions ready (services/paperPrep).
+  // Not while a paper is being written or something is loading; a set that is
+  // already whole needs no AI, so its replacement is written while it is taken.
+  // Moving between other screens doesn't interrupt it (a cancelled request is a wasted one).
+  const takingWholePaper = currentView === View.QUIZ && !!quizCached?.complete;
   const canPrepare = !isStorageLoading && !detailsPending
-    && ![View.QUIZ, View.REVISION, View.LOADING, View.INTERVIEW, View.LENS, View.MODEL_SELECT].includes(currentView);
+    && (takingWholePaper || ![View.QUIZ, View.REVISION, View.LOADING, View.INTERVIEW, View.LENS, View.MODEL_SELECT].includes(currentView));
   const slotsKey = useMemo(() => JSON.stringify(study.slots.map(s => [s.id, s.updatedAt])), [study.slots]);
   const prepareInput = useRef({ slots: study.slots, progress: topicProgress, weak: weakConcepts });
   prepareInput.current = { slots: study.slots, progress: topicProgress, weak: weakConcepts };
+  const papersReady = useRef<ReturnType<typeof keepPapersReady> | null>(null);
   useEffect(() => {
     if (!canPrepare || !hasAnyStoredKey(apiKeys, ignoreSystemKeys)) return;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => {
-      if (navigator.onLine === false) return;
-      const forPrefs: UserPreferences | null = prefs || (lastPrefs?.examType ? {
-        ...DEFAULT_PREFS, ...lastPrefs, customContext: loadCustomContext(lastPrefs.examType) || undefined,
-        aiConfig: aiConfig || undefined, apiKeys, ignoreSystemKeys, aiPriority: loadAIPriority(),
-      } : null);
-      const forSyllabus = syllabus || (forPrefs && getCachedSyllabus(forPrefs, { allowStale: true })?.data);
-      if (forPrefs && forSyllabus) preparePapers({ prefs: forPrefs, syllabus: forSyllabus, ...prepareInput.current, signal: ctrl.signal });
-    }, 3000);
-    return () => { clearTimeout(t); ctrl.abort(); };
-  }, [canPrepare, syllabus, prefs, lastPrefs, apiKeys, ignoreSystemKeys, slotsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    const forPrefs: UserPreferences | null = prefs || (lastPrefs?.examType ? {
+      ...DEFAULT_PREFS, ...lastPrefs, customContext: loadCustomContext(lastPrefs.examType) || undefined,
+      aiConfig: aiConfig || undefined, apiKeys, ignoreSystemKeys, aiPriority: loadAIPriority(),
+    } : null);
+    const forSyllabus = syllabus || savedSyllabus(lastPrefs);
+    if (!forPrefs || !forSyllabus) return;
+    const keeper = keepPapersReady(() => ({ prefs: forPrefs, syllabus: forSyllabus, ...prepareInput.current }));
+    papersReady.current = keeper;
+    const t = setTimeout(keeper.kick, 1500);
+    return () => { clearTimeout(t); keeper.stop(); papersReady.current = null; };
+  }, [canPrepare, syllabus, prefs, lastPrefs, apiKeys, ignoreSystemKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A set was opened, a topic completed, an alarm changed: top up.
+  useEffect(() => { papersReady.current?.kick(); }, [quizRun, topicProgress, slotsKey]);
+
+  /** Sets ready to open with no connection, for the syllabus screen. */
+  const [readyCount, setReadyCount] = useState(0);
+  useEffect(() => {
+    if (!prefs || !syllabus || currentView !== View.DASHBOARD) return;
+    let alive = true;
+    const count = () => { readySets(prefs, syllabus, topicProgress).then(n => { if (alive) setReadyCount(n); }).catch(() => {}); };
+    count();
+    const off = onCachedPaperChange(() => setTimeout(count, 300)); // once it is stored
+    return () => { alive = false; off(); };
+  }, [prefs, syllabus, topicProgress, currentView]);
 
   const pastPaperCount = useMemo(
     () => (prefs ? localPapers.filter(p => p.examType.toLowerCase() === prefs.examType.toLowerCase()).length : 0),
@@ -1136,7 +1204,8 @@ const App: React.FC = () => {
             <ResearchSyllabusView
               syllabus={syllabus}
               prefs={prefs}
-              topicProgress={topicProgress}
+              topicProgress={courseProgress}
+              nextUp={nextTopic ? { ...nextTopic, ready: Math.min(readyCount, BUFFER_SETS), target: BUFFER_SETS, onStart: () => startNextOf(practiceOrder(syllabus, topicProgress, prefs.examType), false) } : undefined}
               researchedAt={researchedAt}
               onStartPractice={t => handleStartPractice(t)}
               onStartMock={() => handleStartMock()}

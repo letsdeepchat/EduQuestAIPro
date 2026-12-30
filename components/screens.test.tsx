@@ -77,9 +77,9 @@ describe('AI Interview screen', () => {
       .mockResolvedValueOnce(JSON.stringify({ feedback: null, remark: 'Good morning.', question: 'Please introduce yourself.', topic: 'Background', guidance: '', closing: false }))
       .mockResolvedValueOnce(JSON.stringify({ feedback: { score: 68, summary: 'Clear start.', strengths: ['Concise'], improve: ['Add a public-service link'] }, remark: 'Thank you.', question: 'Why the IAS?', topic: 'Motivation', guidance: '', closing: false }));
     render(<InterviewSession prefs={prefs} onBack={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Record your answer' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Replay the question' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Send response' })).toBeDisabled();
+    // Start screen: only the voice choice and Begin; the answer bar comes with the first question.
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Record your answer' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Begin interview/ }));
     expect(await screen.findByText('Please introduce yourself.')).toBeInTheDocument();
     expect(screen.getByText('Background')).toBeInTheDocument();

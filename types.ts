@@ -31,6 +31,9 @@ export interface AIConfig {
 
 export interface TopicProgress {
   topicId: string;
+  /** The topic's name and exam: ids repeat between exams (services/study/progression). Absent in older records. */
+  topicName?: string;
+  examType?: string;
   lastPracticed: number;
   masteryLevel: number; // 0-100
   attempts: number;

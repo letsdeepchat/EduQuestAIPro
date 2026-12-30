@@ -11,9 +11,11 @@
  * - Runs after the first screen is drawn, never in the way of start-up.
  */
 import { AI_KEYS_KEY, LENS_LAST_KEY, SCHEMA_KEY, isAppKey, isTempKey } from './keys';
+import { loadAttemptHistoryFromStorage, loadTopicProgressFromStorage, saveTopicProgressToStorage } from '../storageService';
+import { upgradeProgress } from '../study/progression';
 import { listPaperSummaries, rewriteBackups, saveBackup, saveLocalPaper, type LocalExamPaper } from '../localHistory';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 const LEGACY_PAPERS_KEY = 'edu_quest_papers';
 
@@ -68,6 +70,14 @@ export const MIGRATIONS: Migration[] = [
       const { [AI_KEYS_KEY]: _secret, ...rest } = ls;
       return { ...(data as object), localStorage: rest };
     }),
+  },
+  {
+    to: 4,
+    what: 'Topic progress gets the topic name and exam, from the attempt history',
+    run: () => {
+      const { progress } = loadTopicProgressFromStorage();
+      if (progress.some(p => !p.topicName)) saveTopicProgressToStorage(upgradeProgress(progress, loadAttemptHistoryFromStorage()));
+    },
   },
 ];
 

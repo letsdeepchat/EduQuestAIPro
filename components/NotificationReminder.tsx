@@ -125,60 +125,55 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
   }
 
   return (
-    <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border-2 border-amber-400/40 rounded-3xl p-5 md:p-6 space-y-4 shadow-lg animate-in slide-in-from-top-4 duration-500">
-      
-      {/* Top Banner Alert Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-amber-300/30">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-amber-500 text-white shadow-md shadow-amber-500/20 shrink-0">
-            <Clock className="w-5 h-5 animate-pulse" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-black text-amber-950 tracking-tight">
-                Revision Alert: {staleTopics.length} Topic{staleTopics.length > 1 ? 's' : ''} Need Practice
-              </h3>
-              <span className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full text-[13px] font-black uppercase tracking-wider">
-                &gt; 48 Hours Inactive
-              </span>
-            </div>
-            <p className="text-xs text-amber-800/80 font-medium mt-0.5">
-              Spaced repetition prevents memory decay. Quick 3-minute practice restores retention to 100%.
-            </p>
-          </div>
-        </div>
+    <section aria-label="Revision alert" className="space-y-3 rounded-3xl border-2 border-amber-400/40 bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 p-4 sm:p-6">
 
-        <div className="flex items-center gap-2 self-end sm:self-auto">
-          {/* Notification Permission Button */}
-          {isNotificationSupported() && (
-            notificationPermission === 'granted' ? (
-              <button
-                onClick={handleTestPush}
-                title="Send test browser push notification"
-                className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
-              >
-                <BellRing className="w-3.5 h-3.5 text-amber-700" />
-                <span>Test Alert</span>
-              </button>
-            ) : (
-              <button
-                onClick={handleEnablePush}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span>Enable Push Alerts</span>
-              </button>
-            )
-          )}
-
-          <button
-            onClick={handleSnooze}
-            className="p-1.5 rounded-xl text-amber-700 hover:bg-amber-200/60 transition-colors"
-            title="Snooze for 24 hours"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      {/* Title and count; the snooze button has its own column */}
+      <div className="flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white">
+          <Clock className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[16px] font-black leading-tight text-amber-950">Revision Alert</h3>
+          <p className="mt-0.5 text-[14px] font-semibold leading-snug text-amber-900">
+            {staleTopics.length} topic{staleTopics.length > 1 ? 's need' : ' needs'} practice
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={handleSnooze}
+          aria-label="Snooze for 24 hours"
+          title="Snooze for 24 hours"
+          className="-mr-2 -mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-amber-700 active:bg-amber-200/60"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Status and reminder button: two slots that wrap onto their own rows when space is short */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-300/30 pb-3">
+        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-[13px] font-bold text-amber-900">
+          48h+ inactive
+        </span>
+        {isNotificationSupported() && (
+          notificationPermission === 'granted' ? (
+            <button
+              type="button"
+              onClick={handleTestPush}
+              title="Send a test reminder"
+              className="ml-auto flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-100 px-4 text-[13px] font-bold text-amber-900 active:bg-amber-200"
+            >
+              <BellRing className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />Test alert
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleEnablePush}
+              className="ml-auto flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#B45309] px-4 text-[13px] font-bold text-white active:bg-[#92400E]"
+            >
+              <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />Enable alerts
+            </button>
+          )
+        )}
       </div>
 
       {/* Push Status Toast Feedback */}
@@ -195,14 +190,14 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
           return (
             <div 
               key={topic.id} 
-              className="bg-white/90 rounded-2xl p-4 border border-amber-200 shadow-sm flex flex-col justify-between space-y-3 hover:shadow-md transition-all"
+              className="flex min-w-0 flex-col justify-between space-y-3 rounded-2xl border border-amber-200 bg-white/90 p-4 shadow-sm"
             >
-              <div>
-                <div className="flex items-center justify-between text-[13px] font-bold text-amber-700 uppercase tracking-wider mb-1">
-                  <span>{topic.section || 'Syllabus Topic'}</span>
-                  <span className="text-rose-600 font-black">{formattedTimeAgo}</span>
+              <div className="min-w-0">
+                <div className="mb-1 flex items-baseline justify-between gap-3 text-[13px] font-bold text-amber-700">
+                  <span className="min-w-0 truncate">{topic.section || 'Syllabus topic'}</span>
+                  <span className="shrink-0 whitespace-nowrap text-rose-600">{formattedTimeAgo}</span>
                 </div>
-                <h4 className="font-black text-gray-900 text-sm line-clamp-1">
+                <h4 className="line-clamp-2 break-words text-[15px] font-bold leading-snug text-gray-900">
                   {topic.name}
                 </h4>
                 <div className="flex items-center gap-2 mt-2">
@@ -221,8 +216,9 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
               </div>
 
               <button
+                type="button"
                 onClick={() => onStartPractice(topic)}
-                className="w-full py-2 bg-[#B45309] hover:bg-[#92400E] active:scale-95 text-white rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm shadow-amber-500/20"
+                className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-[#B45309] text-[14px] font-bold text-white active:bg-[#92400E]"
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>Review Now</span>
@@ -233,6 +229,6 @@ export const NotificationReminder: React.FC<NotificationReminderProps> = ({
         })}
       </div>
 
-    </div>
+    </section>
   );
 };

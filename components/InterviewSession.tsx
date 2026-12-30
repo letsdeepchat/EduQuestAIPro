@@ -10,7 +10,7 @@ import { transcribeAnswer } from '../services/transcribe';
 import { useWakeLock } from '../lib/wakeLock';
 import type { RecorderState } from './interview/RecorderPanel';
 import {
-  BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewOver, InterviewStatus, ThinkingBubble,
+  BoardMessage, CandidateMessage, InterviewComposer, InterviewError, InterviewHeader, InterviewIntro, InterviewLobbyHeader, InterviewOver, InterviewStatus, ThinkingBubble,
 } from './interview/InterviewCards';
 
 interface InterviewSessionProps {
@@ -308,8 +308,8 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
   }, [input]);
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-10rem)] min-h-[26rem] w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl supports-[height:100dvh]:h-[calc(100dvh-10rem)]">
-      <InterviewHeader
+    <div className={`mx-auto flex h-[calc(100vh-10rem)] ${started ? 'min-h-[26rem]' : 'min-h-[14rem]'} w-full min-w-0 max-w-3xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl supports-[height:100dvh]:h-[calc(100dvh-10rem)]`}>
+      {started ? <InterviewHeader
         examType={prefs.examType}
         language={prefs.language}
         voiceState={voiceState}
@@ -319,7 +319,7 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         onBack={leave}
         onWave={onWave}
         onToggleMute={toggleMute}
-      />
+      /> : <InterviewLobbyHeader examType={prefs.examType} language={prefs.language} onBack={leave} />}
       {started && (
         <InterviewStatus
           voiceState={voiceState}
@@ -332,17 +332,17 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
         />
       )}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#FAF9F6] px-3 py-4 sm:px-5">
-        {!started ? (
-          <InterviewIntro
-            examType={prefs.examType}
-            starting={thinking}
-            voicePref={voicePref}
-            onVoicePref={chooseVoice}
-            naturalPossible={!!geminiKey}
-            onBegin={begin}
-          />
-        ) : (
+      {!started ? (
+        <InterviewIntro
+          examType={prefs.examType}
+          starting={thinking}
+          voicePref={voicePref}
+          onVoicePref={chooseVoice}
+          naturalPossible={!!geminiKey}
+          onBegin={begin}
+        />
+      ) : (
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#FAF9F6] px-3 py-4 sm:px-5">
           <div className="flex min-w-0 flex-col gap-4">
             {entries.map((e, i) => e.role === 'board'
               ? <BoardMessage key={i} turn={e.turn} speaking={speakingIndex === i && voiceState === 'speaking'} onReplay={() => { voice.unlock(); say(spokenText(e.turn), i, false); }} />
@@ -350,10 +350,10 @@ const InterviewSession: React.FC<InterviewSessionProps> = ({ prefs, onBack }) =>
             {thinking && <ThinkingBubble />}
             {error && <InterviewError text={error.text} onRetry={error.retry} />}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {over ? <InterviewOver average={average} answered={answered} onAgain={again} onLeave={leave} /> : <InterviewComposer
+      {!started ? null : over ? <InterviewOver average={average} answered={answered} onAgain={again} onLeave={leave} /> : <InterviewComposer
         ref={inputRef}
         value={input}
         onChange={onType}

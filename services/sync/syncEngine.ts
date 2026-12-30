@@ -8,8 +8,12 @@
  * sign-in it reads one small state document, then only the mistake buckets
  * and papers that changed elsewhere. After "Clear storage" the student signs
  * in again and everything comes back: profile, exam setup, history, mistakes,
- * timetable (alarms are re-armed), streaks and badges. AI keys never leave the
- * device.
+ * timetable (alarms are re-armed), streaks and badges, and the library: course
+ * syllabuses and every generated practice or mock paper, those written ahead
+ * included (pushLibrary, mergeLibrary). AI keys never leave the device.
+ *
+ * The library is a separate step after everything else: whatever goes wrong
+ * with it, the rest of the backup is already done.
  *
  * Free-tier budget (Firestore Spark: 50k reads, 20k writes a day): a typical
  * study day is about 5 reads and 15-20 writes per student, so roughly 1,000
@@ -27,8 +31,12 @@ import type { StudySlot } from '../study/timetable';
 import type { PlanTask } from '../study/tasks';
 import { emptyGame, getGame, mergeGame } from '../study/gamification';
 import type { AttemptRecord, TopicProgress } from '../../types';
+import { withLimit } from '../../lib/async';
+import { cachedPaperIds, deletePaper, getPaper, savePaper, type CachedPaper, type PaperChange } from '../paperCache';
+import { joinProgress, progressKey, upgradeProgress } from '../study/progression';
+import { restoreSyllabus, syllabusBackups } from '../syllabus';
 import { clearLastStudent } from './lastStudent';
-import type { CloudUser, RemoteState, SyncBackend, SyncedPrefs } from './types';
+import { LIBRARY_SCHEMA, type CloudUser, type LibraryCommit, type RemoteState, type SyncBackend, type SyncedPrefs } from './types';
 
 export const LAST_PREFS_KEY = 'edu_quest_last_prefs';
 const META_KEY = 'eq_sync_meta_v1';
@@ -36,7 +44,7 @@ const TOPIC_PROGRESS_KEY = 'topic_progress';
 const ATTEMPTS_KEY = 'edu_quest_history';
 
 export const BUDGET = {
-  commitsPerDay: 60,
+  commitsPerDay: 80,
   writesPerDay: 400,
   readsPerDay: 300,
   minPushGapMs: 60_000,
@@ -45,6 +53,10 @@ export const BUDGET = {
   resumePullMs: 30 * 60_000,
   papersPerCommit: 10,
   papersPerRestore: 60,
+  /** Generated papers and syllabuses in one commit. */
+  setsPerCommit: 10,
+  /** A cloud request that hasn't answered by now is given up and tried again later. */
+  requestMs: 45_000,
 };
 
 interface SyncMeta {
@@ -61,11 +73,13 @@ interface SyncMeta {
   lastPullAt: number;
   /** Bucket revs this device has merged. */
   bucketRevs: Record<string, number>;
+  /** Generated papers and syllabuses the cloud and this device agree on: id -> time. */
+  lib: { sets: Record<string, number>; syllabuses: Record<string, number> };
   usage: { day: string; reads: number; writes: number; commits: number };
 }
 
 /** `switched`: a different account signed in, so the last student's data was cleared. */
-export type RestoreHandler = (change?: { switched: boolean }) => void;
+export type RestoreHandler = (change?: { switched: boolean; syllabuses?: number }) => void;
 
 export type SyncPhase = 'disabled' | 'signed-out' | 'idle' | 'syncing' | 'error' | 'over-budget';
 
@@ -76,7 +90,9 @@ export interface SyncStatus {
   pending: number;
   error?: string;
   /** Set right after a sign-in brought data back. */
-  restored?: { papers: number; mistakes: number; slots: number };
+  restored?: { papers: number; mistakes: number; slots: number; sets?: number; syllabuses?: number };
+  /** The library can't be backed up (the rest is). */
+  libraryError?: string;
   usage: SyncMeta['usage'];
   /** True once the backend reported whether someone is signed in (or there is no backend). */
   authReady?: boolean;
@@ -96,6 +112,7 @@ function loadMeta(): SyncMeta {
     lastPushAt: meta.lastPushAt || 0,
     lastPullAt: meta.lastPullAt || 0,
     bucketRevs: meta.bucketRevs || {},
+    lib: { sets: meta.lib?.sets || {}, syllabuses: meta.lib?.syllabuses || {} },
     usage,
   };
 }
@@ -118,13 +135,9 @@ const newerWins = <T extends { updatedAt: number }>(a: Record<string, T>, b: Rec
 export function mergeTopicProgress(a: TopicProgress[], b: TopicProgress[]): TopicProgress[] {
   const by = new Map<string, TopicProgress>();
   [...a, ...b].forEach(p => {
-    const cur = by.get(p.topicId);
-    by.set(p.topicId, cur ? {
-      topicId: p.topicId,
-      masteryLevel: Math.max(cur.masteryLevel, p.masteryLevel),
-      lastPracticed: Math.max(cur.lastPracticed, p.lastPracticed),
-      attempts: Math.max(cur.attempts, p.attempts),
-    } : p);
+    const key = progressKey(p); // exam and topic name; the id alone for older records
+    const cur = by.get(key);
+    by.set(key, cur ? joinProgress(cur, p) : p);
   });
   return [...by.values()];
 }
@@ -137,6 +150,42 @@ export function mergeAttempts(a: AttemptRecord[], b: AttemptRecord[]): AttemptRe
 
 const stable = (v: unknown) => JSON.stringify(v);
 
+// ------------------------------------------------------------------ library
+
+/** Dirty keys of the library: c:<paper id> saved, x:<paper id> removed, y:<syllabus id>. */
+const isLibKey = (k: string) => /^[cxy]:/.test(k);
+
+/** A generated paper was saved or removed on this device: remember it for the backup. */
+export function noteCachedPaper({ id, kind }: PaperChange): void {
+  if (kind === 'saved') { markDirty(`c:${id}`); return; }
+  clearDirty([`c:${id}`]);
+  if (loadMeta().lib.sets[id]) markDirty(`x:${id}`); // only what the cloud has needs removing there
+}
+
+/** A paper from the backup, checked; fields an older or newer version left out are filled in. null: unusable. */
+export function readBackedUpPaper(raw: unknown): CachedPaper | null {
+  const p = raw as (Partial<CachedPaper> & { ownerUid?: string; schema?: number }) | null;
+  if (!p || typeof p.id !== 'string' || typeof p.key !== 'string' || !Array.isArray(p.questions)) return null;
+  const { ownerUid: _owner, schema: _schema, ...paper } = p;
+  const questions = p.questions.filter(q => q && typeof q.id === 'string' && Array.isArray(q.options) && typeof q.correctAnswer === 'number');
+  if (!questions.length) return null;
+  const sections = Array.isArray(p.sections) && p.sections.length ? p.sections : [{ name: questions[0].section || '', planned: questions.length }];
+  return {
+    ...paper,
+    id: p.id, key: p.key, questions, sections,
+    title: p.title || 'Practice paper',
+    mode: p.mode === 'mock' ? 'mock' : 'practice',
+    durationSeconds: Number(p.durationSeconds) || questions.length * 90,
+    complete: p.complete ?? questions.length >= sections.reduce((n, s) => n + s.planned, 0),
+    createdAt: Number(p.createdAt) || Date.now(),
+    updatedAt: Number(p.updatedAt) || Number(p.createdAt) || 1,
+    attempts: Number(p.attempts) || 0,
+  };
+}
+
+const codeOf = (e: any) => String(e?.code || e?.message || e);
+const isTemporary = (e: any) => /unavailable|network|offline|deadline|resource-exhausted/.test(codeOf(e));
+
 // ------------------------------------------------------------------ engine
 
 export class SyncEngine {
@@ -146,6 +195,9 @@ export class SyncEngine {
   private running: Promise<void> | null = null;
   private unsubAuth: (() => void) | null = null;
   private onRestore: RestoreHandler | null = null;
+  /** This session the cloud refuses the library, or a newer app version wrote it: nothing is sent. */
+  private libraryClosed = false;
+  private offOnline = () => {};
 
   constructor(private backend: SyncBackend | null) {
     const meta = loadMeta();
@@ -169,8 +221,19 @@ export class SyncEngine {
     return () => { this.listeners.delete(fn); };
   }
 
+  /** What the next push would send. */
+  private pendingKeys(): string[] {
+    const dirty = getDirty();
+    return this.libraryClosed || !this.backend?.commitLibrary ? dirty.filter(k => !isLibKey(k)) : dirty;
+  }
+
+  private online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  /** A cloud request with a time limit: offline, Firestore would wait for ever. */
+  private net = <T>(work: Promise<T>): Promise<T> => withLimit(work, BUDGET.requestMs, 'unavailable: the cloud did not answer');
+
   private set(patch: Partial<SyncStatus>) {
-    this.status = { ...this.status, pending: getDirty().length, ...patch };
+    this.status = { ...this.status, pending: this.pendingKeys().length, ...patch };
     this.listeners.forEach(fn => fn(this.status));
   }
 
@@ -190,10 +253,15 @@ export class SyncEngine {
         .catch(() => {});
     });
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
+      const onVisibility = () => {
         if (document.visibilityState === 'hidden') this.flush();
         else if (Date.now() - loadMeta().lastPullAt > BUDGET.resumePullMs) this.pull().catch(() => {});
-      });
+      };
+      // Back online: read what this device missed, then send what waited.
+      const onOnline = () => { this.pull().then(() => { if (this.pendingKeys().length) this.schedulePush(3000); }).catch(() => {}); };
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('online', onOnline);
+      this.offOnline = () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('online', onOnline); };
     }
   }
 
@@ -212,9 +280,19 @@ export class SyncEngine {
       saveMeta(meta);
       return;
     }
+    this.libraryClosed = false;
     if (meta.boundUid) {
-      await clearLastStudent();
+      const unsent = new Set(getDirty());
       clearAccountData();
+      await clearLastStudent();
+      // The last student's generated papers: those safe in their backup leave
+      // the phone. Any others stay, but never go into the new account.
+      const kept: Record<string, number> = {};
+      for (const id of await cachedPaperIds() || []) {
+        if (meta.lib.sets[id] && !unsent.has(`c:${id}`)) await deletePaper(id, { silent: true });
+        else kept[id] = 1;
+      }
+      meta.lib = { sets: kept, syllabuses: Object.fromEntries(syllabusBackups().map(s => [s.id, s.at])) };
       await clearLocalPapers();
       [TOPIC_PROGRESS_KEY, ATTEMPTS_KEY, LAST_PREFS_KEY].forEach(k => { try { localStorage.removeItem(k); } catch { /* */ } });
       meta.bucketRevs = {};
@@ -233,6 +311,7 @@ export class SyncEngine {
   stop() {
     this.unsubAuth?.();
     this.unsubAuth = null;
+    this.offOnline();
     if (this.timer) clearTimeout(this.timer);
   }
 
@@ -302,22 +381,26 @@ export class SyncEngine {
   /** Push now if allowed (app going to the background, sign-out). */
   async flush() {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.status.user && getDirty().length) await this.push(true).catch(() => {});
+    if (this.status.user && this.pendingKeys().length) await this.push(true).catch(() => {});
   }
 
   async push(force = false): Promise<void> {
-    if (!this.backend || !this.status.user) return;
+    if (!this.backend || !this.status.user || !this.online()) return; // offline: 'online' sends it
     if (this.running) { await this.running; }
-    const dirty = getDirty();
+    const dirty = this.pendingKeys();
     if (!dirty.length) return;
     const meta = loadMeta();
     const gap = Date.now() - meta.lastPushAt;
     if (!force && gap < BUDGET.minPushGapMs) { this.schedulePush(BUDGET.minPushGapMs - gap + 500); return; }
-    this.running = this.doPush(dirty).finally(() => { this.running = null; });
+    this.running = this.doPush(dirty.filter(k => !isLibKey(k)))
+      .then(sent => (sent ? this.pushLibrary(dirty.filter(isLibKey)) : undefined))
+      .finally(() => { this.running = null; });
     return this.running;
   }
 
-  private async doPush(dirty: string[]) {
+  /** False when it failed: the library then waits too. */
+  private async doPush(dirty: string[]): Promise<boolean> {
+    if (!dirty.length) return true;
     const uid = this.status.user!.uid;
     const meta = loadMeta();
     const buckets = [...new Set(dirty.filter(k => k.startsWith('m:')).map(k => +k.slice(2)))];
@@ -333,7 +416,7 @@ export class SyncEngine {
     buckets.forEach(b => { meta.bucketRevs[b] = now; });
     const state = this.localState(meta, local, now);
     const writes = 1 + buckets.length + papers.length;
-    if (!this.spend('commits', 1) || !this.spend('writes', writes)) return;
+    if (!this.spend('commits', 1) || !this.spend('writes', writes)) return false;
 
     this.set({ phase: 'syncing', error: undefined });
     const finish = (pushedPapers: string[]) => {
@@ -344,22 +427,23 @@ export class SyncEngine {
       // Papers beyond this commit's limit stay dirty for the next one.
       clearDirty(dirty.filter(k => !k.startsWith('p:') || pushedPapers.includes(k.slice(2))));
       this.set({ phase: 'idle', lastSyncAt: now });
-      if (getDirty().length) this.schedulePush(BUDGET.minPushGapMs);
+      if (this.pendingKeys().length) this.schedulePush(BUDGET.minPushGapMs);
     };
     try {
-      await this.backend!.commit(uid, { state, buckets: bucketItems, papers });
+      await this.net(this.backend!.commit(uid, { state, buckets: bucketItems, papers }));
       finish(paperIds);
+      return true;
     } catch (e: any) {
       const code = String(e?.code || e?.message || e);
       const retryable = code.includes('unavailable') || code.includes('network') || code.includes('offline') || code.includes('deadline');
-      if (retryable || !papers.length) { this.set({ phase: 'error', error: friendlyError(e) }); return; }
+      if (retryable || !papers.length) { this.set({ phase: 'error', error: friendlyError(e) }); return false; }
       // One bad paper (too large, odd data) must not block the rest: send the
       // small things first, then each paper on its own, and set aside any the
       // cloud refuses.
       try {
         const refused: string[] = [];
         for (const p of papers) {
-          try { await this.backend!.commit(uid, { papers: [p] }); } catch (pe) {
+          try { await this.net(this.backend!.commit(uid, { papers: [p] })); } catch (pe) {
             const pc = String((pe as any)?.code || pe);
             if (pc.includes('unavailable') || pc.includes('network')) throw pe;
             refused.push(p.id);
@@ -369,12 +453,128 @@ export class SyncEngine {
         m.rejected = [...new Set([...(m.rejected || []), ...refused])].slice(-100);
         saveMeta(m);
         // The paper index leaves out the refused ones, so other devices don't look for them.
-        await this.backend!.commit(uid, { state: this.localState({ ...m, bucketRevs: state.bucketRevs }, local, now), buckets: bucketItems });
+        await this.net(this.backend!.commit(uid, { state: this.localState({ ...m, bucketRevs: state.bucketRevs }, local, now), buckets: bucketItems }));
         finish(paperIds);
+        return true;
       } catch (e2) {
         this.set({ phase: 'error', error: friendlyError(e2) });
+        return false;
       }
     }
+  }
+
+  /** Sends changed syllabuses and generated papers. Never throws; what failed stays marked for the next push. */
+  private async pushLibrary(dirty: string[]): Promise<void> {
+    if (!dirty.length || !this.backend?.commitLibrary || this.libraryClosed) return;
+    const uid = this.status.user?.uid;
+    if (!uid) return;
+    const pick = (kind: string, max: number) => dirty.filter(k => k.startsWith(`${kind}:`)).slice(0, max).map(k => k.slice(2));
+    const setIds = pick('c', BUDGET.setsPerCommit);
+    const sylIds = pick('y', BUDGET.setsPerCommit);
+    const removedSets = pick('x', 100);
+    const sets = (await Promise.all(setIds.map(id => getPaper(id)))).filter((p): p is CachedPaper => !!p);
+    const syllabuses = syllabusBackups().filter(s => sylIds.includes(s.id));
+    const keys = [...setIds.map(id => `c:${id}`), ...sylIds.map(id => `y:${id}`), ...removedSets.map(id => `x:${id}`)];
+    const count = sets.length + syllabuses.length + removedSets.length;
+    if (!count) { clearDirty(keys); this.set({}); return; } // changed and gone again
+    if (!this.spend('commits', 1) || !this.spend('writes', count + 1)) return;
+
+    /** Marks these as agreed with the cloud. A paper changed while it was sent stays marked. */
+    const agree = async (c: LibraryCommit) => {
+      const meta = loadMeta();
+      c.sets.forEach(p => { meta.lib.sets[p.id] = p.updatedAt; });
+      c.syllabuses.forEach(s => { meta.lib.syllabuses[s.id] = s.at; });
+      c.removedSets.forEach(id => { delete meta.lib.sets[id]; });
+      meta.lastPushAt = Date.now();
+      saveMeta(meta);
+      const now = new Map((await Promise.all(c.sets.map(p => getPaper(p.id)))).map(p => [p?.id, p?.updatedAt]));
+      clearDirty([
+        ...c.sets.filter(p => now.get(p.id) === p.updatedAt).map(p => `c:${p.id}`),
+        ...c.syllabuses.map(s => `y:${s.id}`), ...c.removedSets.map(id => `x:${id}`),
+      ]);
+    };
+    const change: LibraryCommit = { sets, syllabuses, removedSets };
+    const gone = keys.filter(k => (k[0] === 'c' && !sets.some(p => `c:${p.id}` === k)) || (k[0] === 'y' && !syllabuses.some(s => `y:${s.id}` === k)));
+    this.set({ phase: 'syncing' });
+    try {
+      try {
+        await this.net(this.backend.commitLibrary(uid, change));
+        await agree(change);
+      } catch (e) {
+        if (isTemporary(e)) throw e;
+        // One document the cloud refuses must not hold back the others.
+        const none = { sets: [], syllabuses: [], removedSets: [] };
+        const single: LibraryCommit[] = [
+          ...syllabuses.map(s => ({ ...none, syllabuses: [s] })), ...sets.map(p => ({ ...none, sets: [p] })),
+          ...(removedSets.length ? [{ ...none, removedSets }] : []),
+        ];
+        const refused: LibraryCommit[] = [];
+        for (const one of single) {
+          try { await this.net(this.backend.commitLibrary(uid, one)); await agree(one); } catch (e1) {
+            if (isTemporary(e1)) throw e1;
+            refused.push(one);
+          }
+        }
+        if (refused.length === single.length && codeOf(e).includes('permission')) throw e; // not this document: all of them
+        for (const one of refused) await agree(one); // set aside until it changes
+      }
+      clearDirty(gone);
+      this.set({ phase: 'idle', lastSyncAt: Date.now(), libraryError: undefined });
+      if (this.pendingKeys().length) this.schedulePush(BUDGET.minPushGapMs);
+    } catch (e) {
+      if (!isTemporary(e)) this.libraryClosed = true;
+      console.warn('Syllabuses and practice papers were not backed up:', e);
+      this.set({ phase: 'idle', libraryError: isTemporary(e) ? undefined : friendlyError(e) });
+    }
+  }
+
+  /** Brings back syllabuses and generated papers this device lacks or has an older copy of. Never throws. */
+  private async mergeLibrary(uid: string): Promise<{ sets: number; syllabuses: number }> {
+    const got = { sets: 0, syllabuses: 0 };
+    if (!this.backend?.pullLibrary || !this.spend('reads', 1)) return got;
+    try {
+      const remote = await this.net(this.backend.pullLibrary(uid));
+      const remoteSets = remote?.sets || {};
+      const remoteSyl = remote?.syllabuses || {};
+      this.libraryClosed = Number(remote?.schema || 0) > LIBRARY_SCHEMA; // read what we can, change nothing
+      const meta = loadMeta();
+      const time = (e?: { t?: number }) => Number(e?.t) || 0;
+
+      const localSyl = new Map(syllabusBackups().map(s => [s.id, s.at]));
+      const needSyl = Object.keys(remoteSyl).filter(id => time(remoteSyl[id]) > (localSyl.get(id) || 0))
+        .sort((a, b) => time(remoteSyl[b]) - time(remoteSyl[a])).slice(0, 30);
+      if (needSyl.length && this.spend('reads', needSyl.length)) {
+        for (const raw of await this.net(this.backend.pullSyllabuses!(uid, needSyl))) if (restoreSyllabus(raw)) got.syllabuses++;
+        needSyl.forEach(id => { meta.lib.syllabuses[id] = time(remoteSyl[id]); });
+      }
+      localSyl.forEach((at, id) => { if (at > Math.max(time(remoteSyl[id]), meta.lib.syllabuses[id] || 0)) markDirty(`y:${id}`); });
+
+      const ids = await cachedPaperIds();
+      if (ids) { // null: the paper store can't be read just now
+        const local = new Set(ids);
+        const removed = new Set(getDirty().filter(k => k.startsWith('x:')).map(k => k.slice(2)));
+        const need = Object.keys(remoteSets)
+          .filter(id => !removed.has(id) && (!local.has(id) || time(remoteSets[id]) > (meta.lib.sets[id] || 0)))
+          .sort((a, b) => Number(!!remoteSets[b].ready) - Number(!!remoteSets[a].ready) || time(remoteSets[b]) - time(remoteSets[a]))
+          .slice(0, BUDGET.papersPerRestore);
+        if (need.length && this.spend('reads', need.length)) {
+          for (const raw of await this.net(this.backend.pullSets!(uid, need))) {
+            const paper = readBackedUpPaper(raw);
+            const here = paper && await getPaper(paper.id);
+            if (paper && (!here || paper.updatedAt > here.updatedAt)) { await savePaper(paper, { silent: true }); got.sets++; }
+          }
+          need.forEach(id => { meta.lib.sets[id] = time(remoteSets[id]); });
+        }
+        ids.forEach(id => { if (!remoteSets[id] && !meta.lib.sets[id]) markDirty(`c:${id}`); });
+      }
+      const after = loadMeta();
+      after.lib = meta.lib;
+      saveMeta(after);
+    } catch (e) {
+      console.warn('Syllabuses and practice papers were not read from the backup:', e);
+      if (!isTemporary(e)) { this.libraryClosed = true; this.set({ libraryError: friendlyError(e) }); }
+    }
+    return got;
   }
 
   /** The state document as this device sees it. */
@@ -402,7 +602,7 @@ export class SyncEngine {
   // ---------------------------------------------------------------- pull
 
   async pull(afterSignIn = false): Promise<void> {
-    if (!this.backend || !this.status.user) return;
+    if (!this.backend || !this.status.user || !this.online()) return;
     if (this.running) await this.running;
     this.running = this.doPull(afterSignIn).finally(() => { this.running = null; });
     return this.running;
@@ -413,7 +613,7 @@ export class SyncEngine {
     if (!this.spend('reads', 1)) return;
     this.set({ phase: 'syncing', error: undefined });
     try {
-      const remote = await this.backend!.pullState(uid);
+      const remote = await this.net(this.backend!.pullState(uid));
       const meta = loadMeta();
       meta.lastPullAt = Date.now();
       saveMeta(meta);
@@ -421,14 +621,16 @@ export class SyncEngine {
         // First sign-in with this account: upload everything on this device.
         markDirty('state', ...Array.from({ length: MISTAKE_BUCKETS }, (_, b) => `m:${b}`));
         (await listPaperSummaries()).slice(0, 200).forEach(p => markDirty(`p:${p.id}`));
+        await this.mergeLibrary(uid);
         this.set({ phase: 'idle' });
         this.schedulePush(1000);
         return;
       }
-      const restored = await this.mergeRemote(uid, remote, meta);
-      this.set({ phase: 'idle', lastSyncAt: Date.now(), restored: afterSignIn && (restored.papers || restored.mistakes || restored.slots) ? restored : undefined });
-      if (restored.papers || restored.mistakes || restored.slots || restored.other) this.onRestore?.();
-      if (getDirty().length) this.schedulePush(5000);
+      const restored = { ...await this.mergeRemote(uid, remote, meta), ...await this.mergeLibrary(uid) };
+      const any = restored.papers || restored.mistakes || restored.slots || restored.sets || restored.syllabuses;
+      this.set({ phase: 'idle', lastSyncAt: Date.now(), restored: afterSignIn && any ? restored : undefined });
+      if (any || restored.other) this.onRestore?.({ switched: false, syllabuses: restored.syllabuses });
+      if (this.pendingKeys().length) this.schedulePush(5000);
     } catch (e: any) {
       this.set({ phase: 'error', error: friendlyError(e) });
     }
@@ -459,12 +661,13 @@ export class SyncEngine {
     if (stable(game) !== stable(localGame)) { saveGame(game, { fromSync: true }); restored.other = true; }
     const settings = loadSettings();
     if (remote.settings && remote.settings.updatedAt > settings.updatedAt) { saveSettings(remote.settings, { fromSync: true }); restored.other = true; }
-    const progress = readJson<TopicProgress[]>(TOPIC_PROGRESS_KEY, []);
-    const mergedProgress = mergeTopicProgress(progress, remote.topicProgress || []);
-    if (stable(mergedProgress) !== stable(progress)) { safeSetItem(TOPIC_PROGRESS_KEY, JSON.stringify(mergedProgress)); restored.other = true; }
     const attempts = readJson<AttemptRecord[]>(ATTEMPTS_KEY, []);
     const mergedAttempts = mergeAttempts(attempts, remote.attempts || []);
     if (stable(mergedAttempts) !== stable(attempts)) { safeSetItem(ATTEMPTS_KEY, JSON.stringify(mergedAttempts)); restored.other = true; }
+    // After the attempts: they name the topics of records an older version wrote.
+    const progress = readJson<TopicProgress[]>(TOPIC_PROGRESS_KEY, []);
+    const mergedProgress = upgradeProgress(mergeTopicProgress(progress, remote.topicProgress || []), mergedAttempts);
+    if (stable(mergedProgress) !== stable(progress)) { safeSetItem(TOPIC_PROGRESS_KEY, JSON.stringify(mergedProgress)); restored.other = true; }
     if (remote.prefs && !safeGetItem(LAST_PREFS_KEY)) { safeSetItem(LAST_PREFS_KEY, JSON.stringify(remote.prefs)); restored.other = true; }
 
     // Mistake buckets changed elsewhere since this device last merged them.
@@ -473,7 +676,7 @@ export class SyncEngine {
       .map(([b]) => +b);
     if (stale.length && this.spend('reads', stale.length)) {
       const before = loadMistakes();
-      const fetched = await this.backend!.pullBuckets(uid, stale);
+      const fetched = await this.net(this.backend!.pullBuckets(uid, stale));
       const incoming: Record<string, MistakeItem> = {};
       Object.values(fetched).flat().forEach(m => { incoming[m.id] = m; });
       const merged = newerWins<MistakeItem>(before, incoming);
@@ -493,7 +696,7 @@ export class SyncEngine {
     const localIds = new Set((await listPaperSummaries()).map(p => p.id));
     const missing = (remote.paperIndex || []).filter(p => !localIds.has(p.id)).slice(0, BUDGET.papersPerRestore).map(p => p.id);
     if (missing.length && this.spend('reads', missing.length)) {
-      const papers = await this.backend!.pullPapers(uid, missing);
+      const papers = await this.net(this.backend!.pullPapers(uid, missing));
       for (const p of papers) await saveLocalPaper(p);
       restored.papers = papers.length;
     }

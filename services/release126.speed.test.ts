@@ -25,7 +25,8 @@ import { JsonObjectStream } from './jsonStream';
 import { combineStarters, planExam } from './examPlan';
 import { startQuestionStream } from './questionStream';
 import { latestPaper, paperKey, preparedPaper, resetPaperCacheForTests, savePaper } from './paperCache';
-import { nextPracticeTopic, preparePapers, preparePractice, slotTopic, slotsToPrepare } from './paperPrep';
+import { nextPracticeTopic, preparePapers, preparePractice, slotsToPrepare } from './paperPrep';
+import { slotTopic } from './study/progression';
 import type { StudySlot } from './study/timetable';
 
 const KEY = 'sk-or-test-000126';
@@ -286,7 +287,7 @@ describe('papers prepared ahead', () => {
   const slot = (id: string, extra: Partial<StudySlot> = {}): StudySlot => ({
     id, topic: 'Quant basics', mode: 'practice', time: '18:00', repeat: { kind: 'daily' }, durationMinutes: 30, enabled: true, createdAt: 1, updatedAt: 1, ...extra,
   });
-  const input = (extra = {}) => ({ prefs, syllabus, slots: [slot('a')], progress: [], weak: [], signal: new AbortController().signal, ...extra });
+  const input = (extra = {}) => ({ prefs, syllabus, slots: [slot('a')], progress: [], weak: [], signal: new AbortController().signal, gapMs: 0, ...extra });
   beforeEach(() => { resetPaperCacheForTests(); vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline')); });
 
   it("picks this exam's practice alarms of the next two days, nearest first", () => {
@@ -300,7 +301,7 @@ describe('papers prepared ahead', () => {
     expect(slotTopic(slot('a', { topic: 'My notes' }), syllabus).id).toBe('slot-a');
   });
 
-  it('writes the alarm paper, the mock starters and the next practice set, once', async () => {
+  it('writes the alarm paper, five practice sets and the mock starters, once', async () => {
     h.reply = p => {
       const text = p.messages[0].content as string;
       const sections = [...text.matchAll(/^- "(.+)": 2$/gm)].map(m => m[1]);
@@ -308,8 +309,9 @@ describe('papers prepared ahead', () => {
     };
     const progress = [{ topicId: 't2', lastPracticed: 5, masteryLevel: 40, attempts: 1 }, { topicId: 'gone', lastPracticed: 9, masteryLevel: 1, attempts: 1 }];
     expect(nextPracticeTopic(syllabus, progress)?.id).toBe('t2');
-    await preparePapers(input({ progress }));
-    expect(h.calls).toHaveLength(3);
+    // Four topics: a set for each and a second one for the first, plus one request for the mock starters.
+    expect(await preparePapers(input({ progress }))).toBe('full');
+    expect(h.calls).toHaveLength(6);
     const paper = await preparedPaper(paperKey(prefs, 'practice', 't1'));
     expect(paper).toMatchObject({ prepared: true, complete: true, attempts: 0 });
     expect(paper!.questions).toHaveLength(10);
@@ -317,13 +319,13 @@ describe('papers prepared ahead', () => {
     expect(await preparedPaper(paperKey(prefs, 'practice', 't2'))).toBeTruthy();
     expect(await latestPaper(paperKey(prefs, 'practice', 't1'))).toBeNull(); // not shown as "you have a saved paper"
     await preparePapers(input({ progress }));
-    expect(h.calls).toHaveLength(3);
+    expect(h.calls).toHaveLength(6);
   });
 
   it("keeps a half-done paper, and stops at the student's reserve", async () => {
     h.reply = () => good(10);
     const key = paperKey(prefs, 'practice', 't1');
-    await savePaper({ id: 'p', key, title: 'x', mode: 'practice', sections: [{ name: 'Quant', planned: 10 }], durationSeconds: 900, questions: [item() as any], complete: false, createdAt: 1, updatedAt: 1, attempts: 0 });
+    await savePaper({ id: 'p', key, title: topic.name, mode: 'practice', sections: [{ name: 'Quant', planned: 10 }], durationSeconds: 900, questions: [item() as any], complete: false, createdAt: 1, updatedAt: 1, attempts: 0 });
     expect(await preparePractice(prefs, syllabus, topic, [])).toBe(false);
     setFreeAllowance(KEY, 30, 50);
     await preparePapers(input({ slots: [slot('b', { topic: 'English' })] }));

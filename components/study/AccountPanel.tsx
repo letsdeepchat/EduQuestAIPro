@@ -106,9 +106,10 @@ export const AccountPanel = memo(({ engine, status, emailOnly }: AccountPanelPro
               : status.phase === 'over-budget' ? 'Daily sync limit for this device reached. Changes are kept here and sync tomorrow.'
               : status.pending > 0 ? `${status.pending} change${status.pending === 1 ? '' : 's'} waiting to sync · last sync ${ago(status.lastSyncAt)}`
               : `Backed up · last sync ${ago(status.lastSyncAt)}`}
+            {status.libraryError && <div className="mt-1">Syllabuses and practice papers were not backed up: {status.libraryError}</div>}
             {status.restored && (
               <div className="mt-1 font-semibold">
-                Restored {status.restored.papers} paper{status.restored.papers === 1 ? '' : 's'}, {Math.max(0, status.restored.mistakes)} mistakes and {Math.max(0, status.restored.slots)} study slots.
+                Restored {status.restored.papers} paper{status.restored.papers === 1 ? '' : 's'}, {Math.max(0, status.restored.mistakes)} mistakes, {Math.max(0, status.restored.slots)} study slots, {status.restored.syllabuses || 0} {status.restored.syllabuses === 1 ? 'syllabus' : 'syllabuses'} and {status.restored.sets || 0} practice and mock papers.
               </div>
             )}
           </div>
@@ -123,7 +124,7 @@ export const AccountPanel = memo(({ engine, status, emailOnly }: AccountPanelPro
           </button>
         </div>
         <p className="text-[12px] leading-relaxed text-[#9C978E]">
-          Backed up: exam history, mistakes and revision schedule, timetable, streaks, badges, topic progress and exam setup. Your AI keys stay only on this device, and are cleared if a different account signs in here.
+          Backed up: your syllabuses with topic progress (and the text of files you attached to them), mock and practice papers including the sets saved for offline use, exam history, mistakes and revision schedule, timetable, streaks, badges and exam setup. Your AI keys stay only on this device, and are cleared if a different account signs in here.
         </p>
       </section>
     );
@@ -134,7 +135,7 @@ export const AccountPanel = memo(({ engine, status, emailOnly }: AccountPanelPro
       {!emailOnly && (<>
       <div className="flex items-center gap-2 text-[16px] font-bold text-[#1F1E1D]"><Cloud className="h-5 w-5 text-[#C96442]" />Back up your progress</div>
       <p className="mt-1 text-[14px] text-[#75716A]">
-        Free account. If you clear the app's storage or change phones, sign in and your history, mistakes, timetable and streak come back.
+        Free account. If you clear the app's storage or change phones, sign in and your syllabus, papers, history, mistakes, timetable and streak come back.
       </p>
       </>)}
 

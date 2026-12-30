@@ -1,7 +1,7 @@
 /**
  * "Clear temporary cache": removes only what the app can build again
- * (syllabus and translation caches, model lists, web caches of app files).
- * Saved tests, generated papers, notes, study plans, mistakes, courses, the
+ * (translation cache, model lists, web caches of app files).
+ * Syllabuses, saved tests, generated papers, notes, study plans, mistakes, courses, the
  * Lens session and AI keys are kept: they are not in this list.
  */
 import { TEMP_KEYS } from './keys';

@@ -534,6 +534,18 @@ resources to link against). The shell's Java therefore avoids lambdas: Debian's
 
 **Testing on an emulator without KVM.** Android 14 runs in software emulation (`ANDROID_I_WANT_MY_TCG=yes`, `-accel off`) at about one CPU core, so allow a minute per step. Its emulated SSSE3 breaks zlib's adler32 in WebView 113, which stops the web renderer at start; that is the emulator, not the app. Raise `ro.hw_timeout_multiplier` so Android's watchdog does not restart the system.
 
+## Practice flow, offline sets and full backup (1.3.0)
+
+**Order of practice** (`services/study/progression.ts`). A topic is completed ("green") at 80% (`COMPLETED_AT`). A section alarm, a "Next topic in syllabus" alarm, or an alarm for a topic that has since been completed opens the first topic that is not completed, in syllabus order. An alarm set for one unfinished topic keeps that topic until it is completed. Completed topics come back only when every topic is completed, or when the student chooses revision. Progress records now carry the topic's name and exam; schema migration 4 names the old ones from the test history and removes nothing.
+
+**Five sets ready offline** (`services/paperPrep.ts`, `services/paperCache.ts`). While the app is open and online, it keeps one practice set for each of the next five topics. Sets are written one at a time, and opening one starts its replacement. A failure or a used-up quota pauses the work quietly and tries again later (60 s, growing to 30 min, with jitter, and when the network returns). Nothing is written while the app is closed. A set is generated live only when no open topic has one.
+
+**Full backup** (`services/sync/`). Besides the state document (progress, scores, settings), the backup holds the library: every researched syllabus and every generated paper, attempted or not, including the prepared sets. They are extra documents in `users/{uid}/papers` (`lib-index`, `lib-set-*`, `lib-syl-*`), a place the published rules already allow. The syllabus copy includes the text of files the student attached. After sign-in everything is restored without an AI call. A library written by a newer app version is read but never overwritten. Offline, changes wait and go up later; a library failure never blocks the state backup. AI keys are never backed up.
+
+**Interview start screen.** Compact header, details folded away, voice choice and Begin interview fixed at the bottom (56 dp or more); side by side when the phone is held sideways. The interview itself is unchanged.
+
+**Revision Alert.** Title and count, the "48h+ inactive" label and the buttons each have their own space and wrap instead of overlapping.
+
 ## Lite shell safety
 
 - System-bar styling runs only after `setContentView()`: `Window.getInsetsController()`

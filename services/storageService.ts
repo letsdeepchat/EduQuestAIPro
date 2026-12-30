@@ -87,7 +87,9 @@ function sanitizeTopicProgress(raw: any[]): TopicProgress[] {
       masteryLevel: Math.max(0, Math.min(100, Math.round(item.masteryLevel))),
       attempts: typeof item.attempts === 'number' && item.attempts >= 1 
         ? Math.floor(item.attempts) 
-        : 1
+        : 1,
+      ...(typeof item.topicName === 'string' && item.topicName.trim() ? { topicName: item.topicName.trim() } : {}),
+      ...(typeof item.examType === 'string' && item.examType.trim() ? { examType: item.examType.trim() } : {}),
     }));
 }
 
